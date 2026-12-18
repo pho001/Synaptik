@@ -65,6 +65,10 @@ final class OnnxModel implements ModelEditor.Content {
     }
 
     @Override public NetworkDiagram canvas() { return graph; }
+    @Override public ModelEditor.InputSignature inputSignature() {
+        // ONNX draft commands edit the network, not the public input declarations.
+        return ModelEditor.InputSignature.of((current.isDraft() ? saved : current).model().program());
+    }
     @Override public boolean editable() { return true; }
     @Override public boolean busy() { return pending != null; }
     @Override public Direction direction() { return graph.direction(); }

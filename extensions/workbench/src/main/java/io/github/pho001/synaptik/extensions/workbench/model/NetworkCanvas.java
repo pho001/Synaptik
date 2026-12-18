@@ -501,6 +501,14 @@ final class NetworkCanvas extends GraphCanvas {
         return inletAt(point, 11);
     }
 
+    Port findCatalogInlet(Predicate<Port> matches) {
+        for (var edge : result.graph().getContainedEdges()) {
+            var port = inlet(edge);
+            if (port != null && matches.test(port)) return port;
+        }
+        return null;
+    }
+
     void previewCatalogInlet(Port inlet) {
         if (java.util.Objects.equals(catalogInlet, inlet)) return;
         catalogInlet = inlet;

@@ -207,6 +207,9 @@ final class WorkbenchWindow {
         file.setMnemonic(KeyEvent.VK_F);
         file.add(menuItem("New Notebook", KeyEvent.VK_N, shortcut, this::newNotebook));
         file.add(menuItem("New Workflow", KeyEvent.VK_N, shortcut | KeyEvent.SHIFT_DOWN_MASK, this::newWorkflow));
+        var newModel = new JMenuItem("New Model…");
+        newModel.addActionListener(event -> newModel());
+        file.add(newModel);
         file.add(menuItem("Open…", KeyEvent.VK_O, shortcut, this::open));
         file.addSeparator();
         file.add(new JMenuItem(saveAction));
@@ -295,6 +298,21 @@ final class WorkbenchWindow {
         add(workflowEditor(new Workflow(), null), "Untitled " + ++untitled);
     }
 
+    private void newModel() {
+        var editor = ModelEditor.promptNewModel(frame, this::updateTitles);
+        if (editor != null) add(configureModelEditor(editor), "Untitled model " + ++untitled);
+    }
+
+    private void replaceNetwork(ModelEditor original) {
+        try {
+            var draft = original.replacementDraft(this::updateTitles);
+            var path = original.path() == null ? original.source() : original.path();
+            add(configureModelEditor(draft), path == null ? "Untitled model " + ++untitled : stem(name(path)) + "-new");
+        } catch (IllegalArgumentException | IllegalStateException error) {
+            showError("Could not replace network", new IOException(error.getMessage(), error));
+        }
+    }
+
     private void add(NotebookFile document, Path path, String name) {
         add(new NotebookEditor(document, path, worker, this::updateTitles), name);
     }
@@ -302,7 +320,7 @@ final class WorkbenchWindow {
     private void add(WorkbenchDocument document, String name) {
         document.installSaveAction(saveAction);
         documents.add(new Tab(document, name));
-        tabs.addTab("", document instanceof WorkflowEditor ? WORKFLOW_ICON : modelSource(document) != null ? MODEL_ICON : null,
+        tabs.addTab("", document instanceof WorkflowEditor ? WORKFLOW_ICON : document instanceof ModelEditor ? MODEL_ICON : null,
                 document.view());
         tabs.setSelectedComponent(document.view());
         updateTitles();
@@ -371,8 +389,13 @@ final class WorkbenchWindow {
     }
 
     private ModelEditor modelEditor(Path path, ModelEditor.Source loaded, Map<Integer, ModelEditor.InputFeatures> features) {
-        var editor = loaded == null ? new ModelEditor(this::updateTitles) : new ModelEditor(path, loaded, this::updateTitles, features);
+        return configureModelEditor(loaded == null ? new ModelEditor(this::updateTitles)
+                : new ModelEditor(path, loaded, this::updateTitles, features));
+    }
+
+    private ModelEditor configureModelEditor(ModelEditor editor) {
         editor.chooseSourceWith(() -> chooseModelSource(editor));
+        editor.replaceNetworkWith(() -> replaceNetwork(editor));
         return editor;
     }
 
@@ -486,12 +509,12 @@ final class WorkbenchWindow {
         boolean workflow = workbench instanceof WorkflowEditor;
         var source = modelSource(workbench);
         var model = workbench instanceof ModelEditor editor ? editor : null;
-        if (model != null && !model.hasSource()) return false;
+        if (model != null && !model.hasModel()) return false;
         if (!choosePath && target != null && (workflow || model != null) && !workbench.needsSave()) return true;
         String suffix = model != null ? model.extension() : workflow ? Workflow.EXTENSION : ".ipynb";
         try {
             if (target == null || choosePath) {
-                files.setDialogTitle(source != null ? "Save Model" : workflow ? "Save Workflow" : "Save Java Notebook");
+                files.setDialogTitle(model != null ? "Save Model" : workflow ? "Save Workflow" : "Save Java Notebook");
                 var onnxFilter = new FileNameExtensionFilter("ONNX model (*.onnx)", "onnx");
                 var synaptikFilter = new FileNameExtensionFilter("Synaptik model (*.synmodel)", "synmodel");
                 files.resetChoosableFileFilters();
@@ -500,7 +523,7 @@ final class WorkbenchWindow {
                     files.addChoosableFileFilter(onnxFilter);
                 }
                 files.setFileFilter(suffix.equals(ModelEditor.ONNX_EXTENSION) ? onnxFilter
-                        : source != null ? synaptikFilter
+                        : model != null ? synaptikFilter
                         : workflow ? new FileNameExtensionFilter("Workflow (*.workflow.json)", "json")
                         : new FileNameExtensionFilter("Jupyter notebook (*.ipynb)", "ipynb"));
                 files.setSelectedFile(target == null
@@ -526,17 +549,18 @@ final class WorkbenchWindow {
                 var existing = opened(target);
                 if (existing != null && existing != workbench)
                     throw new IOException("This document is already open in another tab.");
-                if (Files.exists(target) && !target.equals(workbench.path()) && JOptionPane.showConfirmDialog(frame,
+                if ((model == null || model.hasSource() || model.path() != null)
+                        && Files.exists(target) && !target.equals(workbench.path()) && JOptionPane.showConfirmDialog(frame,
                         "Replace " + name(target) + "?", "Save Document", JOptionPane.YES_NO_OPTION)
                         != JOptionPane.YES_OPTION) return false;
             }
-            boolean sourceChanged = source != null || workbench instanceof WorkflowEditor editor
+            boolean sourceChanged = model != null || workbench instanceof WorkflowEditor editor
                     && (editor.computationChanged() || !target.equals(workbench.path()));
             workbench.save(target);
             var title = new Tab(workbench, name(target)).documentName();
             for (var tab : documents) for (var document : tab.openDocuments()) {
                 if (document instanceof WorkflowEditor editor) {
-                    if (source != null) editor.useSavedModel(workbench, target);
+                    if (model != null) editor.useSavedModel(workbench, target);
                     editor.updateInlineTitle(workbench, title);
                     if (sourceChanged) editor.sourceSaved(target);
                 }
@@ -653,7 +677,7 @@ final class WorkbenchWindow {
         }
         var active = editingDocument();
         boolean selected = active != null;
-        boolean documentAvailable = selected && (!(active instanceof ModelEditor editor) || editor.hasSource());
+        boolean documentAvailable = selected && (!(active instanceof ModelEditor editor) || editor.hasModel());
         saveAction.setEnabled(documentAvailable);
         saveAs.setEnabled(documentAvailable);
         close.setEnabled(selected);

@@ -1468,20 +1468,633 @@ class ModelEditorTest {
         }
     }
 
-    @Test void catalogDragInsertsAnActivationOnlyOnTheChosenNativeOutput(@TempDir Path temp) throws Exception {
-        var source = temp.resolve("promoted-concat.synmodel");
+    @Test void freshDraftPublishesLinearThenReluAndReopensWithTheSamePrediction(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2));
+        var linearFile = temp.resolve("linear.synmodel");
+        var activatedFile = temp.resolve("activated.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = ModelEditor.newDraft(input, () -> {});
+            try {
+                assertTrue(editor.needsSave());
+                assertNull(editor.path());
+                var tree = layoutCatalog(editor, "linear");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.LINEAR));
+                button(editor.view(), "Add block").doClick(0);
+                assertTrue(button(editor.view(), "Undo").isEnabled(), editor.status::getText);
+                button(editor.view(), "Undo").doClick(0);
+                assertTrue(editor.needsSave(), "undoing to the fresh passthrough must not mark it saved");
+                button(editor.view(), "Redo").doClick(0);
+                assertDoesNotThrow(() -> editor.save(linearFile));
+                assertFalse(editor.needsSave());
+                var version = assertDoesNotThrow(() -> Artifacts.versionToken(linearFile));
+                button(editor.view(), "Undo").doClick(0);
+                assertTrue(editor.needsSave());
+                var refused = assertThrows(IOException.class, () -> editor.save(linearFile));
+                assertTrue(refused.getMessage().contains("Save As"), refused::getMessage);
+                assertEquals(version, assertDoesNotThrow(() -> Artifacts.versionToken(linearFile)));
+                button(editor.view(), "Redo").doClick(0);
+                assertFalse(editor.needsSave());
+
+                tree = layoutCatalog(editor, "relu");
+                dragCatalogLayer(tree, ModelLayerCatalog.RELU, canvas(editor), "Output · Input 1");
+                assertTrue(editor.needsSave(), editor.status::getText);
+                button(editor.view(), "Undo").doClick(0);
+                assertFalse(editor.needsSave());
+                button(editor.view(), "Redo").doClick(0);
+                assertDoesNotThrow(() -> editor.save(activatedFile));
+                assertFalse(editor.needsSave());
+            } finally { editor.close(); }
+        });
+
+        var linear = Artifacts.load(linearFile);
+        var reopened = ModelFixtures.load(activatedFile);
+        assertEquals(List.of("input_0"), reopened.artifact().program().inputNames());
+        assertEquals(List.of(new ValueType.Tensor(input)), reopened.artifact().program().inputTypes());
+        assertFalse(linear.state().schema().entries().isEmpty());
+        assertSnapshot(linear.state(), reopened.artifact().state());
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(activatedFile, reopened, () -> {});
+            try {
+                button(canvas(editor), "Output").doClick(0);
+                assertTrue(labels(editor.connections).contains("← relu-1"));
+            } finally { editor.close(); }
+        });
+
+        var data = HostValue.floats(input.shape(), 2, -3, -2, 3);
+        try (var runtime = Runtimes.open();
+             var before = Execution.on(runtime).load(linear).compileInference();
+             var after = Execution.on(runtime).load(reopened.artifact()).compileInference()) {
+            var raw = before.run(List.of(data)).getFirst().toFloatArray();
+            assertTrue(raw[0] < 0 || raw[1] < 0 || raw[2] < 0 || raw[3] < 0, "test input must exercise the activation");
+            for (int i = 0; i < raw.length; i++) raw[i] = Math.max(0, raw[i]);
+            assertArrayEquals(raw, after.run(List.of(data)).getFirst().toFloatArray(), 1e-6f);
+        }
+    }
+
+    @Test void replacesRunWithAnIndependentNativeDraftAndRefusesOriginalAliasOrConflictingSave(@TempDir Path temp)
+            throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var model = Model.builder().inputExact(input).input("context", input).named("original").linear(1).build();
+        var trained = ModelPreparation.training(model, model.initialState(), new ModelPreparation.Objective(0,
+                model.outputDescriptor(), (prediction, expected) -> prediction.sub(expected).abs().mean(), Map.of()),
+                Optional.empty(), new Sgd(.05), false, Optional.empty());
+        var original = temp.resolve("run.synmodel");
+        RunFiles.save(original, new RunCheckpoint(trained, RunOptions.epochs(1),
+                new BatchSourceState("train", "data", 0, 0, new byte[0]),
+                new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0)));
+        var alias = Files.createLink(temp.resolve("alias.synmodel"), original);
+        var conflict = temp.resolve("existing.synmodel");
+        var replacementFile = temp.resolve("replacement.synmodel");
+        var opened = ModelFixtures.load(original);
+        var version = Artifacts.versionToken(original);
+        Artifacts.save(conflict, trained);
+        var conflictVersion = Artifacts.versionToken(conflict);
+
+        SwingUtilities.invokeAndWait(() -> {
+            var originalEditor = new ModelEditor(original, opened, () -> {});
+            try {
+                var across = control(originalEditor.view(), JToggleButton.class, "Arrange →");
+                var down = control(originalEditor.view(), JToggleButton.class, "Arrange ↓");
+                (across.isSelected() ? down : across).doClick(0);
+                assertTrue(originalEditor.needsSave());
+                var replacement = replacementEditor(originalEditor);
+                try {
+                    assertTrue(replacement.needsSave());
+                    assertNull(replacement.path());
+                    assertThrows(IOException.class, () -> replacement.save(original));
+                    assertThrows(IOException.class, () -> replacement.save(alias));
+                    assertThrows(IOException.class, () -> replacement.save(conflict));
+                    assertTrue(replacement.needsSave());
+                    assertNull(replacement.path());
+                    assertDoesNotThrow(() -> replacement.save(replacementFile));
+                    assertFalse(replacement.needsSave());
+                    assertTrue(originalEditor.needsSave(), "the original editor keeps its unsaved layout");
+                } finally { replacement.close(); }
+            } finally { originalEditor.close(); }
+        });
+
+        var replacement = Artifacts.load(replacementFile);
+        assertEquals(opened.artifact().program().inputNames(), replacement.program().inputNames());
+        assertEquals(opened.artifact().program().inputTypes(), replacement.program().inputTypes());
+        assertTrue(replacement.state().schema().entries().isEmpty());
+        assertTrue(replacement.program().training().isEmpty());
+        assertTrue(replacement.runSection().isEmpty());
+        assertEquals(version, Artifacts.versionToken(original));
+        assertEquals(version, Artifacts.versionToken(alias));
+        assertEquals(conflictVersion, Artifacts.versionToken(conflict));
+        assertRunPreserved(opened.artifact(), Artifacts.load(original));
+        try (var runtime = Runtimes.open(); var predictor = Execution.on(runtime).load(replacement).compileInference()) {
+            var result = predictor.run(List.of(HostValue.floats(input.shape(), 1, 2), HostValue.floats(input.shape(), 3, 4)));
+            assertArrayEquals(new float[]{1, 2}, result.getFirst().toFloatArray());
+            assertArrayEquals(new float[]{3, 4}, result.getLast().toFloatArray());
+        }
+    }
+
+    @Test void nativePortControlsBranchAndDragOnOnlyTheChosenInlet(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var target = temp.resolve("branched.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = ModelEditor.newDraft(input, () -> {});
+            try {
+                button(canvas(editor), "Input").doClick(0);
+                control(editor.parameters, JTextField.class, "New input name").setText("residual");
+                control(editor.parameters, JTextField.class, "New input shape").setText("2");
+                button(editor.parameters, "Add model input").doClick(0);
+
+                button(canvas(editor), "Input").doClick(0);
+                var publishFrom = control(editor.parameters, JComboBox.class, "Publish from");
+                publishFrom.setSelectedIndex(1);
+                control(editor.parameters, JTextField.class, "New output name").setText("residual_copy");
+                button(editor.parameters, "Publish as output").doClick(0);
+
+                var catalog = layoutCatalog(editor, "linear");
+                dragCatalogLayer(catalog, ModelLayerCatalog.LINEAR, canvas(editor), "Output · Input 1");
+                assertTrue(button(editor.view(), "Undo").isEnabled(), editor.status::getText);
+                catalog = layoutCatalog(editor, "relu");
+                dragCatalogLayer(catalog, ModelLayerCatalog.RELU, canvas(editor), "linear-1 · Input 1");
+                button(canvas(editor), "linear-1").doClick(0);
+                assertTrue(labels(editor.connections).contains("← relu-1"), editor.status::getText);
+                button(canvas(editor), "Output").doClick(0);
+                assertTrue(labels(editor.connections).containsAll(List.of("← linear-1", "← residual")));
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var program = Artifacts.load(target).program();
+        assertEquals(List.of("input_0", "residual"), program.inputNames());
+        assertEquals(List.of("output_0", "residual_copy"), program.outputNames());
+    }
+
+    @Test void nativeArithmeticAndClipUseIndependentTypedOperands(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var target = temp.resolve("add-and-clip.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = ModelEditor.newDraft(input, () -> {});
+            try {
+                var tree = layoutCatalog(editor, "add");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.ADD));
+                button(editor.view(), "Add block").doClick(0);
+                assertTrue(button(editor.view(), "Undo").isEnabled(), editor.status::getText);
+
+                tree = layoutCatalog(editor, "clip");
+                dragCatalogLayer(tree, ModelLayerCatalog.CLIP, canvas(editor), "Output · Input 1");
+                button(canvas(editor), "Output").doClick(0);
+                assertTrue(labels(editor.connections).contains("← clip-1"), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var artifact = Artifacts.load(target);
+        assertEquals(List.of(new ValueType.Tensor(input), new ValueType.Tensor(input)), artifact.program().inputTypes());
+        try (var runtime = Runtimes.open(); var predictor = Execution.on(runtime).load(artifact).compileInference()) {
+            var values = HostValue.floats(input.shape(), -2, 5);
+            var side = HostValue.floats(input.shape(), 1, -4.5f);
+            assertArrayEquals(new float[]{0, .5f}, predictor.run(List.of(values, side)).getFirst().toFloatArray());
+        }
+    }
+
+    @Test void nativeIfUsesAnIndependentBooleanAndAlternativeBranch(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var flag = new TensorDescriptor(DataType.BOOL, Shape.scalar());
+        var target = temp.resolve("conditional.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = ModelEditor.newDraft(input, () -> {});
+            try {
+                var tree = layoutCatalog(editor, "if");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.IF));
+                button(editor.view(), "Add block").doClick(0);
+                assertTrue(button(editor.view(), "Undo").isEnabled(), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var artifact = Artifacts.load(target);
+        assertEquals(List.of(new ValueType.Tensor(input), new ValueType.Tensor(flag), new ValueType.Tensor(input)),
+                artifact.program().inputTypes());
+        try (var runtime = Runtimes.open(); var predictor = Execution.on(runtime).load(artifact).compileInference()) {
+            var yes = HostValue.floats(input.shape(), -2, 5);
+            var no = HostValue.floats(input.shape(), 1, -4.5f);
+            assertArrayEquals(yes.toFloatArray(), predictor.run(List.of(yes, HostValue.copyOf(flag, new byte[]{1}), no))
+                    .getFirst().toFloatArray());
+            assertArrayEquals(no.toFloatArray(), predictor.run(List.of(yes, HostValue.copyOf(flag, new byte[]{0}), no))
+                    .getFirst().toFloatArray());
+        }
+    }
+
+    @Test void nativeGatherExposesItsTypedAuxiliaryInputInTheSignature(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(3));
+        var target = temp.resolve("gather.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = ModelEditor.newDraft(input, () -> {});
+            try {
+                var tree = layoutCatalog(editor, "gather");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.GATHER));
+                button(editor.view(), "Add block").doClick(0);
+                assertTrue(button(editor.view(), "Undo").isEnabled(), editor.status::getText);
+                button(canvas(editor), "gather-1").doClick(0);
+                assertTrue(labels(editor.connections).containsAll(List.of("← input_0", "← gather-1-indices")));
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var artifact = Artifacts.load(target);
+        var indices = HostValue.longs(Shape.of(1), 2);
+        assertEquals(List.of("input_0", "gather-1-indices"), artifact.program().inputNames());
+        assertEquals(List.of(new ValueType.Tensor(input), new ValueType.Tensor(indices.descriptor())),
+                artifact.program().inputTypes());
+        try (var runtime = Runtimes.open(); var predictor = Execution.on(runtime).load(artifact).compileInference()) {
+            var result = predictor.run(List.of(HostValue.floats(input.shape(), -3, 5, 2), indices));
+            assertArrayEquals(new float[]{2}, result.getFirst().toFloatArray());
+        }
+    }
+
+    @Test void nativeTopKPublishesEitherTypedResultAsAnIndependentOutput(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(3));
+        var scalar = new TensorDescriptor(DataType.FLOAT32, Shape.scalar());
+        var target = temp.resolve("top-k.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = ModelEditor.newDraft(scalar, () -> {});
+            try {
+                button(canvas(editor), "Input").doClick(0);
+                control(editor.parameters, JTextField.class, "New input name").setText("scores");
+                control(editor.parameters, JTextField.class, "New input shape").setText("3");
+                button(editor.parameters, "Add model input").doClick(0);
+                button(canvas(editor), "Input").doClick(0);
+                control(editor.parameters, JComboBox.class, "Publish from").setSelectedIndex(1);
+                control(editor.parameters, JTextField.class, "New output name").setText("top");
+                button(editor.parameters, "Publish as output").doClick(0);
+                var tree = layoutCatalog(editor, "top k");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.TOP_K));
+                var results = control(editor.view(), JComboBox.class, "Catalog layer result");
+                choose(results, "indices");
+                button(editor.view(), "Add block").doClick(0);
+                assertTrue(button(editor.view(), "Undo").isEnabled(), editor.status::getText);
+
+                button(canvas(editor), "top-k-1/output/0").doClick(0);
+                control(editor.parameters, JTextField.class, "New output name").setText("values");
+                button(editor.parameters, "Publish as output").doClick(0);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var artifact = Artifacts.load(target);
+        assertEquals(List.of("output_0", "top", "values"), artifact.program().outputNames());
+        try (var runtime = Runtimes.open(); var predictor = Execution.on(runtime).load(artifact).compileInference()) {
+            var result = predictor.run(List.of(HostValue.floats(scalar.shape(), -7), HostValue.floats(input.shape(), -3, 5, 2)));
+            assertArrayEquals(new float[]{-7}, result.getFirst().toFloatArray());
+            assertArrayEquals(new long[]{1}, result.get(1).toLongArray());
+            assertArrayEquals(new float[]{5}, result.getLast().toFloatArray());
+        }
+    }
+
+    @Test void nativeTopKChoosesIndicesAtAnInletWhenNoPublicationAcceptsTopK(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.INT64, Shape.of(1));
+        var target = temp.resolve("sum-of-top-k-index.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = ModelEditor.newDraft(input, () -> {});
+            try {
+                var tree = layoutCatalog(editor, "sum");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.SUM));
+                button(editor.view(), "Add block").doClick(0);
+
+                tree = layoutCatalog(editor, "top k");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.TOP_K));
+                assertFalse(button(editor.view(), "Add block").isEnabled(), "the Sum publication is scalar");
+                dragCatalogLayer(tree, ModelLayerCatalog.TOP_K, canvas(editor), "sum-1 · Input 1");
+                assertTrue(editor.status.getText().contains("choose a layer result"), editor.status::getText);
+                button(canvas(editor), "sum-1").doClick(0);
+                assertTrue(labels(editor.connections).contains("← input_0"));
+
+                var results = control(editor.view(), JComboBox.class, "Catalog layer result");
+                choose(results, "indices");
+                dragCatalogLayer(tree, ModelLayerCatalog.TOP_K, canvas(editor), "sum-1 · Input 1");
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var artifact = Artifacts.load(target);
+        try (var runtime = Runtimes.open(); var predictor = Execution.on(runtime).load(artifact).compileInference()) {
+            var output = predictor.run(List.of(HostValue.longs(input.shape(), 7))).getFirst();
+            assertEquals(Shape.scalar(), output.descriptor().shape());
+            assertArrayEquals(new long[]{0}, output.toLongArray());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void nestedLayerIsNotADropTargetForItsEnclosingSharedInlet(boolean missingMarker, @TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var precision = PrecisionPolicy.FLOAT32;
+        var empty = ModelRevision.createNative(List.of(input), precision);
+        var origin = new ModelStructure.Anchor(List.of(), empty.authoredSource().orElseThrow().graph().inputs().getFirst());
+        var left = Model.builder().inputExact(input).named("left").linear(2).build();
+        var right = Model.builder().inputExact(input).named("right").linear(2).build();
+        var fork = empty.withOutput("right_output", origin).withBlockAtPublication(0, "left", left, 0, List.of())
+                .withBlockAtPublication(1, "right", right, 0, List.of()).build(true).model().orElseThrow();
+        var exposed = Model.builder().inputExact(input).named("exposed").identity().build();
+        var assembled = empty.withOutput("exposed_output", origin).withBlockAtPublication(0, "fork", fork, 0, List.of())
+                .withBlockAtPublication(1, "exposed", exposed, 0, List.of()).build(true).artifact();
+        var source = authored(assembled);
+        var state = assembled.state();
+        if (missingMarker) {
+            var root = source.structure();
+            var children = root.children().stream().map(block -> {
+                if (!block.layer().name().equals("fork")) return block;
+                var uses = block.children().stream().map(marker -> !marker.layer().kind().equals("ScopeInput") ? marker
+                        : new ModelStructure(marker.layer(), marker.children(), marker.attributes(), marker.useId(),
+                                marker.stateUses(), Optional.empty())).toList();
+                return new ModelStructure(block.layer(), uses, block.attributes(), block.useId(), block.stateUses(), block.anchor());
+            }).toList();
+            var hierarchy = new ModelStructure(root.layer(), children, root.attributes(), root.useId(), root.stateUses(), root.anchor());
+            source = new Model.Source(source.computation(), hierarchy, source.precision(), source.inputs(), source.outputNames(),
+                    source.modeInputIndex(), source.stateSlots());
+            assembled = ModelPreparation.inference(Model.fromSource(source, state), state);
+        }
+        var original = temp.resolve("fork.synmodel");
+        var target = temp.resolve("only-exposed.synmodel");
+        Artifacts.save(original, assembled);
+        var loaded = ModelFixtures.load(original);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(original, loaded, () -> {});
+            try {
+                var tree = layoutCatalog(editor, "relu");
+                dragCatalogLayer(tree, ModelLayerCatalog.RELU, canvas(editor), "left · Input 1");
+                assertFalse(editor.needsSave(), "a nested Linear is not a projection of the whole block inlet");
+                dragCatalogLayer(tree, ModelLayerCatalog.RELU, canvas(editor), "exposed · Input 1");
+                assertTrue(editor.needsSave(), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+        var edited = ModelFixtures.load(target).artifact();
+        try (var runtime = Runtimes.open();
+             var before = Execution.on(runtime).load(assembled).compileInference();
+             var after = Execution.on(runtime).load(edited).compileInference()) {
+            var sample = List.of(HostValue.floats(input.shape(), -3, 2));
+            var values = after.run(sample);
+            assertArrayEquals(before.run(sample).getFirst().toFloatArray(), values.getFirst().toFloatArray());
+            assertArrayEquals(new float[]{0, 2}, values.getLast().toFloatArray());
+        }
+    }
+
+    @Test void catalogDragAtTopKProjectionEditsTheSharedBlockInlet(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(3));
+        var target = temp.resolve("relu-before-selection.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = ModelEditor.newDraft(input, () -> {});
+            try {
+                var tree = layoutCatalog(editor, "top k");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.TOP_K));
+                choose(control(editor.view(), JComboBox.class, "Catalog layer result"), "values");
+                button(editor.view(), "Add block").doClick(0);
+
+                tree = layoutCatalog(editor, "relu");
+                dragCatalogLayer(tree, ModelLayerCatalog.RELU, canvas(editor), "top-k-1/values · Input 1");
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var artifact = ModelFixtures.load(target).artifact();
+        try (var runtime = Runtimes.open(); var predictor = Execution.on(runtime).load(artifact).compileInference()) {
+            var output = predictor.run(List.of(HostValue.floats(input.shape(), -5, -2, -7))).getFirst();
+            assertArrayEquals(new float[]{0}, output.toFloatArray());
+        }
+    }
+
+    @Test void refusesToReplaceExistingLearnedWeightsWhenInputResizeKeepsTheirOwner(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var model = Model.builder().inputExact(input).named("encoder").linear(2).build();
+        var learned = StateSnapshot.copyOf(model.schema(), Map.of(
+                "encoder/weight", java.lang.foreign.MemorySegment.ofArray(new float[]{2, 4, 8, 16}),
+                "encoder/bias", java.lang.foreign.MemorySegment.ofArray(new float[]{3, 5})));
+        var source = temp.resolve("learned.synmodel");
+        var copy = temp.resolve("resized.synmodel");
+        var version = Artifacts.save(source, ModelPreparation.inference(model, learned));
+        var loaded = ModelFixtures.load(source);
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(source, loaded, () -> {});
+            try {
+                button(canvas(editor), "Input").doClick(0);
+                control(editor.parameters, JTextField.class, "Input 1 shape").setText("3");
+                button(editor.parameters, "Apply input shapes").doClick(0);
+                assertTrue(editor.needsSave(), editor.status::getText);
+                var refused = assertThrows(IOException.class, () -> editor.save(source));
+                assertTrue(refused.getMessage().contains("Save As"), refused::getMessage);
+                assertDoesNotThrow(() -> editor.save(copy));
+            } finally { editor.close(); }
+        });
+
+        assertEquals(version, Artifacts.versionToken(source));
+        assertSnapshot(learned, Artifacts.load(source).state());
+        var resized = Artifacts.load(copy);
+        var name = "encoder/weight";
+        assertEquals(authored(loaded.artifact()).stateSlots().get(name).ownerId(),
+                authored(resized).stateSlots().get(name).ownerId());
+        assertEquals(Shape.of(2, 3), resized.state().schema().entry(name).descriptor().shape());
+    }
+
+    @Test void originalProtectionTracksAnUpdatedPublicationAfterSaveAs(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var original = temp.resolve("original.synmodel");
+        var copy = temp.resolve("copy.synmodel");
+        Artifacts.save(original, ModelRevision.createNative(List.of(input), PrecisionPolicy.FLOAT32).build(false).artifact());
+        var loaded = ModelFixtures.load(original);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(original, loaded, () -> {});
+            try {
+                var tree = layoutCatalog(editor, "linear");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.LINEAR));
+                button(editor.view(), "Add block").doClick(0);
+                assertDoesNotThrow(() -> editor.save(original));
+                var version = assertDoesNotThrow(() -> Artifacts.versionToken(original));
+                assertDoesNotThrow(() -> editor.save(copy));
+
+                button(editor.view(), "Undo").doClick(0);
+                var refused = assertThrows(IOException.class, () -> editor.save(original));
+                assertTrue(refused.getMessage().contains("Save As"), refused::getMessage);
+                assertEquals(version, assertDoesNotThrow(() -> Artifacts.versionToken(original)));
+            } finally { editor.close(); }
+        });
+        var originalState = Artifacts.load(original).state();
+        assertFalse(originalState.schema().entries().isEmpty());
+        assertSnapshot(originalState, Artifacts.load(copy).state());
+    }
+
+    @Test void freshDraftFirstSaveIsCreateOnlyButLaterSaveAsMayReplaceAnUnrelatedArtifact(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var first = temp.resolve("first.synmodel");
+        var existing = temp.resolve("existing.synmodel");
+        var other = Model.builder().inputExact(input).tanh().build();
+        var originalVersion = Artifacts.save(existing, ModelPreparation.inference(other, other.initialState()));
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = ModelEditor.newDraft(input, () -> {});
+            try {
+                assertThrows(IOException.class, () -> editor.save(existing));
+                assertEquals(originalVersion, assertDoesNotThrow(() -> Artifacts.versionToken(existing)));
+                assertNull(editor.path());
+                assertDoesNotThrow(() -> editor.save(first));
+                assertDoesNotThrow(() -> editor.save(existing));
+                assertEquals(existing, editor.path());
+            } finally { editor.close(); }
+        });
+        assertNotEquals(originalVersion, Artifacts.versionToken(existing));
+        assertEquals(authored(Artifacts.load(first)), authored(Artifacts.load(existing)));
+    }
+
+    @Test void publishFromUsesPublicAliasesButWiresTheChosenInputValue(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var model = ModelRevision.createNative(List.of(input, input), List.of("actual_a", "actual_b"), PrecisionPolicy.FLOAT32)
+                .build(false).artifact();
+        var source = temp.resolve("aliased.synmodel");
+        var target = temp.resolve("published.synmodel");
+        Artifacts.save(source, new ModelArtifact(model.program().withPortNames(List.of("ABI left", "ABI right"),
+                model.program().outputNames()), model.state()));
+        var loaded = ModelFixtures.load(source);
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(source, loaded, () -> {});
+            try {
+                button(canvas(editor), "Input").doClick(0);
+                var choices = control(editor.parameters, JComboBox.class, "Publish from");
+                assertPlainComboLabels(choices, List.of("ABI left", "ABI right"));
+                choose(choices, "ABI right");
+                control(editor.parameters, JTextField.class, "New output name").setText("right_copy");
+                button(editor.parameters, "Publish as output").doClick(0);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var artifact = Artifacts.load(target);
+        assertEquals(List.of("ABI left", "ABI right"), artifact.program().inputNames());
+        try (var runtime = Runtimes.open(); var predictor = Execution.on(runtime).load(artifact).compileInference()) {
+            var output = predictor.run(List.of(HostValue.floats(input.shape(), 1, 2), HostValue.floats(input.shape(), 3, 4))).getLast();
+            assertArrayEquals(new float[]{3, 4}, output.toFloatArray());
+        }
+    }
+
+    @Test void addingLinearAfterRenamePreservesTheExistingCanonicalState(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var first = temp.resolve("first.synmodel");
+        var target = temp.resolve("two-linears.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = ModelEditor.newDraft(input, () -> {});
+            try {
+                var tree = layoutCatalog(editor, "linear");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.LINEAR));
+                button(editor.view(), "Add block").doClick(0);
+                assertDoesNotThrow(() -> editor.save(first));
+                button(canvas(editor), "linear-1").doClick(0);
+                control(editor.parameters, JTextField.class, "Use name").setText("encoder");
+                button(editor.parameters, "Rename use").doClick(0);
+                button(editor.view(), "Add block").doClick(0);
+                button(canvas(editor), "Output").doClick(0);
+                assertTrue(labels(editor.connections).contains("← linear-2"), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+        var before = Artifacts.load(first);
+        var after = Artifacts.load(target);
+        var program = authored(after);
+        assertEquals(namedUse(authored(before), "linear-1").useId(), namedUse(program, "encoder").useId());
+        for (var entry : before.state().schema().entries()) assertSlot(before.state(), after.state(), entry.name());
+        assertEquals(List.of("linear-2/bias", "linear-2/weight"),
+                namedUse(program, "linear-2").layer().stateNames().stream().sorted().toList());
+    }
+
+    @Test void freshDraftKeepsItsHistoryWhenACompetingSaveWins(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var target = temp.resolve("draft.synmodel");
+        var other = Model.builder().inputExact(input).named("outside").tanh().build();
+        var competing = ModelPreparation.inference(other, other.initialState());
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = ModelEditor.newDraft(input, () -> {});
+            try {
+                assertDoesNotThrow(() -> editor.save(target));
+                var tree = layoutCatalog(editor, "linear");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.LINEAR));
+                button(editor.view(), "Add block").doClick(0);
+                assertTrue(editor.needsSave(), editor.status::getText);
+                var latest = assertDoesNotThrow(() -> Artifacts.replace(target, Artifacts.versionToken(target), competing));
+                assertThrows(IOException.class, () -> editor.save(target));
+                assertEquals(latest, assertDoesNotThrow(() -> Artifacts.versionToken(target)));
+                assertTrue(editor.needsSave());
+                button(editor.view(), "Undo").doClick(0);
+                assertFalse(editor.needsSave());
+                button(editor.view(), "Redo").doClick(0);
+                assertTrue(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(temp.resolve("recovery.synmodel")));
+            } finally { editor.close(); }
+        });
+        assertEquals(authored(competing), authored(Artifacts.load(target)));
+        assertFalse(Artifacts.load(temp.resolve("recovery.synmodel")).state().schema().entries().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void replacesOnnxOrCapturedSourceWithoutChangingTheImportedFile(boolean captured, @TempDir Path temp) throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).named("source").linear(1).build();
+        var onnx = temp.resolve("source.onnx");
+        Onnx.write(onnx, ModelPreparation.inference(model, model.initialState()));
+        var imported = ModelEditor.readSource(onnx, false);
+        var original = onnx;
+        if (captured) {
+            original = temp.resolve("captured.synmodel");
+            var artifact = imported.artifact();
+            var program = artifact.program().withPortNames(List.of("captured input"), artifact.program().outputNames());
+            Artifacts.save(original, new ModelArtifact(program, artifact.state()));
+        }
+        var originalPath = original;
+        var source = ModelEditor.readSource(originalPath, false);
+        var bytes = Files.readAllBytes(originalPath);
+        var target = temp.resolve("replacement.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(originalPath, source, () -> {});
+            try {
+                var replacement = replacementEditor(editor);
+                try {
+                    assertThrows(IOException.class, () -> replacement.save(originalPath));
+                    assertDoesNotThrow(() -> replacement.save(target));
+                } finally { replacement.close(); }
+                assertFalse(editor.needsSave());
+            } finally { editor.close(); }
+        });
+        assertArrayEquals(bytes, Files.readAllBytes(originalPath));
+        var replacement = ModelFixtures.load(target).artifact();
+        assertEquals(source.artifact().program().inputNames(), replacement.program().inputNames());
+        assertEquals(source.artifact().program().inputTypes(), replacement.program().inputTypes());
+        assertEquals(source.artifact().program().inputTypes(), replacement.program().outputTypes());
+        assertTrue(replacement.state().schema().entries().isEmpty());
+    }
+
+    private static ModelEditor replacementEditor(ModelEditor original) {
+        var replacement = new java.util.concurrent.atomic.AtomicReference<ModelEditor>();
+        original.replaceNetworkWith(() -> replacement.set(original.replacementDraft(() -> {})));
+        button(original.view(), "Replace network…").doClick(0);
+        return replacement.get();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void catalogDragInsertsAtTheChosenNativeInletOrPublication(int operand, @TempDir Path temp) throws Exception {
+        var source = temp.resolve("markerless-concat.synmodel");
         var target = temp.resolve("catalog-inserted.synmodel");
-        Artifacts.save(source, promotedConcat(true));
+        Artifacts.save(source, markerlessConcat(promotedConcat(true)));
         var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(source, opened, () -> {});
             try {
                 var tree = layoutCatalog(editor, "leaky");
-                var diagram = canvas(editor);
-                dragCatalogLayer(tree, ModelLayerCatalog.LEAKY_RELU, diagram, "concat · Input 1");
-                assertFalse(editor.needsSave(), "catalog insertion must not target an ordinary internal inlet");
+                dragCatalogLayer(tree, ModelLayerCatalog.LEAKY_RELU, canvas(editor), "concat · Input " + (operand + 1));
+                assertTrue(editor.needsSave(), editor.status::getText);
+                button(canvas(editor), "concat").doClick(0);
+                var expected = operand == 0 ? List.of("← leaky-relu-1", "← left") : List.of("← left", "← leaky-relu-1");
+                assertEquals(expected,
+                        labels(editor.connections).stream().filter(label -> label.startsWith("← ")).toList());
+                button(editor.view(), "Undo").doClick(0);
+                assertFalse(editor.needsSave());
 
-                dragCatalogLayer(tree, ModelLayerCatalog.LEAKY_RELU, diagram, "Output · Input 2");
+                tree = layoutCatalog(editor, "leaky");
+                dragCatalogLayer(tree, ModelLayerCatalog.LEAKY_RELU, canvas(editor), "Output · Input 2");
                 assertTrue(editor.needsSave(), editor.status::getText);
                 button(editor.view(), "Undo").doClick(0);
                 assertFalse(editor.needsSave());
@@ -1499,6 +2112,24 @@ class ModelEditorTest {
             assertArrayEquals(new float[]{-1, 2, -1, 2}, result.getFirst().toFloatArray());
             assertArrayEquals(new float[]{-.04f, 3}, result.getLast().toFloatArray());
         }
+    }
+
+    private static ModelArtifact markerlessConcat(ModelArtifact artifact) {
+        var source = authored(artifact);
+        var root = source.structure();
+        var concat = namedUse(source, "concat");
+        var ports = new AuthoredPorts(source.graph());
+        var result = concat.anchor().orElseThrow().result();
+        while (ports.producer(result).operation() instanceof GraphOperation.Alias)
+            result = ports.producer(result).inputs().getFirst();
+        var children = new java.util.ArrayList<>(root.children());
+        children.set(children.indexOf(concat), new ModelStructure(concat.layer(), List.of(), Map.of("axis", "1"),
+                concat.useId(), concat.stateUses(), Optional.of(new ModelStructure.Anchor(List.of(), result))));
+        children.addAll(concat.children());
+        var definition = new ModelStructure(root.layer(), children, root.attributes(), root.useId(), root.stateUses(), root.anchor());
+        var rewritten = new Model.Source(source.computation(), definition, source.precision(), source.inputs(), source.outputNames(),
+                source.modeInputIndex(), source.stateSlots());
+        return ModelPreparation.inference(Model.fromSource(rewritten, artifact.state()), artifact.state());
     }
 
     @ParameterizedTest

@@ -3,15 +3,22 @@ package io.github.pho001.synaptik.extensions.workbench.model;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.NetworkBlockStyle;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.Selection;
+import io.github.pho001.synaptik.nn.layers.TensorBlocks;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.transformer.FeedForward;
+import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelBuilder;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -24,6 +31,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 
 import static io.github.pho001.synaptik.extensions.workbench.ui.graph.NetworkBlockStyle.*;
@@ -97,20 +105,24 @@ enum ModelLayerCatalog {
     ONE_HOT("Indexing", "One Hot", builder -> builder.oneHot(8)),
     ARG_MAX("Indexing", "Arg Max", builder -> builder.argMax(-1, false)),
     ARG_MIN("Indexing", "Arg Min", builder -> builder.argMin(-1, false)),
-    TOP_K("Indexing", "Top K", (name, input, precision) -> Selection.topK(name, input, 1, -1, precision).structure()),
+    TOP_K("Indexing", "Top K", (name, input, precision) -> Selection.topK(name, input, 1, -1, precision)),
     LAST_TIME_STEP("Indexing", "Last Time Step", ModelBuilder::lastTimeStep),
 
-    ADD("Tensor Operations", "Add", binary("Add")),
-    SUBTRACT("Tensor Operations", "Subtract", binary("Subtract")),
-    MULTIPLY("Tensor Operations", "Multiply", binary("Multiply")),
-    DIVIDE("Tensor Operations", "Divide", binary("Divide")),
-    GREATER_THAN("Tensor Operations", "Greater Than", binary("Greater")),
-    CONCAT("Tensor Operations", "Concat", binary("Concat")),
-    STACK("Tensor Operations", "Stack", binary("Stack")),
-    CLIP("Tensor Operations", "Clip", unary("Clip", Map.of("minimum", "0", "maximum", "1"))),
-    LOG("Tensor Operations", "Log", unary("Log", Map.of())),
-    EXP("Tensor Operations", "Exp", unary("Exp", Map.of())),
-    SCALE("Tensor Operations", "Scale and Shift", unary("ScaleShift", Map.of("scale", "1", "offset", "0"))),
+    ADD("Tensor Operations", "Add", binary("Add"), binaryPrimitive(new Operation.Add())),
+    SUBTRACT("Tensor Operations", "Subtract", binary("Subtract"), binaryPrimitive(new Operation.Sub())),
+    MULTIPLY("Tensor Operations", "Multiply", binary("Multiply"), binaryPrimitive(new Operation.Mul())),
+    DIVIDE("Tensor Operations", "Divide", binary("Divide"), binaryPrimitive(new Operation.Div())),
+    GREATER_THAN("Tensor Operations", "Greater Than", binary("Greater"), binaryPrimitive(new ElementwiseOperation.GreaterThan())),
+    CONCAT("Tensor Operations", "Concat", binary("Concat"), binaryPrimitive(new IndexOperation.Concat(-1))),
+    STACK("Tensor Operations", "Stack", binary("Stack"), binaryPrimitive(new IndexOperation.Stack(-1))),
+    CLIP("Tensor Operations", "Clip", unary("Clip", Map.of("minimum", "0", "maximum", "1")),
+            (name, input, precision) -> TensorBlocks.primitive(name, List.of(input),
+                    new ElementwiseOperation.Clamp(ScalarValue.zero(input.dataType()), ScalarValue.one(input.dataType())), precision)),
+    LOG("Tensor Operations", "Log", unary("Log", Map.of()), unaryPrimitive(new Operation.Log())),
+    EXP("Tensor Operations", "Exp", unary("Exp", Map.of()), unaryPrimitive(new Operation.Exp())),
+    SCALE("Tensor Operations", "Scale and Shift", unary("ScaleShift", Map.of("scale", "1", "offset", "0")),
+            (name, input, precision) -> TensorBlocks.scaleShift(name, input, ScalarValue.one(input.dataType()),
+                    ScalarValue.zero(input.dataType()), precision)),
     ZEROS_LIKE("Tensor Operations", "Zeros Like", ModelBuilder::zerosLike),
     ONES_LIKE("Tensor Operations", "Ones Like", ModelBuilder::onesLike),
     FULL("Tensor Operations", "Full", (builder, input) -> builder.full(input.shape(), ScalarValue.zero(input.dataType()))),
@@ -126,9 +138,9 @@ enum ModelLayerCatalog {
     L1_NORM("Reductions", "L1 Norm", builder -> builder.l1Norm(new int[]{-1}, false)),
     L2_NORM("Reductions", "L2 Norm", builder -> builder.l2Norm(new int[]{-1}, false)),
 
-    IF("Control Flow", "If", (name, input, precision) -> conditional(name, input)),
-    WHILE("Control Flow", "While", (name, input, precision) -> countdown(name, input)),
-    SCAN("Control Flow", "Scan", (name, input, precision) -> cumulativeScan(name, input));
+    IF("Control Flow", "If", (name, input, precision) -> conditional(name, input), ModelLayerCatalog::nativeConditional),
+    WHILE("Control Flow", "While", (name, input, precision) -> countdown(name, input), ModelLayerCatalog::nativeCountdown),
+    SCAN("Control Flow", "Scan", (name, input, precision) -> cumulativeScan(name, input), ModelLayerCatalog::nativeScan);
 
     enum Section {
         LAYERS("Layers"), TENSOR_OPS("Tensor Ops"), CONTROL_FLOW("Control Flow");
@@ -140,11 +152,16 @@ enum ModelLayerCatalog {
     final String category;
     private final String label;
     final Factory create;
-    private final BiConsumer<ModelBuilder, TensorDescriptor> fluent;
+    private final NativeFactory nativeFactory;
 
     @FunctionalInterface
     interface Factory {
         ModelStructure create(String name, TensorDescriptor input, PrecisionPolicy precision);
+    }
+
+    @FunctionalInterface
+    private interface NativeFactory {
+        Model create(String name, TensorDescriptor input, PrecisionPolicy precision);
     }
 
     ModelLayerCatalog(String category, String label, Consumer<ModelBuilder> add) {
@@ -152,33 +169,37 @@ enum ModelLayerCatalog {
     }
 
     ModelLayerCatalog(String category, String label, BiConsumer<ModelBuilder, TensorDescriptor> add) {
-        this.category = category;
-        this.label = label;
-        this.fluent = add;
-        this.create = (name, input, precision) ->
-                build(Model.builder().input(input), name, input, precision).structure().children().getFirst();
+        this(category, label, (name, input, precision) ->
+                        build(add, Model.builder().input(input), name, input, precision).structure().children().getFirst(),
+                (name, input, precision) -> build(add, Model.builder().inputExact(input), name, input, precision));
     }
 
-    ModelLayerCatalog(String category, String label, Factory create) {
+    ModelLayerCatalog(String category, String label, NativeFactory create) {
+        this(category, label, (name, input, precision) -> create.create(name, input, precision).structure(), create);
+    }
+
+    ModelLayerCatalog(String category, String label, Factory create, NativeFactory nativeFactory) {
         this.category = category;
         this.label = label;
         this.create = create;
-        this.fluent = null;
+        this.nativeFactory = nativeFactory;
     }
 
-    boolean canInsertOnPublication(TensorDescriptor output) {
-        if (fluent == null || !category.equals("Activations")) return false;
-        if (this == RELU) return !output.dataType().isBoolean();
-        return output.dataType().isFloating()
-                && (this != SOFTMAX && this != LOG_SOFTMAX || !output.shape().isRanked() || output.shape().rank() > 0);
+    boolean hasMultipleNativeResults() { return this == TOP_K || this == WHILE || this == SCAN; }
+
+    Model nativeLayer(String name, TensorDescriptor input, PrecisionPolicy precision) {
+        if (category.equals("Activations")) {
+            boolean compatible = this == RELU ? !input.dataType().isBoolean()
+                    : input.dataType().isFloating() && (this != SOFTMAX && this != LOG_SOFTMAX
+                    || !input.shape().isRanked() || input.shape().rank() > 0);
+            if (!compatible) throw new IllegalArgumentException("Incompatible activation input.");
+        }
+        return nativeFactory.create(name, input, precision);
     }
 
-    Model publicationLayer(String name, TensorDescriptor input, PrecisionPolicy precision) {
-        return build(Model.builder().inputExact(input), name, input, precision);
-    }
-
-    private Model build(ModelBuilder builder, String name, TensorDescriptor input, PrecisionPolicy precision) {
-        fluent.accept(builder.precision(precision).named(name), input);
+    private static Model build(BiConsumer<ModelBuilder, TensorDescriptor> add, ModelBuilder builder, String name,
+                               TensorDescriptor input, PrecisionPolicy precision) {
+        add.accept(builder.precision(precision).named(name), input);
         return builder.build();
     }
 
@@ -259,6 +280,43 @@ enum ModelLayerCatalog {
 
     private static TensorDescriptor indices(Shape shape) { return new TensorDescriptor(DataType.INT64, shape); }
 
+    private static NativeFactory unaryPrimitive(Operation operation) {
+        return (name, input, precision) -> TensorBlocks.primitive(name, List.of(input), operation, precision);
+    }
+
+    private static NativeFactory binaryPrimitive(Operation operation) {
+        return (name, input, precision) -> TensorBlocks.primitive(name, List.of(input, input), operation, precision);
+    }
+
+    private static Model nativeConditional(String name, TensorDescriptor input, PrecisionPolicy precision) {
+        var inputs = List.of(input, new TensorDescriptor(DataType.BOOL, Shape.scalar()), input);
+        var whenTrue = stateless(precision, inputs, data -> ForwardResult.of(data.getFirst()));
+        var whenFalse = stateless(precision, inputs, data -> ForwardResult.of(data.getLast()));
+        return ControlFlow.conditional(name, data -> data.get(1), whenTrue, whenFalse);
+    }
+
+    private static Model nativeCountdown(String name, TensorDescriptor input, PrecisionPolicy precision) {
+        var inputs = List.of(input, indices(Shape.scalar()));
+        var body = stateless(precision, inputs,
+                data -> ForwardResult.of(List.of(data.getFirst(), data.getLast().sub(ScalarValue.int64(1)))));
+        return ControlFlow.whileLoop(name, 2,
+                data -> data.getLast().greaterThan(Tensor.scalar(ScalarValue.int64(0))), body);
+    }
+
+    private static Model nativeScan(String name, TensorDescriptor input, PrecisionPolicy precision) {
+        var step = stateless(precision, List.of(input, input), data -> {
+            var sum = data.getFirst().add(data.getLast());
+            return ForwardResult.of(List.of(sum, sum));
+        });
+        return ControlFlow.scan(name, step, 1, List.of(scanSequence(input)), 0, false);
+    }
+
+    private static Model stateless(PrecisionPolicy precision, List<TensorDescriptor> inputs,
+                                   Function<List<Tensor>, ForwardResult> definition) {
+        return Model.define(precision, inputs, new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> definition.apply(data));
+    }
+
     private static Factory unary(String kind, Map<String, String> parameters) {
         return (name, input, precision) -> new ModelStructure(new LayerInfo(name, kind, List.of(input), List.of(input), List.of()),
                 List.of(), parameters);
@@ -303,10 +361,14 @@ enum ModelLayerCatalog {
                 body(name + "/body", inputs, inputs, List.of(decrement), "in:0", "out:0:decrement")), Map.of("carryCount", "2"));
     }
 
-    private static ModelStructure cumulativeScan(String name, TensorDescriptor input) {
+    private static TensorDescriptor scanSequence(TensorDescriptor input) {
         var axes = new ArrayList<>(input.shape().dimensions());
         axes.addFirst(new StaticDimension(8));
-        var sequence = input.withShape(Shape.ofDimensions(axes.toArray(Dimension[]::new)));
+        return input.withShape(Shape.ofDimensions(axes.toArray(Dimension[]::new)));
+    }
+
+    private static ModelStructure cumulativeScan(String name, TensorDescriptor input) {
+        var sequence = scanSequence(input);
         var stepInputs = List.of(input, input);
         var sum = new ModelStructure(new LayerInfo("sum", "Add", stepInputs, List.of(input), List.of()),
                 List.of(), Map.of("input/0", "in:0", "input/1", "in:1"));

@@ -21,7 +21,8 @@ import java.util.stream.IntStream;
 /** An admitted graph region and its original, independently scoped uses and port roles. */
 record AuthoredRegion(String title, List<RegionStep> path, Graph graph, List<ModelStructure> uses,
                       List<ValueId> inputs, List<String> inputNames,
-                      List<ValueId> outputs, List<String> outputNames, Map<ValueId, String> internalInputs) {
+                      List<ValueId> outputs, List<String> outputNames, Map<ValueId, String> internalInputs,
+                      Set<ValueId> blockResults) {
     AuthoredRegion {
         path = List.copyOf(path);
     }
@@ -41,10 +42,22 @@ record AuthoredRegion(String title, List<RegionStep> path, Graph graph, List<Mod
             internal.put(value, "State · " + state.schema().entries().get(i).name());
         }
         var regions = new ArrayList<AuthoredRegion>(uses.size());
+        var blockResults = new HashSet<ValueId>();
+        if (definition.layer().kind().equals("Wired")) {
+            for (var block : definition.children()) {
+                if (block.layer().outputs().size() < 2) continue;
+                for (var result : block.children()) {
+                    if (result.layer().kind().equals("ScopeOutput"))
+                        result.anchor().filter(anchor -> anchor.region().isEmpty())
+                                .ifPresent(anchor -> blockResults.add(anchor.result()));
+                }
+            }
+        }
         regions.add(new AuthoredRegion("Model", List.of(), graph, List.copyOf(uses.remove(List.of())),
                 source.inputs().stream().map(input -> graph.inputs().get(input.graphInputIndex())).toList(),
                 source.inputs().stream().map(Model.DataInput::name).toList(),
-                state.graph().forwardOutputs().subList(0, source.outputNames().size()), source.outputNames(), Map.copyOf(internal)));
+                state.graph().forwardOutputs().subList(0, source.outputNames().size()), source.outputNames(), Map.copyOf(internal),
+                Set.copyOf(blockResults)));
         uses.forEach((path, scopedUses) -> regions.add(scoped(graph, path, scopedUses)));
         return List.copyOf(regions);
     }
@@ -66,15 +79,15 @@ record AuthoredRegion(String title, List<RegionStep> path, Graph graph, List<Mod
             results = region.results();
         }
         return new AuthoredRegion(title.toString(), path, current, List.copyOf(uses), current.inputs(), portNames("Formal", current.inputs().size()),
-                results, portNames("Result", results.size()), Map.of());
+                results, portNames("Result", results.size()), Map.of(), Set.of());
     }
 
     AuthoredRegion focus(ModelStructure use, AuthoredPorts ports, int operand) {
         var hidden = new HashSet<ValueId>();
         for (var candidate : uses)
-            if (hiddenBoundary(candidate, ports)) hidden.add(candidate.anchor().orElseThrow().result());
+            if (isHidden(candidate, ports)) hidden.add(candidate.anchor().orElseThrow().result());
         var needed = new HashSet<ValueId>();
-        var sources = ports.inputs(use);
+        var sources = operands(use, ports);
         if (operand < 0) for (var value : sources) needed.add(origin(value, hidden, ports));
         else if (operand < sources.size()) needed.add(origin(sources.get(operand), hidden, ports));
         var result = use.anchor().orElseThrow().result();
@@ -90,7 +103,34 @@ record AuthoredRegion(String title, List<RegionStep> path, Graph graph, List<Mod
             out.add(outputs.get(i));
             outNames.add(outputNames.get(i));
         }
-        return new AuthoredRegion(title, path, graph, uses, in, inNames, out, outNames, internalInputs);
+        return new AuthoredRegion(title, path, graph, uses, in, inNames, out, outNames, internalInputs, blockResults);
+    }
+
+    List<ValueId> operands(ModelStructure use, AuthoredPorts ports) {
+        var value = use.anchor().orElseThrow().result();
+        if (use.layer().kind().equals("ScopeOutput") && blockResults.contains(value))
+            return ports.producer(value).inputs();
+        var logical = ports.inputs(use);
+        return logical.isEmpty() ? explicitOperands(use, ports) : logical;
+    }
+
+    static List<ValueId> explicitOperands(ModelStructure use, AuthoredPorts ports) {
+        var anchor = use.anchor().orElseThrow();
+        List<ValueId> values = null;
+        for (var child : use.children()) {
+            if (!child.layer().kind().equals("ScopeInput")) continue;
+            var inlet = child.anchor().filter(candidate -> candidate.region().equals(anchor.region())).orElse(null);
+            if (inlet == null) return List.of();
+            var producer = ports.producer(inlet.result());
+            if (producer == null || !(producer.operation() instanceof GraphOperation.Alias)) return List.of();
+            if (values == null) values = new ArrayList<>(use.layer().inputs().size());
+            values.add(producer.inputs().getFirst());
+        }
+        return values != null && values.size() == use.layer().inputs().size() ? values : List.of();
+    }
+
+    boolean isHidden(ModelStructure use, AuthoredPorts ports) {
+        return hiddenBoundary(use, ports) && !blockResults.contains(use.anchor().orElseThrow().result());
     }
 
     static boolean hiddenBoundary(ModelStructure use, AuthoredPorts ports) {

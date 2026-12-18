@@ -3,7 +3,10 @@ package io.github.pho001.synaptik.extensions.workbench.model;
 import com.formdev.flatlaf.util.SystemInfo;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.artifact.ValueType;
+import io.github.pho001.synaptik.execution.ArtifactPaths;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.extensions.onnx.OnnxDocument;
@@ -11,10 +14,15 @@ import io.github.pho001.synaptik.extensions.workbench.WorkbenchDocument;
 import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.GridLayout;
 import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
@@ -22,6 +30,8 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import javax.swing.AbstractAction;
@@ -30,12 +40,15 @@ import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.undo.UndoManager;
@@ -58,6 +71,20 @@ public final class ModelEditor implements WorkbenchDocument {
 
     public record InputFeatures(String source, io.github.pho001.synaptik.tensor.shape.Shape shape) {}
 
+    record InputSignature(List<TensorDescriptor> inputs, List<String> names, PrecisionPolicy precision) {
+        static InputSignature of(ModelProgram program) {
+            var inputs = program.inputTypes();
+            if (inputs.isEmpty() || inputs.stream().anyMatch(type -> !(type instanceof ValueType.Tensor)))
+                throw new IllegalArgumentException("The model must have one or more dense tensor inputs.");
+            return of(program, inputs.stream().map(type -> ((ValueType.Tensor) type).descriptor()).toList());
+        }
+
+        static InputSignature of(ModelProgram program, List<TensorDescriptor> inputs) {
+            return new InputSignature(inputs, program.inputNames(), program.source().map(source -> source.precision())
+                    .orElseGet(() -> precisionFor(inputs.getFirst().dataType())));
+        }
+    }
+
     interface Content {
         JComponent canvas();
         Direction direction();
@@ -66,6 +93,8 @@ public final class ModelEditor implements WorkbenchDocument {
         boolean editable();
         default boolean busy() { return false; }
         default boolean canAdd(ModelLayerCatalog block) { return editable() && !busy() && block != null; }
+        default boolean canDrag(ModelLayerCatalog block) { return canAdd(block); }
+        InputSignature inputSignature();
         default String catalogHint() { return "Add a block to the canvas or drag it onto a connection to insert it"; }
         void addLayer(ModelLayerCatalog block);
         CatalogDrag.Target dropTarget(ModelLayerCatalog block, MouseEvent event);
@@ -78,12 +107,14 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     private final Path source;
+    private final List<Path> protectedSources;
     private final String extension;
     private final Runnable changed;
     private final JPanel root = new JPanel(new BorderLayout());
     private final JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 4));
     private final JLabel sourceName = new JLabel();
     private final JButton chooseSource = new JButton();
+    private final JButton replaceNetwork = new JButton("Replace network…");
     final JTabbedPane inspector = new JTabbedPane();
     final JPanel parameters = panel();
     final JPanel connections = panel();
@@ -137,12 +168,72 @@ public final class ModelEditor implements WorkbenchDocument {
         }
     }
 
+    public static ModelEditor promptNewModel(Component owner, Runnable changed) {
+        var type = new JComboBox<>(DataType.values());
+        type.setSelectedItem(DataType.FLOAT32);
+        var shape = new JTextField("batch 16", 18);
+        var fields = new JPanel(new GridLayout(0, 1, 0, 4));
+        var typeLabel = new JLabel("Input type");
+        typeLabel.setLabelFor(type);
+        var shapeLabel = new JLabel("Input shape (e.g. batch 16 or scalar)");
+        shapeLabel.setLabelFor(shape);
+        fields.add(typeLabel);
+        fields.add(type);
+        fields.add(shapeLabel);
+        fields.add(shape);
+        while (JOptionPane.showConfirmDialog(owner, fields, "New Model", JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE) == JOptionPane.OK_OPTION) {
+            try {
+                return newDraft(new TensorDescriptor((DataType) type.getSelectedItem(),
+                        InputShapes.parseInputShape(shape.getText())), changed);
+            } catch (IllegalArgumentException | IllegalStateException error) {
+                JOptionPane.showMessageDialog(owner, error.getMessage(), "Could not create model", JOptionPane.ERROR_MESSAGE);
+            }
+        }
+        return null;
+    }
+
+    static ModelEditor newDraft(TensorDescriptor input, Runnable changed) {
+        return draft(ModelRevision.createNative(List.of(input), precisionFor(input.dataType())), List.of(), changed);
+    }
+
+    public ModelEditor replacementDraft(Runnable changed) {
+        if (content == null || content.busy()) throw new IllegalStateException("No model is ready to replace.");
+        var signature = content.inputSignature();
+        var paths = new LinkedHashSet<>(protectedSources);
+        if (source != null) paths.add(source);
+        if (path() != null) paths.add(path());
+        return draft(ModelRevision.createNative(signature.inputs(), signature.names(), signature.precision()),
+                List.copyOf(paths), changed);
+    }
+
+    private static ModelEditor draft(ModelRevision revision, List<Path> protectedSources, Runnable changed) {
+        var artifact = revision.build(false).artifact();
+        return new ModelEditor(null, new Loaded(artifact, ModelRevision.open(artifact), revision.definition(), "", null, null),
+                changed, Map.of(), protectedSources);
+    }
+
+    private static PrecisionPolicy precisionFor(DataType type) {
+        return switch (type) {
+            case FLOAT64 -> PrecisionPolicy.FLOAT64;
+            case FLOAT16 -> PrecisionPolicy.FLOAT16;
+            case BFLOAT16 -> PrecisionPolicy.BFLOAT16;
+            default -> PrecisionPolicy.FLOAT32;
+        };
+    }
+
     ModelEditor(Path source, Source loaded, Runnable changed) { this(source, loaded, changed, Map.of()); }
 
     public ModelEditor(Runnable changed) { this(null, null, changed); }
 
     public ModelEditor(Path source, Source loaded, Runnable changed, Map<Integer, ModelEditor.InputFeatures> inputSources) {
+        this(source, loaded, changed, inputSources, List.of());
+    }
+
+    private ModelEditor(Path source, Source loaded, Runnable changed, Map<Integer, InputFeatures> inputSources,
+                        List<Path> protectedSources) {
         this.source = source;
+        this.protectedSources = protectedSources;
         this.changed = changed;
         extension = source != null && ModelFile.isOnnx(source) ? ONNX_EXTENSION : EXTENSION;
         content = switch (loaded) {
@@ -166,10 +257,10 @@ public final class ModelEditor implements WorkbenchDocument {
         catalog.add(actions, BorderLayout.SOUTH);
         root.add(statusBar(), BorderLayout.SOUTH);
 
-        catalog.describeDrag(block -> content.canAdd(block) ? content.catalogHint() : null);
+        catalog.describeDrag(block -> content.canDrag(block) ? content.catalogHint() : null);
         catalogDrag = new CatalogDrag<>(root, catalog.tree(), point -> {
             var block = catalog.blockAt(point);
-            return content.canAdd(block) ? block : null;
+            return content.canDrag(block) ? block : null;
         }, ModelLayerCatalog::toString, block -> ModelLayerCatalog.styleFor(block.section()), content::dropTarget);
         catalog.tree().addTreeSelectionListener(event -> updateControls());
         int shortcut = SystemInfo.isMacOS ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK;
@@ -194,7 +285,7 @@ public final class ModelEditor implements WorkbenchDocument {
 
     private JPanel toolbar() {
         var tools = toolbar;
-        chooseSource.setText(source == null ? "Choose model…" : "Change source…");
+        chooseSource.setText(hasModel() ? "Change source…" : "Choose model…");
         chooseSource.setToolTipText("Open a Synaptik or ONNX model in this editor");
         chooseSource.setEnabled(false);
         tools.add(chooseSource);
@@ -226,7 +317,15 @@ public final class ModelEditor implements WorkbenchDocument {
 
     public void loadingSource(boolean loading) {
         chooseSource.setEnabled(!loading);
-        chooseSource.setText(loading ? "Opening model…" : source == null ? "Choose model…" : "Change source…");
+        chooseSource.setText(loading ? "Opening model…" : hasModel() ? "Change source…" : "Choose model…");
+    }
+
+    public void replaceNetworkWith(Runnable action) {
+        if (content == null) return;
+        replaceNetwork.setToolTipText("Start a separate model with the same inputs and no existing layers or weights");
+        replaceNetwork.addActionListener(event -> action.run());
+        replaceNetwork.setEnabled(!content.busy());
+        toolbar.add(replaceNetwork, 1);
     }
 
     private void arrange(Direction direction) {
@@ -270,10 +369,11 @@ public final class ModelEditor implements WorkbenchDocument {
         undo.setEnabled(!content.busy() && history.canUndo());
         redo.setEnabled(!content.busy() && history.canRedo());
         add.setEnabled(content.canAdd(catalog.selected()));
+        replaceNetwork.setEnabled(!content.busy());
         (content.direction() == Direction.RIGHT ? horizontal : vertical).setSelected(true);
         content.updateCatalogActions();
         var current = path() == null ? source : path();
-        sourceName.setText(current.getFileName().toString());
+        sourceName.setText(current == null ? "Untitled model" : current.getFileName().toString());
     }
 
     void modelChanged() {
@@ -286,6 +386,7 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     public boolean editable() { return content != null && content.editable(); }
+    public boolean hasModel() { return content != null; }
     public boolean hasSource() { return source != null; }
     public Path source() { return source; }
     public String extension() { return path() == null ? extension : ModelFile.isOnnx(path()) ? ONNX_EXTENSION : EXTENSION; }
@@ -297,6 +398,13 @@ public final class ModelEditor implements WorkbenchDocument {
     @Override public boolean needsSave() { return content != null && content.needsSave(); }
     @Override public void save(Path target) throws IOException {
         if (content == null) throw new IOException("Choose a model to save.");
+        if (!protectedSources.isEmpty()) {
+            var destination = ModelFile.documentPath(target);
+            for (var original : protectedSources) {
+                if (ArtifactPaths.sameTarget(original, destination))
+                    throw new IOException("Save the new network to a different file to keep the original model: " + original);
+            }
+        }
         content.save(target);
     }
     @Override public void close() {

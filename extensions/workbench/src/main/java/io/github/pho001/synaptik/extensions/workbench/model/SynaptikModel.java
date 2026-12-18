@@ -84,6 +84,10 @@ final class SynaptikModel implements ModelEditor.Content {
     }
 
     @Override public JComponent canvas() { return viewport; }
+    @Override public ModelEditor.InputSignature inputSignature() {
+        var signature = ModelEditor.InputSignature.of(stored.program());
+        return new ModelEditor.InputSignature(draft.layer().inputs(), signature.names(), signature.precision());
+    }
     @Override public boolean editable() { return readOnly.isEmpty(); }
     @Override public Direction direction() { return direction; }
 

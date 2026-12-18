@@ -149,7 +149,7 @@ final class NetworkLayout {
             var focusResult = focus == null ? null : focus.anchor().orElseThrow().result();
             for (var use : region.uses()) {
                 var value = use.anchor().orElseThrow().result();
-                if (AuthoredRegion.hiddenBoundary(use, ports)) {
+                if (region.isHidden(use, ports)) {
                     scopeAliases.add(value);
                     continue;
                 }
@@ -161,7 +161,7 @@ final class NetworkLayout {
                     continue;
                 }
                 var producer = ports.producer(value);
-                var operands = ports.inputs(use);
+                var operands = region.operands(use, ports);
                 var inputs = operands.isEmpty() ? use.layer().inputs() : descriptors(operands);
                 if (focusedOperand >= 0) {
                     inputs = List.of(inputs.get(focusedOperand));
@@ -369,7 +369,8 @@ final class NetworkLayout {
         var layer = structure.layer();
         String name = layer.name();
         if (name.endsWith("/model")) name = name.substring(0, name.length() - "/model".length());
-        String title = structure.attributes().containsKey("onnxGroup") ? name : name.substring(name.lastIndexOf('/') + 1);
+        String title = structure.attributes().containsKey("onnxGroup") || layer.kind().equals("ScopeOutput")
+                ? name : name.substring(name.lastIndexOf('/') + 1);
         String initializer = structure.attributes().get("onnxInitializer");
         if (initializer != null)
             title = initializer.substring(Math.max(initializer.lastIndexOf('/'), initializer.lastIndexOf('.')) + 1);
@@ -378,6 +379,7 @@ final class NetworkLayout {
             case "CONCAT" -> "Concat";
             case "STACK" -> "Stack";
             case "MULTIPLY" -> "Multiply";
+            case "ScopeOutput" -> "Block result";
             default -> layer.kind();
         };
         if (layer.kind().equals("ResidualAdd") || title.equals("merge")) title = kind;
