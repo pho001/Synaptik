@@ -64,6 +64,7 @@ import io.github.pho001.synaptik.tensor.operation.MaxPool3dAttrs;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.PoolPadding;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.Sgd;
 import java.awt.Component;
@@ -3825,6 +3826,31 @@ class ModelEditorTest {
             case ROTARY_POSITIONS -> new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4, 8, 16));
             default -> new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 8, 16));
         };
+    }
+
+    @Test void catalogOffersIdentityPermuteOnlyWhenTheInputRankIsKnown(@TempDir Path temp) throws Exception {
+        var symbolic = Shape.ofDimensions(new DynamicDimension("batch"), new DynamicDimension("features"));
+        var model = temp.resolve("permutation.synmodel");
+        for (var shape : List.of(Shape.unranked(), symbolic)) {
+            var input = new TensorDescriptor(DataType.FLOAT32, shape);
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = ModelEditor.newDraft(input, () -> {});
+                try {
+                    var palette = layoutCatalog(editor, "permute");
+                    palette.setSelectionPath(catalogPath(palette, ModelLayerCatalog.PERMUTE));
+                    var add = button(editor.view(), "Add block");
+                    assertEquals(shape.isRanked(), add.isEnabled(), editor.status::getText);
+                    if (add.isEnabled()) {
+                        add.doClick(0);
+                        assertDoesNotThrow(() -> editor.save(model));
+                    }
+                } finally { editor.close(); }
+            });
+        }
+        var saved = Artifacts.load(model);
+        assertEquals(List.of(new ValueType.Tensor(new TensorDescriptor(DataType.FLOAT32, symbolic))),
+                saved.program().outputTypes());
+        assertEquals("permute", authored(saved).structure().children().getFirst().layer().kind());
     }
 
     @Test void catalogKeepsLayersTensorOpsAndControlFlowSeparateAndSearchesAcrossThem() throws Exception {

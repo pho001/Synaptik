@@ -10,4 +10,4 @@ dependencyResolutionManagement {
 include("tensor", "trace", "state", "graph", "nn", "training", "signal", "image", "ml",
     "data", "runtime", "artifact", "execution", "examples")
 include("compilers:stablehlo", "backends:xla", "backends:iree",
-    "extensions:onnx", "extensions:studio", "extensions:workbench")
+    "extensions:model-catalog", "extensions:onnx", "extensions:studio", "extensions:workbench")

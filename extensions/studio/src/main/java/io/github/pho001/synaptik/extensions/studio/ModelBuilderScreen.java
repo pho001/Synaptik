@@ -768,9 +768,8 @@ final class ModelBuilderScreen {
         var activation = BuilderLayerCatalog.chooseActivation(console, name);
         if (activation == null) return;
         var layerName = nextBlockName(activation.kind().toLowerCase(Locale.ROOT));
-        var builder = Model.builder().precision(draft.precision()).inputExact(root().layer().outputs().get(index)).named(layerName);
-        activation.append().accept(builder);
-        applyAuthored(revision.withLayerAtPublication(index, builder.build()), null, null);
+        var layer = activation.build(layerName, List.of(root().layer().outputs().get(index)), draft.precision());
+        applyAuthored(revision.withLayerAtPublication(index, layer), null, null);
         selectName(layerName);
     }
 
@@ -1409,8 +1408,9 @@ final class ModelBuilderScreen {
     }
 
     private NativeLayer chooseNativeLayer(Model.Source draft, NativeEdge edge) throws IOException {
-        String kind = BuilderLayerCatalog.choose(console);
-        if (kind == null) return null;
+        var preset = BuilderLayerCatalog.choose(console);
+        if (preset == null) return null;
+        String kind = preset.kind();
         String name = nextBlockName(kind.toLowerCase(Locale.ROOT));
         var inputs = new ArrayList<>(List.of(edge.descriptor()));
         var auxiliary = new ArrayList<ModelStructure.Anchor>();
@@ -1418,7 +1418,7 @@ final class ModelBuilderScreen {
         var ports = new AuthoredPorts(graph);
         List<PublicationSource> sources = null;
         for (int i = 0;; i++) {
-            var roles = NativeBuilderLayers.sides(kind, inputs, draft.precision());
+            var roles = preset.sides(inputs, draft.precision());
             if (i >= roles.size()) break;
             var role = roles.get(i);
             if (sources == null) sources = nativeSources(draft);
@@ -1438,7 +1438,7 @@ final class ModelBuilderScreen {
             auxiliary.add(source.anchor());
             inputs.add(graph.value(source.anchor().result()).descriptor());
         }
-        var model = NativeBuilderLayers.build(kind, name, inputs, draft.precision());
+        var model = preset.build(name, inputs, draft.precision(), edge.publication() < 0 ? edge.descriptor() : null);
         if (!model.inputDescriptors().equals(inputs))
             throw new IllegalArgumentException(kind + " needs inputs " + model.inputDescriptors());
         var compatible = IntStream.range(0, model.outputDescriptors().size())

@@ -57,6 +57,9 @@ flowchart BT
   Onnx --> ml
   Onnx --> training
   Workbench[extensions:workbench] --> artifact
+  Workbench --> Catalog[extensions:model-catalog]
+  Studio --> Catalog
+  Catalog --> nn
   Studio --> artifact
   Studio --> nn
   Studio --> graph
@@ -112,6 +115,8 @@ See [persistence](../guides/persistence.md) to choose a file and [wire formats](
 `execution` combines explicit host values, compiled sessions, run ownership, source adapters and logical programs. It lowers captured graphs through `StableHloLowering` and passes the detached result to its caller-owned runtime for native compilation. It does not add storage to Tensor. Applications and Studio use these services alongside canonical public domain types from the modules owning them. Public API does not require a common package prefix or copied metadata views. Native provider implementations remain outside Studio's compile-time dependencies. The [public surface policy](../development/public-api.md) classifies application, provider and backend contracts.
 
 `extensions:onnx` translates between ONNX and Synaptik's logical model artifacts. It uses public native operations, including `signal`, `image` and `ml`, plus artifact and training APIs for portable state and phases. Studio and Java applications use the same converter; Synaptik owns execution. See [ONNX import and export](../extensions/onnx.md).
+
+`extensions:model-catalog` supplies native editor block presets and typed auxiliary-port choices to Studio and Workbench. Each editor owns its labels, groups and placement behavior. The presets use public NN factories; the resulting model source owns the connections and result ports. The catalog is bundled with both applications, not published as part of the Java SDK. Changes to insertion defaults do not alter existing saved models.
 
 ## Rules when changing source
 

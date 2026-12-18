@@ -9,6 +9,7 @@ dependencies {
     // Declare the public modules used by Studio; provider implementations stay runtime-only.
     implementation(project(":execution"))
     implementation(project(":artifact"))
+    implementation(project(":extensions:model-catalog"))
     implementation(project(":extensions:onnx"))
     implementation(project(":data"))
     implementation(project(":state"))

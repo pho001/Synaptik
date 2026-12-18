@@ -258,7 +258,7 @@ final class AuthoredModel implements ModelEditor.Content {
 
     private void updateCatalogResult() {
         var block = editor.catalogSelection();
-        var layer = canDrag(block) && block.hasMultipleNativeResults() ? resultChoiceLayer(block) : null;
+        var layer = canDrag(block) ? resultChoiceLayer(block) : null;
         var names = layer == null ? List.<String>of() : layer.source().orElseThrow().outputNames();
         if (resultBlock != block || !names.equals(catalogResults)) {
             var previous = resultBlock == block ? (CatalogOutput) catalogResult.getSelectedItem() : null;

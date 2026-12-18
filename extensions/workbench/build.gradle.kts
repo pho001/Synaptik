@@ -15,6 +15,7 @@ dependencies {
     implementation(project(":signal"))
     implementation(project(":image"))
     implementation(project(":ml"))
+    implementation(project(":extensions:model-catalog"))
     implementation(project(":extensions:onnx"))
     implementation(project(":execution"))
     runtimeOnly(project(":backends:xla"))

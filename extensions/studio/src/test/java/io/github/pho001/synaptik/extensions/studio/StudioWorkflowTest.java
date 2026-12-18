@@ -20,6 +20,7 @@ import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
+import io.github.pho001.synaptik.extensions.catalog.LayerPreset;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
@@ -279,12 +280,12 @@ class StudioWorkflowTest {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3, 5, 8));
         var positions = new TensorDescriptor(DataType.INT64, Shape.of(2, 5));
         var mask = new TensorDescriptor(DataType.BOOL, Shape.of(2, 5));
-        var roles = NativeBuilderLayers.sides("RotaryPositions", List.of(input), PrecisionPolicy.FLOAT32);
+        var roles = LayerPreset.ROTARY_POSITIONS.sides(List.of(input), PrecisionPolicy.FLOAT32);
         assertTrue(roles.getFirst().compatible().test(positions));
         assertTrue(roles.getLast().compatible().test(mask));
         assertFalse(roles.getFirst().compatible().test(new TensorDescriptor(DataType.INT64, Shape.of(2, 3))));
         var boundary = List.of(input, positions, mask);
-        assertEquals(boundary, NativeBuilderLayers.build("RotaryPositions", "rotate", boundary, PrecisionPolicy.FLOAT32)
+        assertEquals(boundary, LayerPreset.ROTARY_POSITIONS.build("rotate", boundary, PrecisionPolicy.FLOAT32)
                 .inputDescriptors());
     }
 
@@ -320,9 +321,9 @@ class StudioWorkflowTest {
         var differentColumns = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         var differentRows = new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 4));
         var broadcast = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
-        var stack = NativeBuilderLayers.sides("Stack", List.of(input), PrecisionPolicy.FLOAT32).getFirst().compatible();
-        var concat = NativeBuilderLayers.sides("Concat", List.of(input), PrecisionPolicy.FLOAT32).getFirst().compatible();
-        var divide = NativeBuilderLayers.sides("Divide", List.of(input), PrecisionPolicy.FLOAT32).getFirst().compatible();
+        var stack = LayerPreset.STACK.sides(List.of(input), PrecisionPolicy.FLOAT32).getFirst().compatible();
+        var concat = LayerPreset.CONCAT.sides(List.of(input), PrecisionPolicy.FLOAT32).getFirst().compatible();
+        var divide = LayerPreset.DIVIDE.sides(List.of(input), PrecisionPolicy.FLOAT32).getFirst().compatible();
         assertTrue(stack.test(same));
         assertFalse(stack.test(broadcast));
         assertTrue(concat.test(differentColumns));
@@ -409,6 +410,33 @@ class StudioWorkflowTest {
             assertEquals(Shape.of(1, 32), results.getLast().descriptor().shape());
             for (var value : results.getFirst().toFloatArray()) assertTrue(value >= 0);
         }
+    }
+
+    @Test void nativeCatalogLinearPreservesAnExistingTypedInlet() throws Exception {
+        var file = directory.resolve("linear-before-relu.synmodel");
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("/ReLU\r\r", "Preflight passed");
+            io.send("\r", "Edit relu-1");
+            io.send("/Insert layer before\r\r", "Add a layer");
+            io.send("/Linear\r\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + file + "\r", "Selected N0");
+        }
+        var saved = Artifacts.load(file);
+        var source = saved.program().source().orElseThrow();
+        var linear = source.structure().children().getFirst();
+        var relu = source.structure().children().get(1);
+        assertEquals("Linear", linear.layer().kind());
+        assertEquals("ReLU", relu.layer().kind());
+        assertEquals(Shape.of(4, 4), saved.state().schema().entry("linear-2/weight").descriptor().shape());
+        var ports = new AuthoredPorts(source.graph());
+        assertEquals(withoutAliases(ports, linear.anchor().orElseThrow().result()),
+                withoutAliases(ports, ports.inputs(relu).getFirst()));
     }
 
     @Test void newNativeDraftInsertsOnALinearEdgeAndTrainsBeforeFirstSave() throws Exception {
@@ -658,10 +686,10 @@ class StudioWorkflowTest {
     private static ModelArtifact authoredWiredFixture() throws IOException {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
         var revision = ModelRevision.createNative(List.of(input, input), List.of("left", "right"), PrecisionPolicy.FLOAT32)
-                .withBlockAtPublication(0, "positive", NativeBuilderLayers.build("ReLU", "positive",
+                .withBlockAtPublication(0, "positive", LayerPreset.RELU.build("positive",
                         List.of(input), PrecisionPolicy.FLOAT32), 0, List.of());
         var rawRight = inputAnchor(revision, 1);
-        revision = revision.withBlock("other", NativeBuilderLayers.build("ReLU", "other",
+        revision = revision.withBlock("other", LayerPreset.RELU.build("other",
                 List.of(input), PrecisionPolicy.FLOAT32), List.of(rawRight));
         var other = revision.definition().children().get(1);
         var built = revision.withUseName(other.useId().orElseThrow(), "positive").build(true).artifact();
@@ -2326,11 +2354,11 @@ class StudioWorkflowTest {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
         var precision = PrecisionPolicy.FLOAT32;
         var draft = ModelRevision.createNative(List.of(input), precision)
-                .withBlockAtPublication(0, "first", NativeBuilderLayers.build("Identity", "first", List.of(input), precision), 0, List.of());
+                .withBlockAtPublication(0, "first", LayerPreset.IDENTITY.build("first", List.of(input), precision), 0, List.of());
         var from = draft.definition().children().getFirst().anchor().orElseThrow();
         draft = draft.withOutput("right", from)
-                .withBlockAtPublication(0, "left", NativeBuilderLayers.build("Tanh", "left", List.of(input), precision), 0, List.of())
-                .withBlockAtPublication(1, "right", NativeBuilderLayers.build("ReLU", "right", List.of(input), precision), 0, List.of());
+                .withBlockAtPublication(0, "left", LayerPreset.TANH.build("left", List.of(input), precision), 0, List.of())
+                .withBlockAtPublication(1, "right", LayerPreset.RELU.build("right", List.of(input), precision), 0, List.of());
         Path source = directory.resolve("branch.synmodel"), saved = directory.resolve("inserted.synmodel");
         Artifacts.save(source, draft.build(true).artifact());
         try (var io = inspect(source)) {
