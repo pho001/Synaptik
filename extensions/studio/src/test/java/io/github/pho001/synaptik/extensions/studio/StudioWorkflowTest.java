@@ -6,11 +6,16 @@ import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.execution.run.BatchSource;
+import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
+import io.github.pho001.synaptik.execution.run.RunPhase;
 import io.github.pho001.synaptik.execution.run.RunProgress;
+import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
@@ -603,6 +608,52 @@ class StudioWorkflowTest {
         assertSnapshotBytes(initial, saved.state());
     }
 
+    @Test void authoredTrainingPairOpensForEditingAndOnlyTheCheckpointOffersResume() throws Exception {
+        Path checkpointPath = directory.resolve("checkpoint.synmodel"), modelPath = directory.resolve("model.synmodel");
+        var boundary = saveAuthoredRun(checkpointPath, modelPath);
+        var checkpoint = ArtifactInspection.open(checkpointPath).document();
+        var model = ArtifactInspection.open(modelPath).document();
+        var nativeSource = boundary.model().program().source().orElseThrow();
+        for (var document : List.of(checkpoint, model)) {
+            var openedSource = assertAuthoredGraph(document.model(), "encoder", 1, Shape.of(2, 3, 64), Shape.of(2, 3, 10));
+            assertEquals(nativeSource, openedSource);
+            assertAuthoredIdentities(nativeSource, openedSource);
+            assertSnapshotBytes(boundary.model().state(), document.model().state());
+        }
+        assertNull(model.run());
+        assertEquals(boundary.progress(), checkpoint.run().progress());
+        assertEquals(1, checkpoint.run().progress().completedBatches());
+        assertEquals(2, checkpoint.run().progress().completedExamples());
+        assertEquals(boundary.metrics(), checkpoint.run().metrics());
+        assertEquals(1, checkpoint.run().metrics().training().observedBatches());
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var data = BatchFiles.open(directory.resolve("authored-training.synbatches"));
+             var resumed = TrainingRunner.resume(runtime, RunFiles.load(checkpointPath), data, new RunTrace())) {
+            assertEquals(boundary.source(), data.snapshot());
+            assertEquals(-1L, HostValue.longs(Shape.of(3), 2, 4, 2).data().mismatch(data.peek().inputs().get(1).data()));
+        }
+
+        for (var path : List.of(modelPath, checkpointPath)) {
+            try (var io = new Session(null)) {
+                io.await("EXPERIMENT / Overview", 0);
+                io.send("\033OS/Open model file\r\r", "OPEN MODEL FILE /");
+                io.send("\033[H\033[B\r", "Directory or exact file path");
+                io.send("\025" + path + "\r", "Selected N0");
+                if (path.equals(checkpointPath)) {
+                    io.send("\033OS/Resume from training snapshot\r\r", "Continue from training snapshot");
+                    io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+                } else {
+                    io.send("\033OS/Resume from training snapshot\r", "No matching entries.");
+                    io.send("\033", "Selected N0");
+                    io.send("\033OS/Edit model\r\r", "Preflight passed");
+                }
+                io.send("\r", "Rename use…");
+                assertTrue(io.started.isEmpty());
+            }
+        }
+    }
+
     @Test void authoredRenameCanBeUndoneAndReappliedWithoutChangingTheSavedRun() throws Exception {
         Path source = directory.resolve("trained.synmodel"), revised = directory.resolve("renamed.synmodel");
         var checkpoint = saveAuthoredRun(source);
@@ -863,11 +914,16 @@ class StudioWorkflowTest {
     }
 
     private RunCheckpoint saveAuthoredRun(Path source) throws Exception {
+        return saveAuthoredRun(source, null);
+    }
+
+    private RunCheckpoint saveAuthoredRun(Path source, Path modelOnly) throws Exception {
         var model = authoredModel();
         var target = model.outputDescriptor();
         var optimizer = new Sgd(.05, .5, 0);
         var objective = new ModelPreparation.Objective(0, target,
-                (value, expected) -> value.meanSquaredError(expected, LossReduction.MEAN), Map.of());
+                (value, expected) -> value.meanSquaredError(expected, LossReduction.MEAN), Map.of("mse",
+                (value, expected) -> MetricValue.mean(value.meanSquaredError(expected, LossReduction.NONE))));
         var evaluation = new ModelPreparation.Evaluation(0, target, Map.of("mse",
                 (value, expected) -> MetricValue.mean(value.meanSquaredError(expected, LossReduction.NONE))));
         var initial = ModelPreparation.training(model, model.initialState(), objective, Optional.of(evaluation),
@@ -877,26 +933,43 @@ class StudioWorkflowTest {
         var batch = new TrainingBatch(List.of(authoredValues(Shape.of(2, 8, 128)),
                 HostValue.longs(Shape.of(3), 0, 1, 0), HostValue.floats(target.shape(), targets)), 2);
         Path batches = directory.resolve("authored-training.synbatches");
-        BatchFiles.save(batches, List.of(batch, batch));
+        BatchFiles.save(batches, List.of(batch, new TrainingBatch(List.of(batch.inputs().getFirst(),
+                HostValue.longs(Shape.of(3), 2, 4, 2), batch.inputs().getLast()), batch.examples())));
 
-        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(initial).compileTraining();
-             var data = BatchFiles.open(batches)) {
-            double loss = session.run(data.peek().inputs()).toFloatArray()[0];
-            data.advance();
-            var trained = session.artifact();
-            for (var entry : model.schema().entries()) {
-                String name = entry.name();
-                String momentum = "optimizer/sgd/momentum/" + name;
-                assertNotEquals(-1L, initial.state().data(name).mismatch(trained.state().data(name)), name);
-                assertNotEquals(-1L, initial.state().data(momentum).mismatch(trained.state().data(momentum)), momentum);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla")); var data = BatchFiles.open(batches)) {
+            class StopAfterFirstBatch implements BatchSource {
+                TrainingRunner runner;
+                @Override public List<TensorDescriptor> inputDescriptors() { return data.inputDescriptors(); }
+                @Override public long batchesPerEpoch() { return data.batchesPerEpoch(); }
+                @Override public long examplesPerEpoch() { return data.examplesPerEpoch(); }
+                @Override public TrainingBatch peek() throws IOException { return data.peek(); }
+                @Override public void advance() {
+                    data.advance();
+                    runner.requestStop();
+                }
+                @Override public void nextEpoch() { data.nextEpoch(); }
+                @Override public BatchSourceState snapshot() { return data.snapshot(); }
+                @Override public void close() {}
             }
-            assertEquals(1L, trained.state().data(LearningRateState.stepState(optimizer))
-                    .get(ValueLayout.JAVA_LONG_UNALIGNED, 0));
-            var checkpoint = new RunCheckpoint(trained, RunOptions.epochs(2), data.snapshot(),
-                    new RunProgress(1, batch.examples(), 0, OptionalDouble.of(loss), loss, 1));
-            RunFiles.save(source, checkpoint);
-            return checkpoint;
+            var stop = new StopAfterFirstBatch();
+            try (var runner = TrainingRunner.create(runtime, initial, stop, RunOptions.epochs(2), new RunTrace())) {
+                stop.runner = runner;
+                runner.run();
+                assertEquals(RunPhase.STOPPED, runner.snapshot().phase());
+                var checkpoint = runner.checkpoint();
+                var trained = checkpoint.model();
+                for (var entry : model.schema().entries()) {
+                    String name = entry.name();
+                    String momentum = "optimizer/sgd/momentum/" + name;
+                    assertNotEquals(-1L, initial.state().data(name).mismatch(trained.state().data(name)), name);
+                    assertNotEquals(-1L, initial.state().data(momentum).mismatch(trained.state().data(momentum)), momentum);
+                }
+                assertEquals(1L, trained.state().data(LearningRateState.stepState(optimizer))
+                        .get(ValueLayout.JAVA_LONG_UNALIGNED, 0));
+                RunFiles.save(source, checkpoint);
+                if (modelOnly != null) Artifacts.save(modelOnly, runner.modelArtifact());
+                return checkpoint;
+            }
         }
     }
 

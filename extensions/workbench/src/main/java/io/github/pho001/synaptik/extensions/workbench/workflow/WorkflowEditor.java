@@ -594,6 +594,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
         var type = direct ? Workflow.Type.CHECKPOINT : workflow.outputType(source.id(), wire.output());
         var run = WorkflowModels.checkpoint(value);
         boolean checkpoint = run != null || type == Workflow.Type.CHECKPOINT;
+        boolean loadedModel = value instanceof WorkflowValue.Model;
         boolean saved = type == Workflow.Type.MODEL && source.kind() == WorkflowCatalog.TRAIN;
         var settings = WorkflowLearning.savedSettings(value);
         Long completed = run == null ? null : WorkflowLearning.completedEpochs(run);
@@ -618,14 +619,16 @@ public final class WorkflowEditor implements WorkbenchDocument {
                 settings = preview.settings();
                 completed = preview.completedEpochs();
                 checkpoint |= completed != null;
+                loadedModel = true;
             }
         }
         saved |= settings != null;
+        boolean hideResume = loadedModel && !checkpoint;
         var selectedMode = block.parameters().get(WorkflowLearning.RUN_MODE);
         if (selectedMode.equals(WorkflowLearning.RESUME_RUN) && !checkpoint) {
             parameters.add(row(new JLabel("Resume requires a model saved with run continuation.")));
             showParameterForm(block, block.kind().parameters.stream()
-                    .filter(field -> field.id().equals(WorkflowLearning.RUN_MODE)).toList());
+                    .filter(field -> field.id().equals(WorkflowLearning.RUN_MODE)).toList(), hideResume);
             return;
         }
         boolean resuming = checkpoint && (direct || !selectedMode.equals(WorkflowLearning.NEW_RUN));
@@ -651,7 +654,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
                         : !p.id().equals("epoch") && (!frozen || p.id().equals("epochs") || p.id().equals("lastBatch"))))
                 .filter(p -> !character || (!p.id().equals("loss") && !p.id().equals("lastBatch")))
                 .toList();
-        showParameterForm(block, fields);
+        showParameterForm(block, fields, hideResume);
         if (!binding.isBlank()) parameters.add(row(button("Reset input binding…", () -> resetTraining(block.id()))));
         showParameterTable(settings);
     }
@@ -728,6 +731,11 @@ public final class WorkflowEditor implements WorkbenchDocument {
     }
 
     private Map<String, JComponent> showParameterForm(Workflow.Block block, List<WorkflowCatalog.Parameter> fields) {
+        return showParameterForm(block, fields, false);
+    }
+
+    private Map<String, JComponent> showParameterForm(Workflow.Block block, List<WorkflowCatalog.Parameter> fields,
+                                                      boolean hideResume) {
         var controls = new LinkedHashMap<String, JComponent>();
         var advanced = new JPanel();
         advanced.setLayout(new BoxLayout(advanced, BoxLayout.Y_AXIS));
@@ -738,8 +746,12 @@ public final class WorkflowEditor implements WorkbenchDocument {
             if (field.text()) {
                 control = new JTextField(current, 13);
             } else if (!field.choices().isEmpty()) {
-                var choices = new JComboBox<>(field.choices().toArray(WorkflowCatalog.Choice[]::new));
-                choices.setSelectedItem(field.choices().stream().filter(choice -> choice.id().equals(current)).findFirst().orElseThrow());
+                boolean filterResume = hideResume && field.id().equals(WorkflowLearning.RUN_MODE);
+                var offered = filterResume ? field.choices().stream()
+                        .filter(choice -> !choice.id().equals(WorkflowLearning.RESUME_RUN)).toList() : field.choices();
+                String selected = filterResume && current.equals(WorkflowLearning.RESUME_RUN) ? field.defaultValue() : current;
+                var choices = new JComboBox<>(offered.toArray(WorkflowCatalog.Choice[]::new));
+                choices.setSelectedItem(offered.stream().filter(choice -> choice.id().equals(selected)).findFirst().orElseThrow());
                 control = choices;
             } else {
                 var model = field.integer()

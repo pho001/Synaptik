@@ -99,11 +99,23 @@ class AuthoredHeadRevisionRunTest {
             var trained = Artifacts.load(trainedPath);
             var modelOnly = Artifacts.load(modelOnlyPath);
             assertTrue(RunFiles.decode(modelOnly).isEmpty());
+            var noRun = assertThrows(IOException.class, () -> RunFiles.load(modelOnlyPath));
+            assertTrue(noRun.getMessage().contains("no run continuation"), noRun::getMessage);
             assertEquals(first.model().program(), modelOnly.program());
             assertSnapshot(trainedState, modelOnly.state());
             assertSnapshot(trainedState, trained.state());
-            assertSavedBoundary(first, RunFiles.load(trainedPath));
+            var reopenedBoundary = RunFiles.load(trainedPath);
+            assertSavedBoundary(first, reopenedBoundary);
+            assertEquals(1, reopenedBoundary.progress().completedBatches());
+            assertEquals(2, reopenedBoundary.progress().completedExamples());
+            assertTrue(reopenedBoundary.progress().lastLoss().isPresent());
+            assertEquals(1, reopenedBoundary.metrics().training().observedBatches());
             var trainedRevision = ModelRevision.open(trained);
+            var modelOnlyRevision = ModelRevision.open(modelOnly);
+            assertEquals(source(trainedRevision), source(modelOnlyRevision));
+            var modelOnlySource = source(modelOnlyRevision);
+            assertEquals(owner(source(trainedRevision), "encoder"), owner(modelOnlySource, "encoder"));
+            assertEquals(owner(source(trainedRevision), "head"), owner(modelOnlySource, "head"));
             var copiedPath = temp.resolve("unchanged.synmodel");
             Artifacts.save(copiedPath, trainedRevision.build(true).artifact());
             assertEquals(Artifacts.versionToken(trainedPath), Artifacts.versionToken(copiedPath));
@@ -307,6 +319,7 @@ class AuthoredHeadRevisionRunTest {
         try (var source = new FixedBatches(batches);
              var runner = TrainingRunner.resume(runtime, checkpoint, source, new RunTrace())) {
             assertEquals(checkpoint.source(), source.snapshot());
+            assertSame(batches.get(1), source.peek(), "resume must start at the next unacknowledged batch");
             runner.run();
             assertEquals(RunPhase.COMPLETED, runner.snapshot().phase());
             var continued = runner.checkpoint();
