@@ -239,6 +239,44 @@ final class AuthoredModelEdit {
         return graph;
     }
 
+    static Model.Source reconnectPublication(Model.Source source, int index, Anchor from) {
+        var root = source.structure();
+        if (!root.layer().kind().equals("Wired") || index < 0 || index >= source.outputNames().size())
+            throw new IllegalArgumentException("Expected an editable Wired output at index " + index);
+        var graph = source.graph();
+        var value = from.result();
+        var publications = source.computation().graph().forwardOutputs();
+        if (!from.region().isEmpty() || publications.subList(0, source.outputNames().size()).contains(value)
+                || !(source.inputs().stream().anyMatch(input -> graph.inputs().get(input.graphInputIndex()).equals(value))
+                        || declaredResult(root, from)))
+            throw new IllegalArgumentException("Connect a data input or named result in the root scope");
+        var publication = new Anchor(List.of(), publications.get(index));
+        var declaration = root.anchor().filter(publication::equals).isPresent() ? root : root.children().stream()
+                .filter(use -> use.layer().kind().equals("ScopeOutput") && use.anchor().filter(publication::equals).isPresent())
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("Missing Wired output boundary at index " + index));
+        var use = find(source, declaration);
+        if (!(use.node().operation() instanceof GraphOperation.Alias))
+            throw new IllegalArgumentException("Expected an alias at Wired output " + index);
+        if (use.node().inputs().getFirst().equals(value)) return source;
+        var result = publication.result();
+        if (publications.indexOf(result) != publications.lastIndexOf(result)
+                || graph.nodes().stream().anyMatch(node -> node.inputs().contains(result))
+                || DescriptorConstants.index(source).getOrDefault(List.of(), Map.of()).values().stream()
+                        .anyMatch(recipe -> recipe.reference().equals(result)))
+            throw new IllegalArgumentException("Wired output " + index + " does not have an independent publication alias");
+        requireUniqueAnchor(root, declaration);
+        var edit = GraphEdit.replace(graph, use.node().id(), use.node().operation(), List.of(value));
+        // Only the terminal marker's descriptor changes. Unrelated groups may use that same old descriptor.
+        return remapSource(source, root, new ScopeEdit(edit, null, null), false);
+    }
+
+    private static boolean declaredResult(ModelStructure scope, Anchor value) {
+        for (var child : scope.children()) {
+            if (child.anchor().filter(value::equals).isPresent() || declaredResult(child, value)) return true;
+        }
+        return false;
+    }
+
     static Model.Source selectRepeatOutput(Model.Source source, ModelStructure projection, int outputIndex) {
         if (!projection.layer().kind().equals("Projection") || projection.children().isEmpty()
                 || !zeroSharedRepeat(projection.children().getFirst()))
@@ -316,6 +354,19 @@ final class AuthoredModelEdit {
         requireUniqueAnchor(source.structure(), use.declaration());
         var recipes = DescriptorConstants.index(source);
         var edit = rewrite(source.graph(), use.region(), 0, use.node(), operation, recipes);
+        var edited = remapSource(source, tree, edit, true);
+        if (recipes.isEmpty() && (removed == null || removed.isEmpty())) return edited;
+        var stale = new HashMap<List<RegionStep>, BitSet>();
+        if (removed != null && !removed.isEmpty()) {
+            var next = declaration(edited, use.declaration().useId().orElseThrow());
+            var path = next.anchor().orElseThrow().region();
+            if (recipes.isEmpty()) return UnaryFragmentEdit.prune(edited, path, removed);
+            stale.put(path, removed);
+        }
+        return DescriptorConstants.compact(source, edited, stale);
+    }
+
+    private static Model.Source remapSource(Model.Source source, ModelStructure tree, ScopeEdit edit, boolean retypeUnanchored) {
         var graph = edit.result().graph();
         var original = source.computation();
         var publications = original.graph().forwardOutputs();
@@ -323,7 +374,7 @@ final class AuthoredModelEdit {
                 original.bindings(), original.forwardOutputCount());
         var retyped = new HashMap<List<RegionStep>, Set<TensorDescriptor>>();
         Map<Graph, AuthoredPorts> producerIndexes = new IdentityHashMap<>();
-        collectRetyped(source.graph(), graph, edit, new ArrayList<>(), retyped, producerIndexes);
+        if (retypeUnanchored) collectRetyped(source.graph(), graph, edit, new ArrayList<>(), retyped, producerIndexes);
         var groupScopes = new IdentityHashMap<ModelStructure, List<RegionStep>>();
         if (!retyped.isEmpty()) indexGroupScopes(tree, groupScopes);
         var structure = remap(tree, source.graph(), graph, edit, producerIndexes,
@@ -335,17 +386,8 @@ final class AuthoredModelEdit {
             structure = new ModelStructure(new LayerInfo(root.name(), root.kind(), publicInputs, publicResults,
                     root.stateNames()), structure.children(), structure.attributes(), structure.useId(), structure.stateUses(), structure.anchor());
         }
-        var edited = new Model.Source(computation, structure, source.precision(), source.inputs(), source.outputNames(),
+        return new Model.Source(computation, structure, source.precision(), source.inputs(), source.outputNames(),
                 source.modeInputIndex(), source.stateSlots());
-        if (recipes.isEmpty() && (removed == null || removed.isEmpty())) return edited;
-        var stale = new HashMap<List<RegionStep>, BitSet>();
-        if (removed != null && !removed.isEmpty()) {
-            var next = declaration(edited, use.declaration().useId().orElseThrow());
-            var path = next.anchor().orElseThrow().region();
-            if (recipes.isEmpty()) return UnaryFragmentEdit.prune(edited, path, removed);
-            stale.put(path, removed);
-        }
-        return DescriptorConstants.compact(source, edited, stale);
     }
 
     static void requireUniqueAnchor(ModelStructure scope, ModelStructure use) {

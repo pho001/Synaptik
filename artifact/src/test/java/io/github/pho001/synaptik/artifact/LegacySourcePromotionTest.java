@@ -1,5 +1,8 @@
 package io.github.pho001.synaptik.artifact;
 
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.WiredPlan;
@@ -336,6 +339,47 @@ class LegacySourcePromotionTest {
         assertEquals(List.of(new ValueType.Tensor(input)), reopened.program().inputTypes());
         assertEquals(List.of(new ValueType.Tensor(output)), reopened.program().outputTypes());
         assertEquals(Optional.of(projection), scope.children().getFirst().useId());
+    }
+
+    @Test void reconnectingAPublicationRetypesOnlyTheTerminalMarker() throws IOException {
+        var wide = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
+        var narrow = wide.withShape(Shape.of(1, 2));
+        var branch = Model.builder().input(wide).named("first").identity().named("second").identity().build();
+        var state = new LayerState(PrecisionPolicy.FLOAT32);
+        state.add(branch);
+        var plan = new WiredPlan("model", List.of(new WiredPlan.Block("branch", branch, List.of(new WiredPlan.Port(-1, 0)))),
+                List.of(new WiredPlan.Port(0, 0)), state);
+        var model = state.model(List.of(wide, narrow), plan);
+        var artifact = ModelPreparation.inference(model, model.initialState());
+        var revision = ModelRevision.open(artifact);
+        var before = revision.authoredSource().orElseThrow();
+        var forward = new ModelStructure.Anchor(List.of(), before.graph().inputs().get(before.inputs().get(1).graphInputIndex()));
+        var path = directory.resolve("rewired-output.synmodel");
+        Artifacts.save(path, revision.withPublication(0, forward).build(true).artifact());
+        var after = Artifacts.load(path).program().source().orElseThrow();
+        assertEquals(List.of(narrow), after.structure().layer().outputs());
+        assertEquals(before.structure().children().getFirst(), after.structure().children().getFirst());
+    }
+
+    @Test void refusesToReconnectASharedPublicationAlias() {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var branch = Model.builder().input(input).named("activation").relu().build();
+        var port = new WiredPlan.Port(0, 0);
+        var model = wired("model", input, branch, "activation", List.of(port, port));
+        var source = model.source().orElseThrow();
+        var graph = source.graph();
+        var publication = source.computation().graph().forwardOutputs().getFirst();
+        var aliased = new Graph(graph.values(), graph.nodes(), graph.inputs(), List.of(publication));
+        var computation = new StatefulGraph(new CapturedGraph(aliased, List.of(publication, publication), List.of()),
+                model.schema(), source.computation().bindings(), 2);
+        var shared = new Model.Source(computation, source.structure(), source.precision(), source.inputs(), source.outputNames(),
+                source.modeInputIndex(), source.stateSlots());
+
+        var loaded = Model.fromSource(shared, model.initialState());
+        var revision = ModelRevision.open(ModelPreparation.inference(loaded, loaded.initialState()));
+        var from = new ModelStructure.Anchor(List.of(), graph.inputs().get(source.inputs().getFirst().graphInputIndex()));
+        var error = assertThrows(IllegalArgumentException.class, () -> revision.withPublication(0, from));
+        assertTrue(error.getMessage().contains("independent publication alias"), error::getMessage);
     }
 
     private static ModelArtifact withHierarchy(ModelArtifact saved, ModelStructure structure) {

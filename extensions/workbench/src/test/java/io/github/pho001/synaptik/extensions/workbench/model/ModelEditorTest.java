@@ -1232,19 +1232,9 @@ class ModelEditorTest {
     }
 
     @Test void reconnectsAPromotedPrimitiveInletFromTheCanvas(@TempDir Path temp) throws Exception {
-        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
-        var output = input.withShape(Shape.of(1, 4));
-        var model = Model.define(PrecisionPolicy.FLOAT32, List.of(input, input), new StateSchema(List.of()), Map.of(),
-                (data, state, mode) -> ForwardResult.of(Tensor.concat(1, data.getFirst(), data.getLast())));
-        var raw = ModelPreparation.inference(model, model.initialState());
-        var concat = new ModelStructure(new LayerInfo("concat", "Concat", List.of(input, input), List.of(output), List.of()),
-                List.of(), Map.of("axis", "1", "input/0", "in:0", "input/1", "in:1"));
-        var wired = new ModelStructure(new LayerInfo("model", "Wired", List.of(input, input), List.of(output), List.of()),
-                List.of(concat), Map.of("output/0", "out:0:concat"));
-        var program = new ModelProgram(raw.program().inference(), Optional.empty(), Map.of(), Optional.empty(), Optional.of(wired));
         var source = temp.resolve("promoted-concat.synmodel");
         var target = temp.resolve("rewired-concat.synmodel");
-        Artifacts.save(source, ArtifactMigration.promoteDefinition(new ModelArtifact(program, raw.state())));
+        Artifacts.save(source, promotedConcat(false));
         var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
 
         SwingUtilities.invokeAndWait(() -> {
@@ -1262,6 +1252,67 @@ class ModelEditorTest {
             var prediction = inference.run(List.of(left, right)).getFirst();
             assertArrayEquals(new float[]{1, 2, 1, 2}, prediction.toFloatArray(), 0);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reconnectsWiredOutputFromTheCanvasWithoutRenamingTheSlot(boolean multiple, @TempDir Path temp) throws Exception {
+        var source = temp.resolve("promoted-concat.synmodel");
+        var target = temp.resolve("rewired-output.synmodel");
+        var original = promotedConcat(multiple);
+        Artifacts.save(source, original);
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(source, opened, () -> {});
+            try {
+                if (multiple) {
+                    dragWire(canvas(editor), "Input · Output 2", "Output · Input 2", 0);
+                    assertFalse(editor.needsSave(), "the displayed passthrough is already connected");
+                }
+                String producer = multiple ? "Input · Output 1" : "Input · Output 2";
+                dragWire(canvas(editor), producer, "Output · Input 1", 0);
+                assertTrue(editor.needsSave(), editor.status::getText);
+                dragWire(canvas(editor), producer, "Output · Input 1", 0);
+                button(editor.view(), "Undo").doClick(0);
+                assertFalse(editor.needsSave(), "dropping the current producer again must not create another history entry");
+                button(editor.view(), "Redo").doClick(0);
+                dragWire(canvas(editor), "concat · Output 1", "Output · Input 1", 0);
+                button(editor.view(), "Undo").doClick(0);
+                if (multiple) dragWire(canvas(editor), "concat · Output 1", "Output · Input 2", 0);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+
+        var saved = Artifacts.load(target);
+        assertEquals(original.program().outputNames(), saved.program().outputNames());
+        assertEquals(Shape.of(1, 2), authored(saved).structure().layer().outputs().getFirst().shape());
+        try (var runtime = Runtimes.open();
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            var left = HostValue.floats(Shape.of(1, 2), 1, 2);
+            var right = HostValue.floats(Shape.of(1, 2), 3, 4);
+            var predictions = inference.run(List.of(left, right));
+            assertArrayEquals((multiple ? left : right).toFloatArray(), predictions.getFirst().toFloatArray());
+            if (multiple) assertArrayEquals(new float[]{1, 2, 1, 2}, predictions.getLast().toFloatArray());
+        }
+    }
+
+    private static ModelArtifact promotedConcat(boolean multiple) throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var output = input.withShape(Shape.of(1, 4));
+        var model = Model.define(PrecisionPolicy.FLOAT32, List.of(input, input), new StateSchema(List.of()), Map.of(),
+                (data, state, mode) -> {
+                    var joined = Tensor.concat(1, data.getFirst(), multiple ? data.getFirst() : data.getLast());
+                    return multiple ? new ForwardResult(List.of(joined, data.getLast()), Map.of()) : ForwardResult.of(joined);
+                });
+        var raw = ModelPreparation.inference(model, model.initialState());
+        var concat = new ModelStructure(new LayerInfo("concat", "Concat", List.of(input, input), List.of(output), List.of()),
+                List.of(), Map.of("axis", "1", "input/0", "in:0", "input/1", multiple ? "in:0" : "in:1"));
+        var wired = new ModelStructure(new LayerInfo("model", "Wired", List.of(input, input), model.outputDescriptors(), List.of()),
+                List.of(concat), multiple ? Map.of("output/0", "out:0:concat", "output/1", "in:1") : Map.of("output/0", "out:0:concat"));
+        var aliases = new ModelProgram.PortNames(List.of("left", "right"), multiple ? List.of("features", "passthrough") : List.of("features"));
+        var program = new ModelProgram(raw.program().inference(), Optional.empty(), Map.of(), Optional.empty(),
+                Optional.of(wired), Optional.of(aliases), Optional.empty());
+        return ArtifactMigration.promoteDefinition(new ModelArtifact(program, raw.state()));
     }
 
     @Test void authoredMixedPrecisionLinearShowsOnlyItsRealDataInlet(@TempDir Path temp) throws Exception {

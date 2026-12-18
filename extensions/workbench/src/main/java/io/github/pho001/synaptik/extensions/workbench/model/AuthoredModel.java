@@ -236,7 +236,7 @@ final class AuthoredModel implements ModelEditor.Content {
                 if (viewport.getViewport().getView() instanceof NetworkCanvas current) showInspector(current, node);
             }, placements, new NetworkCanvas.Editing((from, into) -> connect(result, from, into), this::disconnect,
                     null, this::place, () -> true,
-                    (from, into) -> editableInlet(into) && result.authoredOutlets().containsKey(from.geometry()),
+                    (from, into) -> canConnect(result, from, into),
                     this::disconnected, node -> node.structure() != null, this::editableInlet));
             canvas.showLayerDetails(editor.layerDetails.isSelected());
             viewport.setViewportView(canvas);
@@ -847,7 +847,27 @@ final class AuthoredModel implements ModelEditor.Content {
         };
     }
 
+    private boolean canConnect(NetworkLayout.Result layout, NetworkCanvas.Port from, NetworkCanvas.Port into) {
+        var value = layout.authoredOutlets().get(from.geometry());
+        return value != null && (editableInlet(into) || editablePublication(into)
+                && (from.node().structure() != null || region.inputs().contains(value)));
+    }
+
+    private boolean editablePublication(NetworkCanvas.Port port) {
+        return !port.output() && port.node().structure() == null && port.node().title().equals("Output")
+                && scope.isEmpty() && displayedRegion == region
+                && draft.revision().definition().layer().kind().equals("Wired");
+    }
+
     private void connect(NetworkLayout.Result layout, NetworkCanvas.Port from, NetworkCanvas.Port into) {
+        if (editablePublication(into)) {
+            if (into.geometry().getIncomingEdges().stream().anyMatch(edge -> edge.getSources().contains(from.geometry()))) return;
+            int index = into.index();
+            var reference = new Anchor(scope, layout.authoredOutlets().get(from.geometry()));
+            editor.inspector.setSelectedComponent(editor.inspector.getComponentAt(1));
+            edit(() -> draft.revision().withPublication(index, reference), null, null, false);
+            return;
+        }
         var key = inlet(into);
         var use = into.node().structure();
         var operands = markerPortUse(use) ? ports.inputs(use)

@@ -670,6 +670,20 @@ public final class ModelRevision {
     }
 
     /**
+     * Reconnects a public output of an authored Wired root to a data input or a named use's result.
+     * The publication slot and its name stay the same; its descriptor follows the new connection.
+     * @param outputIndex zero-based public output position
+     * @param from root-scope value in this revision
+     * @return edited revision over the same base state
+     * @throws IllegalArgumentException if the slot or source is not an editable root port
+     */
+    public ModelRevision withPublication(int outputIndex, ModelStructure.Anchor from) {
+        var draft = requireAuthored();
+        var next = AuthoredModelEdit.reconnectPublication(draft, outputIndex, Objects.requireNonNull(from, "source value"));
+        return next == draft ? this : authoredRevision(source, next);
+    }
+
+    /**
      * Reconnects one operand of an authored Gather variant, position layer, block, primitive leaf, identity, Concat or RepeatPort.
      * The new value may be another use's result or a graph input; it must belong to the same region.
      * @param useId stable UUID of the consuming use
