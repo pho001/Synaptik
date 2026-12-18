@@ -149,9 +149,9 @@ public final class BranchCompositionExamples {
                     return new ForwardResult(List.of(counted.add(random.output())), Map.of(
                             "count", state.get("count").add(ScalarValue.float32(1)), "rng", random.nextState().tensor()));
                 });
-        Model view = block.withInspection(block.layers(), block.structure()); // new view, same state leaves
+        // Using the same block in both branches shares its state, not just its configuration.
         Model merged = Merging.add("training", List.of(
-                new Merging.Branch("first", block), new Merging.Branch("second", view)));
+                new Merging.Branch("first", block), new Merging.Branch("second", block)));
         StateSnapshot initial = merged.initialState(); // count = 0; one shared RNG key/counter
         Tensor x = Tensor.full(Shape.of(2), ScalarValue.float32(2));
         ForwardResult training = merged.forward(x, ForwardMode.TRAINING);

@@ -2354,12 +2354,10 @@ public final class NeuralExamples {
         // @start region="metadataInspection"
         Model model = Model.builder().input(DataType.FLOAT32, 2, 3).named("dense").linear(4).build();
         StateSnapshot initial = model.initialState(); // detached weight[4,3], zero bias[4]; 16 parameters
-        LayerInfo layer = new LayerInfo("dense", "Linear", model.inputDescriptors(), model.outputDescriptors(), model.parameters());
-        ModelStructure tree = new ModelStructure(layer, List.of(), Map.of("outFeatures", "4"));
+        ModelStructure tree = model.structure();
+        LayerInfo layer = tree.children().getFirst().layer();
         ModelStructure scoped = tree.rebase("scope/", Map.of("dense/weight", "dense/weight", "dense/bias", "dense/bias"));
-        Model inspected = model.withInspection(List.of(layer), tree);
-        ModelSummary summary = ModelSummary.from(inspected);
-        ModelSummary.Row row = new ModelSummary.Row(layer, 16, 64, 64);
+        ModelSummary summary = model.summary();
         var rows = summary.rows();
         var hierarchy = summary.structure();
         long count = summary.parameterCount(); // 16

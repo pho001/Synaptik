@@ -838,9 +838,11 @@ class WorkbenchTest {
             var modelResult = session.evaluate(NotebookFile.source(cells.getLast()));
             assertTrue(modelResult.ok(), modelResult.text());
             var model = assertInstanceOf(Network.class, modelResult.figures().getFirst());
-            var layers = model.structure().children();
-            assertEquals(2, layers.size());
-            assertEquals(2, layers.getFirst().children().size());
+            var residual = model.structure().children().getFirst();
+            assertEquals("Residual", residual.layer().kind());
+            var branchLayers = residual.children().getFirst().children();
+            assertEquals(List.of("hidden/projection", "hidden/activation"),
+                    branchLayers.stream().map(block -> block.layer().name()).toList());
             String code = "y.length;\nmodel.str";
             var completion = session.complete(code, code.length());
             assertEquals(code.indexOf("str"), completion.anchor());
