@@ -3,9 +3,13 @@ package io.github.pho001.synaptik.artifact;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphNode;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.WiredPlan;
+import io.github.pho001.synaptik.nn.layers.transformer.Positions;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -14,6 +18,7 @@ import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -380,6 +385,78 @@ class LegacySourcePromotionTest {
         var from = new ModelStructure.Anchor(List.of(), graph.inputs().get(source.inputs().getFirst().graphInputIndex()));
         var error = assertThrows(IllegalArgumentException.class, () -> revision.withPublication(0, from));
         assertTrue(error.getMessage().contains("independent publication alias"), error::getMessage);
+    }
+
+    @Test void refusesLayersThatWouldBypassOrCoerceThePublicationOperand() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var state = new LayerState(PrecisionPolicy.FLOAT64);
+        var model = state.model(List.of(input), new WiredPlan("model", List.of(), List.of(new WiredPlan.Port(-1, 0)), state));
+        var original = ModelPreparation.inference(model, model.initialState());
+        var revision = ModelRevision.open(original);
+        var constant = Model.builder().inputExact(input).precision(PrecisionPolicy.FLOAT64).named("constant")
+                .full(input.shape(), ScalarValue.float32(0)).build();
+        var castInput = Model.builder().input(input).precision(PrecisionPolicy.FLOAT64).named("cast-inlet").identity().build();
+        var incompatible = Model.builder().inputExact(input.withShape(Shape.of(1, 3))).precision(PrecisionPolicy.FLOAT64)
+                .named("other-size").identity().build();
+        for (var layer : List.of(constant, castInput, incompatible)) {
+            var refusal = assertThrows(IllegalArgumentException.class, () -> revision.withLayerAtPublication(0, layer));
+            assertTrue(refusal.getMessage().contains("inlet"), refusal::getMessage);
+        }
+    }
+
+    @Test void refusesAnApparentlyConnectedLayerThatIgnoresOrBypassesItsInlet() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var state = new LayerState(PrecisionPolicy.FLOAT32);
+        var model = state.model(List.of(input), new WiredPlan("model", List.of(), List.of(new WiredPlan.Port(-1, 0)), state));
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+
+        var block = Model.builder().inputExact(input).named("activation").leakyRelu(.25).build();
+        var source = block.source().orElseThrow();
+        var graph = source.graph();
+        var activation = source.structure().children().getFirst();
+        var result = activation.anchor().orElseThrow().result();
+        var producer = new AuthoredPorts(graph).producer(result);
+        var nodes = new ArrayList<>(graph.nodes());
+        nodes.set(producer.id().value(), new GraphNode(producer.id(),
+                new GraphOperation.Primitive(new Operation.Full(input.shape(), ScalarValue.float32(0))),
+                List.of(), producer.outputs()));
+        var disconnected = withNodes(block, nodes);
+
+        var inlet = activation.children().getFirst().anchor().orElseThrow().result();
+        var formal = graph.inputs().getFirst();
+        var usesInlet = graph.nodes().stream().filter(node -> node.inputs().contains(inlet)).findFirst().orElseThrow();
+        var bypass = new ArrayList<>(graph.nodes());
+        bypass.set(usesInlet.id().value(), new GraphNode(usesInlet.id(), usesInlet.operation(),
+                usesInlet.inputs().stream().map(value -> value.equals(inlet) ? formal : value).toList(), usesInlet.outputs()));
+        for (var forged : List.of(disconnected, withNodes(block, bypass))) {
+            var error = assertThrows(IllegalArgumentException.class, () -> revision.withLayerAtPublication(0, forged));
+            assertTrue(error.getMessage().contains("without bypassing it"), error::getMessage);
+        }
+    }
+
+    private static Model withNodes(Model block, List<GraphNode> nodes) {
+        var source = block.source().orElseThrow();
+        var graph = source.graph();
+        var changed = new Graph(graph.values(), nodes, graph.inputs(), graph.outputs());
+        var computation = new StatefulGraph(new CapturedGraph(changed, source.computation().graph().forwardOutputs(), List.of()),
+                block.schema(), source.computation().bindings(), 1);
+        return Model.fromSource(new Model.Source(computation, source.structure(), source.precision(), source.inputs(),
+                source.outputNames(), source.modeInputIndex(), source.stateSlots()), block.initialState());
+    }
+
+    @Test void insertsAStandaloneRotaryLayerRatherThanItsScopeInput() throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 1, 2, 2));
+        var state = new LayerState(PrecisionPolicy.FLOAT32);
+        var model = state.model(List.of(input), new WiredPlan("model", List.of(), List.of(new WiredPlan.Port(-1, 0)), state));
+        var revision = ModelRevision.open(ModelPreparation.inference(model, model.initialState()));
+        var rotary = Positions.rotaryModel("rotate", input, false, false, 10_000, PrecisionPolicy.FLOAT32);
+        var path = directory.resolve("wired-rotary.synmodel");
+        Artifacts.save(path, revision.withLayerAtPublication(0, rotary).build(true).artifact());
+        var reopened = ModelRevision.open(Artifacts.load(path));
+        var use = reopened.definition().children().stream().filter(child -> child.layer().name().equals("rotate")).findFirst().orElseThrow();
+        assertEquals("RotaryPositions", use.layer().kind());
+        var retuned = reopened.withRotaryBase(use.useId().orElseThrow(), 100).build(true).artifact();
+        assertEquals(List.of(new ValueType.Tensor(input)), retuned.program().outputTypes());
     }
 
     private static ModelArtifact withHierarchy(ModelArtifact saved, ModelStructure structure) {

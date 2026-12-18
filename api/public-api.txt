@@ -2712,6 +2712,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withGatherBa
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withGeluApproximation(java.util.UUID,boolean):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withIndexSelection(java.util.UUID,int,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withInputShapes(java.util.List<io.github.pho001.synaptik.tensor.shape.Shape>):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLayerAtPublication(int,io.github.pho001.synaptik.nn.model.Model):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLinearHead(java.util.UUID,long,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLinearHead(java.util.UUID,long,long,java.util.Set<java.lang.String>):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withLinearWidth(java.util.UUID,long):io.github.pho001.synaptik.artifact.ModelRevision public

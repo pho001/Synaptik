@@ -670,6 +670,20 @@ public final class ModelRevision {
     }
 
     /**
+     * Inserts a stateless authored one-input, one-output layer ahead of a Wired root publication.
+     * The layer takes the publication's current operand, and its result is published in the same slot.
+     * @param outputIndex zero-based public output position
+     * @param layer native model consisting of one named layer, with an exact data inlet and this revision's precision
+     * @return edited revision with the inserted use and existing state
+     * @throws IllegalArgumentException if the slot, layer, or its input descriptor is incompatible
+     */
+    public ModelRevision withLayerAtPublication(int outputIndex, Model layer) {
+        var draft = requireAuthored();
+        var next = AuthoredModelEdit.insertPublicationLayer(draft, outputIndex, Objects.requireNonNull(layer, "layer"));
+        return authoredRevision(source, next);
+    }
+
+    /**
      * Reconnects a public output of an authored Wired root to a data input or a named use's result.
      * The publication slot and its name stay the same; its descriptor follows the new connection.
      * @param outputIndex zero-based public output position

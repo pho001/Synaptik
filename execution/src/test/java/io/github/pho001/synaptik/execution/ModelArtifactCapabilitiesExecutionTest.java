@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.execution;
 
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
@@ -167,6 +168,46 @@ class ModelArtifactCapabilitiesExecutionTest {
             assertEquals(-1L, advanced.mismatch(projected.snapshot().data("rng")));
             assertEquals(-1L, advanced.mismatch(restored.snapshot().data("rng")));
             assertTrue(state.data("rng").mismatch(advanced) >= 0, "the inference advanced its RNG");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void insertsAndReopensAStatelessLayerOnOneWiredPublication(String backend, @TempDir Path temp) throws IOException {
+        var input = HostValue.floats(Shape.of(1, 2), -4, 5);
+        var signature = List.of(input.descriptor());
+        var draft = ModelRevision.create(signature, PrecisionPolicy.FLOAT32);
+        var projection = new ModelStructure(new LayerInfo("projection", "Linear", signature, signature, List.of()),
+                List.of(), Map.of("input/0", "in:0", "outFeatures", "2", "bias", "false"));
+        var wired = new ModelStructure(new LayerInfo("model", "Wired", signature,
+                List.of(input.descriptor(), input.descriptor()), List.of()), List.of(projection),
+                Map.of("precision", "FLOAT32", "output/0", "out:0:projection", "output/1", "out:0:projection"));
+        var frozen = draft.withDefinition(wired).build(false).artifact();
+        var weight = HostValue.floats(Shape.of(2, 2), 1, 0, 0, 1).toByteArray();
+        var state = StateSnapshot.of(frozen.state().schema(), Map.of("projection/weight", weight));
+        var program = frozen.program().withPortNames(List.of("features"), List.of("raw", "adjusted"));
+        var original = save(temp.resolve("wired.synmodel"), ArtifactMigration.promoteDefinition(new ModelArtifact(program, state)));
+        var revision = ModelRevision.open(original);
+        var layer = Model.builder().inputExact(input.descriptor()).named("adjust").leakyRelu(.25).build();
+        var stateful = Model.builder().inputExact(input.descriptor()).named("extra").linear(2).build();
+        var refusal = assertThrows(IllegalArgumentException.class, () -> revision.withLayerAtPublication(1, stateful));
+        assertTrue(refusal.getMessage().contains("stateless"), refusal::getMessage);
+        var inserted = save(temp.resolve("inserted.synmodel"), revision.withLayerAtPublication(1, layer).build(true).artifact());
+        var reopened = ModelRevision.open(inserted);
+        var use = reopened.definition().children().stream().filter(child -> child.layer().name().equals("adjust"))
+                .findFirst().orElseThrow().useId().orElseThrow();
+        var changed = save(temp.resolve("edited.synmodel"), reopened.withActivationParameter(use, .5).build(true).artifact());
+        assertEquals(List.of("raw", "adjusted"), changed.program().outputNames());
+        assertArrayEquals(weight, changed.state().data("projection/weight").toArray(java.lang.foreign.ValueLayout.JAVA_BYTE));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var first = Execution.on(runtime).load(inserted).compileInference();
+             var second = Execution.on(runtime).load(changed).compileInference()) {
+            var initial = first.run(List.of(input));
+            assertArrayEquals(new float[]{-4, 5}, initial.getFirst().toFloatArray());
+            assertArrayEquals(new float[]{-1, 5}, initial.getLast().toFloatArray());
+            var edited = second.run(List.of(input));
+            assertArrayEquals(new float[]{-4, 5}, edited.getFirst().toFloatArray());
+            assertArrayEquals(new float[]{-2, 5}, edited.getLast().toFloatArray());
         }
     }
 

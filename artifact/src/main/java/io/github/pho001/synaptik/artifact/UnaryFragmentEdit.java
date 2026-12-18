@@ -15,6 +15,7 @@ import io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Function;
 
 /** Inserts verified unary recipes and compacts private definitions within one lexical region. */
@@ -25,12 +26,33 @@ final class UnaryFragmentEdit {
 
     static Appended append(Graph graph, ValueId input, Graph recipe) {
         if (recipe.nodes().isEmpty()) return new Appended(graph, input);
+        var ids = new LocalIds(new ValueId[recipe.values().size()], null);
+        var edited = append(graph, input, recipe, ids);
+        return new Appended(edited, ids.value(recipe.outputs().getFirst()));
+    }
+
+    record AppendedUse(Graph graph, ModelStructure use) {}
+
+    static AppendedUse appendUse(Graph graph, ValueId input, Graph recipe, ModelStructure use) {
+        var ids = new LocalIds(new ValueId[recipe.values().size()], new NodeId[recipe.nodes().size()]);
+        var edited = append(graph, input, recipe, ids);
+        return new AppendedUse(edited, freshUses(remap(use, List.of(), ids)));
+    }
+
+    private static Graph append(Graph graph, ValueId input, Graph recipe, LocalIds ids) {
         var values = new ArrayList<>(graph.values());
         var nodes = new ArrayList<>(graph.nodes());
-        var ids = new ValueId[recipe.values().size()];
-        ids[recipe.inputs().getFirst().value()] = input;
-        for (var node : recipe.nodes()) append(recipe, node, ids, values, nodes);
-        return new Appended(new Graph(values, nodes, graph.inputs(), graph.outputs()), mappedValue(ids, recipe.outputs().getFirst()));
+        ids.valueIds()[recipe.inputs().getFirst().value()] = input;
+        for (var node : recipe.nodes()) {
+            var next = append(recipe, node, ids.valueIds(), values, nodes);
+            if (ids.nodeIds() != null) ids.nodeIds()[node.id().value()] = next;
+        }
+        return new Graph(values, nodes, graph.inputs(), graph.outputs());
+    }
+
+    private static ModelStructure freshUses(ModelStructure use) {
+        return new ModelStructure(use.layer(), use.children().stream().map(UnaryFragmentEdit::freshUses).toList(),
+                use.attributes(), use.useId().map(ignored -> UUID.randomUUID()), use.stateUses(), use.anchor());
     }
 
     static Model.Source prune(Model.Source source, List<RegionStep> path, BitSet removed) {

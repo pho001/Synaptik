@@ -239,35 +239,139 @@ final class AuthoredModelEdit {
         return graph;
     }
 
+    static Model.Source insertPublicationLayer(Model.Source source, int index, Model layer) {
+        var publication = publicationUse(source, index);
+        requireTerminalPublication(source, index, publication);
+        var block = layer.source().orElseThrow(() -> new IllegalArgumentException("Expected a native authored layer"));
+        var graph = block.graph();
+        var root = block.structure();
+        if (block.precision() != source.precision() || !block.stateSlots().isEmpty() || block.modeInputIndex().isPresent()
+                || graph.inputs().size() != 1 || block.outputNames().size() != 1)
+            throw new IllegalArgumentException("Insert one stateless authored layer with matching precision");
+        var child = root;
+        if (root.layer().kind().equals("Sequential")) {
+            if (root.children().size() != 1)
+                throw new IllegalArgumentException("Insert one authored layer, not a sequence of layers");
+            child = root.children().getFirst();
+        }
+        if (child.layer().inputs().size() != 1 || block.inputs().getFirst().policy() != Model.InputPolicy.EXACT)
+            throw new IllegalArgumentException("The inserted layer requires one exact data inlet");
+        var result = child.anchor().filter(candidate -> candidate.region().isEmpty()).map(Anchor::result).orElse(null);
+        var published = block.computation().graph().forwardOutputs().getFirst();
+        var ports = new AuthoredPorts(graph);
+        if (result == null || graph.inputs().contains(result) || !isAliasOf(ports, published, result))
+            throw new IllegalArgumentException("The layer must directly publish an anchored result");
+        var inputs = ports.inputs(child);
+        var formal = graph.inputs().getFirst();
+        var host = source.graph();
+        var operand = publication.node().inputs().getFirst();
+        var descriptor = host.value(operand).descriptor();
+        if (inputs.size() != 1 || !isAliasOf(ports, inputs.getFirst(), formal)
+                || !descriptor.equals(graph.value(formal).descriptor()) || !descriptor.equals(child.layer().inputs().getFirst()))
+            throw new IllegalArgumentException("The layer inlet must directly match the current publication source descriptor");
+        var inlet = child.children().stream().filter(use -> use.layer().kind().equals("ScopeInput"))
+                .flatMap(use -> use.anchor().stream()).map(Anchor::result).findFirst().orElse(inputs.getFirst());
+        if (!dependsOnInlet(ports, result, inlet, formal))
+            throw new IllegalArgumentException("The layer result must consume its verified inlet without bypassing it");
+        var name = child.layer().name();
+        if (source.structure().children().stream().anyMatch(use -> use.layer().name().equals(name)))
+            throw new IllegalArgumentException("There is already a root use named " + name);
+        var appended = UnaryFragmentEdit.appendUse(host, operand, graph, child);
+        var inserted = appended.use();
+        var anchor = inserted.anchor().orElseThrow();
+        var container = source.structure();
+        var children = new ArrayList<>(container.children());
+        // Keep the new use after its producer but before the input and publication decorations.
+        int position = children.size();
+        while (position > 0) {
+            var kind = children.get(position - 1).layer().kind();
+            if (!kind.equals("ScopeInput") && !kind.equals("ScopeOutput")) break;
+            position--;
+        }
+        children.add(position, inserted);
+        var tree = new ModelStructure(container.layer(), children, container.attributes(),
+                container.useId(), container.stateUses(), container.anchor());
+        var original = source.computation();
+        var computation = new StatefulGraph(new CapturedGraph(appended.graph(), original.graph().forwardOutputs(), List.of()),
+                original.schema(), original.bindings(), original.forwardOutputCount());
+        var extended = new Model.Source(computation, tree, source.precision(), source.inputs(), source.outputNames(),
+                source.modeInputIndex(), source.stateSlots());
+        return replacePublication(extended, publication, anchor.result());
+    }
+
+    private static boolean dependsOnInlet(AuthoredPorts ports, ValueId result, ValueId inlet, ValueId formal) {
+        var seen = new BitSet();
+        var pending = new ArrayDeque<ValueId>();
+        pending.push(result);
+        boolean connected = false;
+        while (!pending.isEmpty()) {
+            var value = pending.pop();
+            if (value.equals(inlet)) {
+                connected = true;
+                continue;
+            }
+            if (value.equals(formal)) return false;
+            if (seen.get(value.value())) continue;
+            seen.set(value.value());
+            var producer = ports.producer(value);
+            if (producer != null) pending.addAll(producer.inputs());
+        }
+        return connected;
+    }
+
+    private static boolean isAliasOf(AuthoredPorts ports, ValueId value, ValueId target) {
+        while (!value.equals(target)) {
+            var alias = ports.producer(value);
+            if (alias == null || !(alias.operation() instanceof GraphOperation.Alias)) return false;
+            value = alias.inputs().getFirst();
+        }
+        return true;
+    }
+
     static Model.Source reconnectPublication(Model.Source source, int index, Anchor from) {
-        var root = source.structure();
-        if (!root.layer().kind().equals("Wired") || index < 0 || index >= source.outputNames().size())
-            throw new IllegalArgumentException("Expected an editable Wired output at index " + index);
+        var use = publicationUse(source, index);
         var graph = source.graph();
         var value = from.result();
+        var root = source.structure();
         var publications = source.computation().graph().forwardOutputs();
         if (!from.region().isEmpty() || publications.subList(0, source.outputNames().size()).contains(value)
                 || !(source.inputs().stream().anyMatch(input -> graph.inputs().get(input.graphInputIndex()).equals(value))
                         || declaredResult(root, from)))
             throw new IllegalArgumentException("Connect a data input or named result in the root scope");
-        var publication = new Anchor(List.of(), publications.get(index));
+        if (use.node().inputs().getFirst().equals(value)) return source;
+        requireTerminalPublication(source, index, use);
+        return replacePublication(source, use, value);
+    }
+
+    private static Use publicationUse(Model.Source source, int index) {
+        var root = source.structure();
+        if (!root.layer().kind().equals("Wired") || index < 0 || index >= source.outputNames().size())
+            throw new IllegalArgumentException("Expected an editable Wired output at index " + index);
+        var publication = new Anchor(List.of(), source.computation().graph().forwardOutputs().get(index));
         var declaration = root.anchor().filter(publication::equals).isPresent() ? root : root.children().stream()
                 .filter(use -> use.layer().kind().equals("ScopeOutput") && use.anchor().filter(publication::equals).isPresent())
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("Missing Wired output boundary at index " + index));
         var use = find(source, declaration);
         if (!(use.node().operation() instanceof GraphOperation.Alias))
             throw new IllegalArgumentException("Expected an alias at Wired output " + index);
-        if (use.node().inputs().getFirst().equals(value)) return source;
-        var result = publication.result();
+        return use;
+    }
+
+    private static void requireTerminalPublication(Model.Source source, int index, Use use) {
+        var result = use.node().outputs().getFirst();
+        var publications = source.computation().graph().forwardOutputs();
         if (publications.indexOf(result) != publications.lastIndexOf(result)
-                || graph.nodes().stream().anyMatch(node -> node.inputs().contains(result))
+                || source.graph().nodes().stream().anyMatch(node -> node.inputs().contains(result))
                 || DescriptorConstants.index(source).getOrDefault(List.of(), Map.of()).values().stream()
                         .anyMatch(recipe -> recipe.reference().equals(result)))
             throw new IllegalArgumentException("Wired output " + index + " does not have an independent publication alias");
-        requireUniqueAnchor(root, declaration);
-        var edit = GraphEdit.replace(graph, use.node().id(), use.node().operation(), List.of(value));
+        requireUniqueAnchor(source.structure(), use.declaration());
+    }
+
+    private static Model.Source replacePublication(Model.Source source, Use use, ValueId value) {
+        var edit = GraphEdit.replace(source.graph(), use.node().id(), use.node().operation(), List.of(value));
         // Only the terminal marker's descriptor changes. Unrelated groups may use that same old descriptor.
-        return remapSource(source, root, new ScopeEdit(edit, null, null), false);
+        return remapSource(source, source.structure(), new ScopeEdit(edit, null, null), false);
     }
 
     private static boolean declaredResult(ModelStructure scope, Anchor value) {
