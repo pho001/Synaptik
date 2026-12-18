@@ -102,7 +102,7 @@ An inherited branch activation is not another external input-preparation boundar
 
 `Model.source()` exposes a portable builder graph when available. It keeps named data ports, ordered operands, and separate identities for authored uses, even for two identity branches that return the same underlying tensor. For fixed Dropout the source retains both modes; `forward(...)` binds the requested mode separately from any public Boolean input.
 
-A portable custom step is represented as an opaque use: its computation is available, but its internals have no editable layer properties. Portable callbacks describe tensor operations over declared inputs, state, and closed tensor constants. They must not depend on hidden Java state or the identity of an object outside that graph. A Java-only definition can still run through `Model.forward(...)` without claiming a portable source. Saving a regular model artifact does not yet round-trip its authored source.
+A portable custom step is stored as an opaque use: its computation and neighboring connections survive saving and reopening, but its internals have no editable layer properties. Portable callbacks describe tensor operations over declared inputs, state, and closed tensor constants. They must not depend on hidden Java state, object identity, or a declared operand's producer. Java-only callbacks can still run through `Model.forward(...)`. A callback that requires the caller's activation producer may run as a Java composition but reject capture with an unbound phase input. If inference is independent of that producer, it can still be saved without the unsupported training phase.
 
 ## Shared supplied leaves and residual composition
 

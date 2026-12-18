@@ -1,0 +1,179 @@
+package io.github.pho001.synaptik.execution;
+
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.model.ForwardMode;
+import io.github.pho001.synaptik.nn.model.ForwardResult;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
+import io.github.pho001.synaptik.state.StateSchema;
+import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.Sgd;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ModelArtifactCapabilitiesExecutionTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void editsOnlyTheGatherNextToAnOpaqueStatefulCallback(String backend, @TempDir Path temp) throws Exception {
+        var input = HostValue.floats(Shape.of(3, 3), 1, 2, 5, 7, 11, 13, 17, 19, 23);
+        var indices = HostValue.longs(Shape.of(3), 2, 0, 2);
+        var offset = HostValue.floats(Shape.scalar(), 10);
+        var slot = "offset/value";
+        var schema = new StateSchema(List.of(new StateEntry(slot, StateRole.BUFFER, offset.descriptor())));
+        var calls = new AtomicInteger();
+        var model = Model.builder().inputExact(input.descriptor()).input("ids", indices.descriptor())
+                .named("encoder").linear(3, false)
+                .named("opaque").then(schema, Map.of(slot, Tensor.input(offset.descriptor())), (value, state) -> {
+                    calls.incrementAndGet();
+                    return value.add(state.get(slot));
+                })
+                .named("select").gather("ids", 1).named("head").linear(1, false).build();
+        var state = model.initialState(Map.of(slot, offset.toByteArray(),
+                "encoder/weight", HostValue.floats(Shape.of(3, 3), 1, 0, 0, 0, 1, 0, 0, 0, 1).toByteArray(),
+                "head/weight", HostValue.floats(Shape.of(1, 3), 1, 0, 2).toByteArray()));
+        var original = save(temp.resolve("opaque.synmodel"), ModelPreparation.inference(model, state));
+        int authoredCalls = calls.get();
+        var opened = ModelRevision.open(original);
+        var opaque = use(opened, "opaque");
+        assertEquals("Opaque", opaque.layer().kind());
+        assertTrue(opaque.children().isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> opened.withActivationParameter(opaque.useId().orElseThrow(), .5));
+        var edited = save(temp.resolve("neighbor-axis.synmodel"),
+                opened.withGatherAxis(use(opened, "select").useId().orElseThrow(), 0).build(true).artifact());
+        var reopened = ModelRevision.open(edited);
+        assertEquals("0", use(reopened, "select").attributes().get("axis"));
+        assertEquals(opaque, use(reopened, "opaque"));
+        assertEquals(opened.authoredSource().orElseThrow().stateSlots(), reopened.authoredSource().orElseThrow().stateSlots());
+        for (var entry : state.schema().entries())
+            assertEquals(-1L, state.data(entry.name()).mismatch(edited.state().data(entry.name())), entry.name());
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var prior = Execution.on(runtime).load(original).compileInference();
+             var next = Execution.on(runtime).load(edited).compileInference()) {
+            var batch = List.of(input, indices);
+            assertArrayEquals(new float[]{45, 69, 99}, prior.run(batch).getFirst().toFloatArray());
+            assertArrayEquals(new float[]{93, 41, 93}, next.run(batch).getFirst().toFloatArray());
+        }
+        assertEquals(authoredCalls, calls.get(), "opening or editing the saved graph must not consult Java authoring code");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void runsAndSelectsPublicationsFromAGraphWithoutAnNnDefinition(String backend, @TempDir Path temp) throws IOException {
+        var input = HostValue.longs(Shape.of(2), 3, 11);
+        var x = Tensor.input(input.descriptor());
+        var schema = new StateSchema(List.of());
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(x.neg(), x.add(ScalarValue.int64(5))))
+                .withInputs(List.of(x)), schema, Map.of(), Map.of());
+        var program = new ModelProgram(graph, Optional.empty(), Map.of())
+                .withPortNames(List.of("samples"), List.of("negative", "shifted"));
+        var before = save(temp.resolve("raw-graph.synmodel"), new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
+        var revision = ModelRevision.open(before);
+        assertTrue(revision.authoredSource().isEmpty());
+        assertEquals("Captured", revision.definition().layer().kind());
+        assertTrue(revision.importDiagnostic().contains("captured inference"));
+        var root = revision.definition();
+        var attrs = new HashMap<>(root.attributes());
+        attrs.put("output/0", "captured:1");
+        var selected = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attrs)).build(true);
+        var after = save(temp.resolve("raw-graph-republished.synmodel"), selected.artifact());
+        assertEquals(List.of("samples"), after.program().inputNames());
+        assertEquals(List.of("negative", "shifted"), after.program().outputNames());
+        var error = assertThrows(IllegalStateException.class, () -> ModelRevision.open(after).build(true)
+                .prepareTraining(0, input.descriptor(), (prediction, truth) -> prediction.sub(truth).abs(), new Sgd(.1), true));
+        assertTrue(error.getMessage().contains("NN definition"), error::getMessage);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var original = Execution.on(runtime).load(before).compileInference();
+             var republished = Execution.on(runtime).load(after).compileInference()) {
+            var initial = original.run(List.of(input));
+            assertArrayEquals(new long[]{-3, -11}, initial.getFirst().toLongArray());
+            assertArrayEquals(new long[]{8, 16}, initial.getLast().toLongArray());
+            var both = republished.run(List.of(input));
+            assertArrayEquals(new long[]{8, 16}, both.getFirst().toLongArray());
+            assertArrayEquals(new long[]{8, 16}, both.getLast().toLongArray());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void runsJavaTrainingOnACallerSuppliedActivationButRefusesToExportThatPhase(
+            String backend, @TempDir Path temp) throws IOException {
+        var input = HostValue.floats(Shape.of(2), -3, 7);
+        var weight = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, weight.descriptor())));
+        var model = Model.define(PrecisionPolicy.FLOAT32, List.of(input.descriptor()), schema, Map.of("weight", weight),
+                (inputs, state, mode) -> {
+                    var x = inputs.getFirst();
+                    if (mode == ForwardMode.TRAINING) {
+                        // The training calibration is defined for caller-composed magnitudes only.
+                        // The exported phase would receive an unbound input, not that composition.
+                        x.provenance().filter(p -> p.producer().operation() instanceof ElementwiseOperation.Abs)
+                                .orElseThrow(() -> new UnsupportedOperationException(
+                                        "training calibration requires a caller-supplied Abs activation"));
+                        x = x.neg();
+                    }
+                    return ForwardResult.of(x.mul(state.get("weight")));
+                });
+        assertTrue(model.source().isEmpty());
+        var weightBytes = HostValue.floats(Shape.scalar(), 3);
+        var snapshot = model.initialState(Map.of("weight", weightBytes.toByteArray()));
+        var inference = save(temp.resolve("inference.synmodel"), ModelPreparation.inference(model, snapshot));
+        assertTrue(ModelRevision.open(inference).authoredSource().isEmpty());
+        assertTrue(inference.program().training().isEmpty());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var savedInference = Execution.on(runtime).load(inference).compileInference()) {
+            var data = Tensor.input(input.descriptor());
+            var training = model.forward(data.abs(), ForwardMode.TRAINING).output();
+            var javaResult = Execution.on(runtime).compute(List.of(training), Map.of(data, input, weight, weightBytes));
+            assertArrayEquals(new float[]{-9, -21}, javaResult.getFirst().toFloatArray());
+            assertArrayEquals(new float[]{9, 21}, savedInference.run(List.of(HostValue.floats(Shape.of(2), 3, 7)))
+                    .getFirst().toFloatArray());
+        }
+        var target = temp.resolve("training.synmodel");
+        var objective = new ModelPreparation.Objective(0, input.descriptor(),
+                (prediction, truth) -> prediction.sub(truth).abs().mean(), Map.of());
+        var error = assertThrows(UnsupportedOperationException.class, () -> Artifacts.save(target,
+                ModelPreparation.training(model, snapshot, objective, Optional.empty(), new Sgd(.1), false, Optional.empty())));
+        assertEquals("training calibration requires a caller-supplied Abs activation", error.getMessage());
+        assertTrue(Files.notExists(target), "an unsupported training phase must not publish a file");
+    }
+
+    private static ModelStructure use(ModelRevision revision, String name) {
+        return revision.definition().children().stream().filter(child -> child.layer().name().equals(name)).findFirst().orElseThrow();
+    }
+
+    private static ModelArtifact save(Path file, ModelArtifact artifact) throws IOException {
+        Artifacts.save(file, artifact);
+        return Artifacts.load(file);
+    }
+}
