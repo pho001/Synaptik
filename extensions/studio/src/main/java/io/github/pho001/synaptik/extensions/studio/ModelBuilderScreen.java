@@ -52,8 +52,9 @@ final class ModelBuilderScreen {
             "h/j/k/l pan", "PgUp/PgDn page", "Esc clear/back",
             "v preflight", "u/U undo/redo");
     private static final TuiShortcuts NATIVE_KEYS = TuiShortcuts.of("t Configure training", "w Save", "W Save As",
-            "Arrows select", "Tab next use", "Enter edit", "a add layer", "x remove", "g open block",
-            "Backspace parent", "h/j/k/l pan", "PgUp/PgDn page", "Esc back", "v preflight", "u/U undo/redo");
+            "Arrows select", "Shift-Arrows select group", "R repeat", "Tab next use", "Enter edit",
+            "a add layer", "x remove", "g open block", "Backspace parent", "h/j/k/l pan", "PgUp/PgDn page",
+            "Esc clear/back", "v preflight", "u/U undo/redo");
     private static final TuiShortcuts AUTHORED_KEYS = TuiShortcuts.of("t Configure training", "w Save", "W Save As",
             "Arrows select", "Tab next use", "Enter edit", "x remove", "g open block", "Backspace parent",
             "h/j/k/l pan", "PgUp/PgDn page", "Esc back", "v preflight", "u/U undo/redo");
@@ -451,7 +452,7 @@ final class ModelBuilderScreen {
                 rows.set(row, MermaidScreen.diagramLine(canvas, y, selected, left, Math.max(1, size.getColumns() - 3), marked));
         }
         console.render(new TuiFrame(rows, keys, page.title())
-                .withHelp(nativeRoot() ? "Press a to add a layer to a publication. Dotted links show declared order. Repeat and initializer controls are available on legacy drafts."
+                .withHelp(nativeRoot() ? "Press a to add a layer to a publication or Shift-Arrows then R to repeat a chain. Dotted links show declared order."
                         : authored ? "Select an authored use, then press Enter or F6 to edit. Dotted links show declared order, not graph connections."
                         : "Select a block, then press F6 to edit its settings and connections. Press v to check the model.")
                 .withNavigationLeft(groupAnchor < 0 && neighbor(TuiConsole.Kind.LEFT) == selected), null);
@@ -479,14 +480,17 @@ final class ModelBuilderScreen {
     private void extendGroup(int direction) {
         int from = child();
         var scope = scope();
-        if (from < 0 || !canWire(scope)) {
+        if (from < 0 || !canWire(scope) && !(nativeRoot() && nativeUse(scope.children().get(from)))) {
             notice = "Select a layer in a sequence or wired scope to start a group.";
             return;
         }
         int next = from + direction;
         if (next < 0 || next >= scope.children().size()) return;
+        var target = scope.children().get(next);
+        if (nativeRoot() && !nativeUse(target)) return;
         if (groupAnchor < 0) groupAnchor = from;
-        selectName(scope.children().get(next).layer().name());
+        if (nativeRoot()) selectUse(target.useId().orElseThrow());
+        else selectName(target.layer().name());
         if (next == groupAnchor) groupAnchor = -1;
         notice = "";
     }
@@ -534,7 +538,21 @@ final class ModelBuilderScreen {
         var properties = new ArrayList<InspectorContent.Item>();
         boolean authored = authored();
         if (authored) {
-            if (node.useId().isPresent()) {
+            var repeat = node.layer().kind().equals("Repeat")
+                    ? node.useId().flatMap(version.revision()::repeatSettings).orElse(null) : null;
+            boolean body = insideAuthoredRepeat();
+            if (body)
+                properties.add(new InspectorContent.Note("Repeat settings apply to the complete body. This iteration is read-only."));
+            else if (repeat != null) {
+                if (repeat.count() == 0)
+                    properties.add(new InspectorContent.Note("Zero-count identity has no body. Undo restores the previous body before saving."));
+                else {
+                    properties.add(new InspectorContent.Action("repeat-count", "Count · " + repeat.count()));
+                    properties.add(new InspectorContent.Action("repeat-sharing",
+                            "Share weights and state · " + (repeat.shared() ? "Yes" : "No")));
+                }
+            }
+            if (!body && node.useId().isPresent()) {
                 String axis = node.attributes().get("axis");
                 if (node.anchor().isPresent()) {
                     if (axis != null && (block.kind().equalsIgnoreCase("gather") || block.kind().equalsIgnoreCase("gatherElements")))
@@ -683,6 +701,10 @@ final class ModelBuilderScreen {
                 if (!block.outputs().isEmpty()) actions.add(new InspectorContent.Action("insert-after", "Insert layer after…"));
                 actions.add(new InspectorContent.Action("remove", "Remove layer"));
                 actions.add(new InspectorContent.Action("repeat", "Repeat layer"));
+            } else if (nativeRoot() && child() >= 0 && nativeUse(node)) {
+                if (canRemoveSelectedUse()) actions.add(new InspectorContent.Action("remove", "Remove layer"));
+                if (block.inputs().size() == 1 && block.inputs().equals(block.outputs()) && !block.kind().equals("Repeat"))
+                    actions.add(new InspectorContent.Action("repeat", "Repeat layer"));
             } else if (authored && canRemoveSelectedUse()) {
                 actions.add(new InspectorContent.Action("remove", "Remove layer"));
             }
@@ -731,6 +753,8 @@ final class ModelBuilderScreen {
             case "insert-after" -> insert(false);
             case "remove" -> remove();
             case "repeat" -> repeat();
+            case "repeat-count" -> editRepeat(true);
+            case "repeat-sharing" -> editRepeat(false);
             case "add-input" -> addInput();
             case "add-output" -> addOutput();
             case "add-block-input" -> changeBlockPortCount(true);
@@ -1742,7 +1766,63 @@ final class ModelBuilderScreen {
         replaceScope(ModelBuilderDraft.remove(scope(), child()));
     }
 
+    private boolean insideAuthoredRepeat() {
+        var scope = root();
+        for (int index : scopePath) {
+            scope = scope.children().get(index);
+            if (scope.layer().kind().equals("Repeat")
+                    && scope.useId().flatMap(version.revision()::repeatSettings).isPresent()) return true;
+        }
+        return false;
+    }
+
+    private void editRepeat(boolean editCount) throws IOException {
+        var node = selection();
+        var id = node.useId().orElseThrow();
+        var settings = version.revision().repeatSettings(id).orElseThrow();
+        int count = settings.count();
+        boolean shared = settings.shared();
+        if (editCount) {
+            var updated = TuiScreens.prompt(console, "Edit " + node.layer().name() + " / Count",
+                    Integer.toString(count), value -> new ModelRevision.RepeatSettings(Integer.parseInt(value.strip()), settings.shared()).count());
+            if (updated == null) return;
+            count = updated;
+        } else {
+            var updated = repeatSharing();
+            if (updated == null) return;
+            shared = updated;
+        }
+        var next = new ModelRevision.RepeatSettings(count, shared);
+        if (next.equals(settings)) return;
+        if (count == 0) {
+            String replace = "Replace with a zero-count identity";
+            if (!replace.equals(TuiScreens.choose(console, "Zero repetitions remove the body and its exclusive state",
+                    List.of("Back", replace), value -> value))) return;
+        } else if (!settings.shared() && settings.count() > 1 && (shared || count < settings.count())
+                && !node.layer().stateNames().isEmpty()) {
+            String change = "Apply and drop unused iteration state";
+            if (!change.equals(TuiScreens.choose(console, "This change removes independent iteration state",
+                    List.of("Back", change), value -> value))) return;
+        }
+        applyAuthored(version.revision().withRepeatSettings(id, next), id, null);
+    }
+
+    private Boolean repeatSharing() throws IOException {
+        return TuiScreens.choose(console, "Share weights and state across repetitions?", List.of(false, true),
+                value -> value ? "Yes · shared weights and state" : "No · independent weights and state");
+    }
+
     private void repeat() throws IOException {
+        if (nativeRoot() && child() >= 0 && nativeUse(selection())) {
+            var layers = groupAnchor < 0 ? List.of(selection()) : selectedGroup();
+            var uses = layers.stream().map(layer -> layer.useId().orElseThrow()).toList();
+            var shared = repeatSharing();
+            if (shared == null) return;
+            String name = nextBlockName("repeat");
+            applyAuthored(version.revision().withRepeatedUses(uses, name, new ModelRevision.RepeatSettings(2, shared)), null, null);
+            selectName(name);
+            return;
+        }
         if (child() < 0 || !canWire(scope())) { notice = "Select a layer to repeat."; return; }
         if (groupAnchor < 0) {
             replaceSelection(ModelBuilderDraft.repeat(selection()));
@@ -1791,8 +1871,14 @@ final class ModelBuilderScreen {
         var next = new ArrayList<>(scopePath);
         next.add(index);
         if (ModelBuilderDraft.isRepeatGroup(block)
-                || block.layer().kind().equals("Repeat") && "shared".equals(block.attributes().get("sharing")))
-            next.add(0);
+                || block.layer().kind().equals("Repeat") && "shared".equals(block.attributes().get("sharing"))) {
+            var children = block.children();
+            for (int i = 0; i < children.size(); i++) {
+                if (authored() && !nativeUse(children.get(i))) continue;
+                next.add(i);
+                break;
+            }
+        }
         scopePath = List.copyOf(next);
         groupAnchor = -1;
         selected = left = 0;

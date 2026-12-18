@@ -200,6 +200,46 @@ class NNControlFlowExecutionTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"xla", "iree"})
+    void nativeDraftRepeatThreadsOneRunningMeanAndCanBecomeAnIdentity(String backend) throws IOException {
+        var input = descriptor(2, 1);
+        var norm = Model.builder().precision(PrecisionPolicy.FLOAT64).inputExact(input).named("norm")
+                .batchNorm(1, .5, 1).build();
+        var original = ModelRevision.createNative(List.of(input), PrecisionPolicy.FLOAT64)
+                .withBlockAtPublication(0, "norm", norm, 0, List.of());
+        var use = original.definition().children().getFirst().useId().orElseThrow();
+        var shared = original.withRepeatedUses(List.of(use), "loop", new ModelRevision.RepeatSettings(2, true));
+        Path file = directory.resolve("native-shared.synmodel");
+        Artifacts.save(file, shared.build(true).artifact());
+        var reopened = ModelRevision.open(Artifacts.load(file));
+        var repeat = reopened.definition().children().getFirst();
+        assertEquals(4, repeat.layer().stateNames().size());
+        var runningMean = repeat.layer().stateNames().stream().filter(name -> name.endsWith("/runningMean")).findFirst().orElseThrow();
+        var data = HostValue.doubles(input.shape(), 0, 4);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            var built = reopened.build(true);
+            try (var inference = execution.load(built.artifact()).compileInference()) {
+                assertValues(inference.run(List.of(data)), new double[][]{{0, 2}});
+            }
+            var model = built.model().orElseThrow();
+            var formal = Tensor.input(input);
+            var forward = model.forward(formal, ForwardMode.TRAINING);
+            assertValues(execution.compute(List.of(forward.output(), forward.updates().get(runningMean)),
+                    bindings(model, List.of(formal), List.of(data))), new double[][]{{-2.0 / 3, 2.0 / 3}, {.5}});
+
+            Path zero = directory.resolve("native-zero.synmodel");
+            Artifacts.save(zero, reopened.withRepeatSettings(repeat.useId().orElseThrow(),
+                    new ModelRevision.RepeatSettings(0, true)).build(true).artifact());
+            var identity = Artifacts.load(zero);
+            assertTrue(identity.state().schema().entries().isEmpty());
+            try (var inference = execution.load(identity).compileInference()) {
+                assertValues(inference.run(List.of(data)), new double[][]{{0, 4}});
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
     void reopenedAuthoredSharedRepeatThreadsBothPortsAndState(String backend) throws IOException {
         var model = ControlFlow.repeat("shared", 2, tupleStep(1, 41));
         String rng = "shared/0/rng";

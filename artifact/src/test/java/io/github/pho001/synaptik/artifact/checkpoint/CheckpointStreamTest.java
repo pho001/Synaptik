@@ -75,6 +75,27 @@ class CheckpointStreamTest {
                 encoded.length, schema, CheckpointLimits.defaults()));
     }
 
+    @Test
+    void schemaPreflightAndWriterAgreeAtTheExactEncodedLimit() throws Exception {
+        String name = "váha/λ";
+        var schema = new StateSchema(List.of(new StateEntry(name, StateRole.PARAMETER,
+                new TensorDescriptor(DataType.FLOAT32, Shape.of(2)))));
+        var snapshot = StateSnapshot.of(schema, Map.of(name, new byte[8]));
+        var unbounded = new ByteArrayOutputStream();
+        Checkpoint.writeTo(unbounded, snapshot, CheckpointLimits.defaults());
+        var exact = new CheckpointLimits(1, 1, 16, 8, unbounded.size());
+        Checkpoint.requireWritable(schema, exact);
+        var fitted = new ByteArrayOutputStream();
+        Checkpoint.writeTo(fitted, snapshot, exact);
+        assertArrayEquals(unbounded.toByteArray(), fitted.toByteArray());
+
+        var tooSmall = new CheckpointLimits(1, 1, 16, 8, unbounded.size() - 1);
+        assertThrows(IOException.class, () -> Checkpoint.requireWritable(schema, tooSmall));
+        var rejected = new ByteArrayOutputStream();
+        assertThrows(IOException.class, () -> Checkpoint.writeTo(rejected, snapshot, tooSmall));
+        assertEquals(0, rejected.size());
+    }
+
     private static final class BorrowedOutput extends ByteArrayOutputStream {
         @Override public void close() { throw new AssertionError("Checkpoint closed caller output"); }
     }

@@ -88,6 +88,8 @@ APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigi
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins#training:java.util.Optional<java.lang.String> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram.PortNames#inputs:java.util.List<java.lang.String> position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelProgram.PortNames#outputs:java.util.List<java.lang.String> position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings#count:int position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings#shared:boolean position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.PackedSequenceOps.RandomMap#columns:java.util.List<io.github.pho001.synaptik.artifact.SplitSequenceAdjoints.Packed> position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.PackedSequenceOps.RandomMap#nextState:io.github.pho001.synaptik.tensor.GraphRngState position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.SequenceAdjoints.Edit#kind:io.github.pho001.synaptik.artifact.StructuredGraph.Kind position=0
@@ -1426,6 +1428,7 @@ APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram#<init>(java.uti
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram.InputDefault#<init>(int,java.lang.String,java.lang.String):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins#<init>(java.lang.String,java.util.Optional<java.lang.String>,java.util.Optional<java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram.PortNames#<init>(java.util.List<java.lang.String>,java.util.List<java.lang.String>):void public
+APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings#<init>(int,boolean):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.PackedSequenceOps.RandomMap#<init>(java.util.List<io.github.pho001.synaptik.artifact.SplitSequenceAdjoints.Packed>,io.github.pho001.synaptik.tensor.GraphRngState):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.RunSection#<init>(byte[]):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.SequenceAdjoints.Edit#<init>(io.github.pho001.synaptik.artifact.StructuredGraph.Kind,java.util.Optional<io.github.pho001.synaptik.artifact.StructuredGraph.Port>):void public
@@ -2702,6 +2705,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#editablePubl
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#importDiagnostic():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#isTerminalLinear(java.util.UUID):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#open(io.github.pho001.synaptik.artifact.ModelArtifact):io.github.pho001.synaptik.artifact.ModelRevision public static
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#repeatSettings(java.util.UUID):java.util.Optional<io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withActivationAxis(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withActivationParameter(java.util.UUID,double):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withBatchNormMomentum(java.util.UUID,double):io.github.pho001.synaptik.artifact.ModelRevision public
@@ -2735,6 +2739,8 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPoolingS
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPositionCapacity(java.util.UUID,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPublication(int,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withReductionAxes(java.util.UUID,int[],boolean):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withRepeatSettings(java.util.UUID,io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withRepeatedUses(java.util.List<java.util.UUID>,java.lang.String,io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withRotaryBase(java.util.UUID,double):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withSingletonInsertion(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withSliceRange(java.util.UUID,int,long,long,long):io.github.pho001.synaptik.artifact.ModelRevision public
@@ -2751,6 +2757,11 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#model(
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#prepareTraining(int,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.training.Optimizer):io.github.pho001.synaptik.artifact.ModelArtifact public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#prepareTraining(int,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.training.Optimizer,boolean):io.github.pho001.synaptik.artifact.ModelArtifact public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#retained():java.util.List<io.github.pho001.synaptik.state.StateEntry> public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings#count():int public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings#shared():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.PackedSequenceOps#at(io.github.pho001.synaptik.artifact.SplitSequenceAdjoints.Packed,io.github.pho001.synaptik.tensor.Tensor,int):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.PackedSequenceOps#commonLength(java.util.List<io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.tensor.Tensor public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.PackedSequenceOps#concat(io.github.pho001.synaptik.artifact.SplitSequenceAdjoints.Packed,int,boolean):io.github.pho001.synaptik.tensor.Tensor public static
@@ -3189,6 +3200,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ValueUpdateOps#updateCache
 APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.Checkpoint#load(java.nio.file.Path,io.github.pho001.synaptik.state.StateSchema):io.github.pho001.synaptik.state.StateSnapshot public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.Checkpoint#load(java.nio.file.Path,io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits):io.github.pho001.synaptik.state.StateSnapshot public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.Checkpoint#readFrom(java.io.InputStream,long,io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits):io.github.pho001.synaptik.state.StateSnapshot public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.Checkpoint#requireWritable(io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.Checkpoint#save(java.nio.file.Path,io.github.pho001.synaptik.state.StateSnapshot):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.Checkpoint#save(java.nio.file.Path,io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.checkpoint.Checkpoint#writeTo(java.io.OutputStream,io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits):void public static throws java.io.IOException
@@ -8342,6 +8354,7 @@ APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelProgram.PhaseOrigins fi
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelProgram.PortNames final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelRevision final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelRevision.Built final public static class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.PackedSequenceOps final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.PackedSequenceOps.RandomMap final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.RunSection final public class extends java.lang.Object

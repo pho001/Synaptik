@@ -21,6 +21,7 @@ import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
+import io.github.pho001.synaptik.nn.initialization.Initializers;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
@@ -1844,6 +1845,103 @@ class StudioWorkflowTest {
         var draft = ModelRevision.create(List.of(new TensorDescriptor(type, Shape.of(shape))), precision);
         Artifacts.save(path, draft.build(false).artifact());
         return CliOptions.parse("inspect", "--model", path.toString());
+    }
+
+    @Test void studioRepeatsANativeSelectionAndReopensSharedZeroAsAnIdentity() throws Exception {
+        Path repeated = directory.resolve("native-group.synmodel");
+        Path zero = directory.resolve("native-zero.synmodel");
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("/Tanh\r\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("/ReLU\r\r", "Preflight passed");
+            io.send("\033[1;2A", "2 layers selected");
+            io.send("R", "Share weights and state across repetitions?");
+            io.send("\r", "Preflight passed");
+            io.send("\r", "Edit repeat-3");
+            io.send("/Count\r\r", "Edit repeat-3 / Count");
+            io.send("\0253\r", "Preflight passed");
+            io.send("u", "Undo · Draft state restored");
+            io.send("U", "Redo · Draft state restored");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + repeated + "\r", "Selected N0");
+        }
+
+        var saved = Artifacts.load(repeated);
+        var repeat = studioNativeRepeat(saved);
+        var use = repeat.useId().orElseThrow();
+        assertEquals(new ModelRevision.RepeatSettings(3, false), ModelRevision.open(saved).repeatSettings(use).orElseThrow());
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", repeated.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Edit repeat-3");
+            io.send("/Share weights and state\r\r", "Share weights and state across repetitions?");
+            io.send(DOWN + "\r", "Preflight passed");
+            io.send("\r", "Edit repeat-3");
+            io.send("/Count\r\r", "Edit repeat-3 / Count");
+            io.send("\0250\r", "Zero repetitions remove");
+            io.send(DOWN + "\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + zero + "\r", "Selected N0");
+        }
+
+        var identity = Artifacts.load(zero);
+        assertEquals(use, studioNativeRepeat(identity).useId().orElseThrow());
+        assertEquals(new ModelRevision.RepeatSettings(0, true), ModelRevision.open(identity).repeatSettings(use).orElseThrow());
+        assertTrue(identity.state().schema().entries().isEmpty());
+        assertEquals(saved.program().portNames(), identity.program().portNames());
+        var data = HostValue.floats(Shape.of(1, 4), -2f, 0f, .5f, 3f);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var repeatedInference = Execution.on(runtime).load(saved).compileInference();
+             var identityInference = Execution.on(runtime).load(identity).compileInference()) {
+            float[] expected = data.toFloatArray();
+            for (int i = 0; i < expected.length; i++) {
+                for (int j = 0; j < 3; j++) expected[i] = Math.max(0, (float) Math.tanh(expected[i]));
+            }
+            assertArrayEquals(expected, repeatedInference.run(List.of(data)).getFirst().toFloatArray(), 1e-5f);
+            assertArrayEquals(data.toFloatArray(), identityInference.run(List.of(data)).getFirst().toFloatArray());
+        }
+    }
+
+    @Test void studioCanGroupSavedWeightsAsSharedWithoutColdRecipes() throws Exception {
+        Path original = directory.resolve("saved-affine.synmodel");
+        Path result = directory.resolve("shared-affine.synmodel");
+        var data = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var affine = Model.builder().inputExact(data).named("affine").weights((in, out) -> Initializers.constant(.25))
+                .biases(Initializers.constant(1)).linear(2).build();
+        var built = ModelRevision.createNative(List.of(data), PrecisionPolicy.FLOAT32)
+                .withBlockAtPublication(0, "affine", affine, 0, List.of()).build(true).artifact();
+        Artifacts.save(original, built);
+        try (var io = new Session(CliOptions.parse("inspect", "--model", original.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("R", "Share weights and state across repetitions?");
+            io.send(DOWN + "\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + result + "\r", "Selected N0");
+        }
+        var reopened = Artifacts.load(result);
+        var repeat = studioNativeRepeat(reopened);
+        assertEquals(new ModelRevision.RepeatSettings(2, true),
+                ModelRevision.open(reopened).repeatSettings(repeat.useId().orElseThrow()).orElseThrow());
+        assertEquals(built.state().schema(), reopened.state().schema());
+        for (var entry : built.state().schema().entries())
+            assertEquals(-1L, built.state().data(entry.name()).mismatch(reopened.state().data(entry.name())));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var inference = Execution.on(runtime).load(reopened).compileInference()) {
+            var values = inference.run(List.of(HostValue.floats(data.shape(), 2, 6)));
+            assertArrayEquals(new float[]{2.5f, 2.5f}, values.getFirst().toFloatArray());
+        }
+    }
+
+    private static ModelStructure studioNativeRepeat(ModelArtifact artifact) {
+        return artifact.program().source().orElseThrow().structure().children().stream()
+                .filter(use -> use.layer().kind().equals("Repeat")).findFirst().orElseThrow();
     }
 
     @Test void builderCreatesARepeatedLayerAndReopensItsWiring() throws Exception {

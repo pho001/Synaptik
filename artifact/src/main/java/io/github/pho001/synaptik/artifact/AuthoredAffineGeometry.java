@@ -292,6 +292,7 @@ final class AuthoredAffineGeometry {
             var out = layer.outputs();
             var anchor = use.anchor().orElse(null);
             boolean repeating = layer.kind().equals("Repeat") && !"0".equals(use.attributes().get("count")) && !children.isEmpty();
+            boolean carryBoundary = AuthoredRepeat.carryBoundary(use);
             if (anchor == null && loopTuple(layer.kind())) {
                 var scope = boundaryScope(use);
                 var graphs = regionGraphs(scope);
@@ -335,8 +336,9 @@ final class AuthoredAffineGeometry {
                         var current = descriptors(revised, ids);
                         if (!former.equals(current)) {
                             if (opaque || !former.equals(in)) throw unknown(use, "inputs");
-                            AuthoredModelEdit.validateChangedInputs(use, revised, ports.computeIfAbsent(revised, AuthoredPorts::new),
-                                    ids, current);
+                            if (!carryBoundary)
+                                AuthoredModelEdit.validateChangedInputs(use, revised, ports.computeIfAbsent(revised, AuthoredPorts::new),
+                                        ids, current);
                             in = current;
                         } else if (ids.isEmpty() && !in.isEmpty()
                                 && ((opaque && changedInlet(window, scope, graphs, layer))
@@ -403,8 +405,8 @@ final class AuthoredAffineGeometry {
                 in = formals;
                 out = outputs;
             }
+            if ((repeating || carryBoundary) && !in.equals(out)) throw repeatBoundary(use, null);
             if (repeating) {
-                if (!in.equals(out)) throw repeatBoundary(use, null);
                 for (var child : children)
                     if (!scopeMarker(child) && (!in.equals(child.layer().inputs()) || !in.equals(child.layer().outputs())))
                         throw repeatBoundary(use, child);

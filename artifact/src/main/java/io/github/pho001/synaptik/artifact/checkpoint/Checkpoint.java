@@ -122,20 +122,34 @@ public final class Checkpoint {
         writePrepared(output, snapshot, prepare(snapshot, limits));
     }
 
+    /**
+     * Checks whether a schema fits the V1 checkpoint limits, including headers and checksum,
+     * without allocating or inspecting the values.
+     * @param schema complete state declarations
+     * @param limits metadata, per-value and whole-block ceilings
+     * @throws IOException if the encoded declarations or their projected values exceed the limits
+     */
+    public static void requireWritable(StateSchema schema, CheckpointLimits limits) throws IOException {
+        prepare(schema, limits, false);
+    }
+
     private static byte[][] prepare(StateSnapshot snapshot, CheckpointLimits limits) throws IOException {
-        Objects.requireNonNull(snapshot, "snapshot");
+        return prepare(Objects.requireNonNull(snapshot, "snapshot").schema(), limits, true);
+    }
+
+    private static byte[][] prepare(StateSchema schema, CheckpointLimits limits, boolean retainNames) throws IOException {
         Objects.requireNonNull(limits, "limits");
-        StateSchema schema = snapshot.schema();
-        checkCount(schema.entries().size(), limits);
-        byte[][] names = new byte[schema.entries().size()][];
+        var entries = schema.entries();
+        checkCount(entries.size(), limits);
+        byte[][] names = retainNames ? new byte[entries.size()][] : null;
         long fileBytes = 16L + DIGEST_BYTES;
-        for (int index = 0; index < names.length; index++) {
-            StateEntry entry = schema.entries().get(index);
+        for (int index = 0; index < entries.size(); index++) {
+            StateEntry entry = entries.get(index);
             checkEntry(entry, limits);
             if (entry.name().length() > limits.maxNameBytes()) throw invalid("Name exceeds byte limit");
             byte[] name = entry.name().getBytes(StandardCharsets.UTF_8);
             if (name.length > limits.maxNameBytes()) throw invalid("Name exceeds byte limit");
-            names[index] = name;
+            if (retainNames) names[index] = name;
             fileBytes = addEntrySize(fileBytes, name.length, entry);
             if (fileBytes > limits.maxFileBytes()) throw invalid("Checkpoint exceeds file byte limit");
         }

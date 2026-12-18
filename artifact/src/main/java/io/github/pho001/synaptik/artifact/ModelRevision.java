@@ -689,6 +689,54 @@ public final class ModelRevision {
     }
 
     /**
+     * Settings of a native Repeat. Zero is the shared identity; independent repetitions require a body and at least one iteration.
+     * @param count number of iterations
+     * @param shared whether each iteration uses the same state
+     */
+    public record RepeatSettings(int count, boolean shared) {
+        /** Requires a nonnegative shared count or a positive independent count. */
+        public RepeatSettings {
+            if (count < 0 || count == 0 && !shared)
+                throw new IllegalArgumentException(shared ? "Repeat count must be nonnegative"
+                        : "Independent repeat count must be positive");
+        }
+    }
+
+    /**
+     * Returns the editable settings of a Repeat authored from a native chain.
+     * @param useId stable UUID of the Repeat
+     * @return settings if the repeat was authored from a native chain, including the zero-count identity
+     */
+    public Optional<RepeatSettings> repeatSettings(UUID useId) {
+        return authored == null ? Optional.empty() : AuthoredRepeat.settings(authoredDraft(), useId);
+    }
+
+    /**
+     * Wraps a connected chain of root uses with one inlet and one exit in a native Repeat.
+     * The final result stays connected to its current consumers and publications.
+     * @param uses stable UUIDs of the selected root uses; graph edges determine their order
+     * @param name unused root name for the Repeat
+     * @param settings count and state sharing of the repeated body
+     * @return edited revision
+     */
+    public ModelRevision withRepeatedUses(List<UUID> uses, String name, RepeatSettings settings) {
+        return reviseAuthored(AuthoredRepeat.group(requireAuthored(), name, uses, settings));
+    }
+
+    /**
+     * Changes the count or sharing of a native Repeat without rebuilding unrelated uses.
+     * Setting a shared count of zero replaces the body with an identity and removes its exclusive state.
+     * @param useId stable UUID of the Repeat
+     * @param settings revised count and state sharing
+     * @return edited revision
+     */
+    public ModelRevision withRepeatSettings(UUID useId, RepeatSettings settings) {
+        var draft = requireAuthored();
+        var next = AuthoredRepeat.configure(draft, useId, settings);
+        return next == draft ? this : reviseAuthored(next);
+    }
+
+    /**
      * Selects another port of an authored zero-iteration shared Repeat projection.
      * The projection and all Repeat ports retain their identities. The result takes the
      * descriptor of the selected port and dependent computations are retyped.
