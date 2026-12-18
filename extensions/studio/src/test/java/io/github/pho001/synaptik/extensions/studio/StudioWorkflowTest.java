@@ -193,6 +193,37 @@ class StudioWorkflowTest {
         }
     }
 
+    @Test void editsAnAuthoredInputShapeWithoutChangingItsWeightsOrOriginalFile() throws Exception {
+        Path source = directory.resolve("authored-input.synmodel"), target = directory.resolve("resized-input.synmodel");
+        var model = Model.builder().input(DataType.FLOAT32, 2, 4).named("head").linear(2).build();
+        var initial = model.initialState(Map.of(
+                "head/weight", HostValue.floats(Shape.of(2, 4), 1, -2, 3, -4, 5, -6, 7, -8).toByteArray(),
+                "head/bias", HostValue.floats(Shape.of(2), -.5f, .75f).toByteArray()));
+        Artifacts.save(source, ModelPreparation.inference(model, initial));
+        var origin = Artifacts.versionToken(source);
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\033[A", "Edit input 0 shape");
+            io.send("\r", "Edit model");
+            io.send("/input 0 shape\r\r", "Input 0 shape (comma-separated");
+            io.send("\0253,4\r", "Preflight passed");
+            io.send("u", "Undo ·");
+            io.send("U", "Redo ·");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+            assertTrue(io.started.isEmpty(), "geometry edits must not start a Studio worker");
+        }
+
+        assertEquals(origin, Artifacts.versionToken(source));
+        var saved = Artifacts.load(target);
+        var authored = saved.program().source().orElseThrow();
+        assertEquals(new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 4)), authored.structure().layer().inputs().getFirst());
+        assertEquals(new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 2)), authored.structure().layer().outputs().getFirst());
+        assertSnapshotBytes(initial, saved.state());
+    }
+
     @Test void authoredGatherAxisCanBeCorrectedUndoneAndEditedAgainThroughStudio() throws Exception {
         Path source = directory.resolve("original.synmodel"), revised = directory.resolve("moved-axis.synmodel");
         var model = authoredModel();
@@ -361,7 +392,7 @@ class StudioWorkflowTest {
             io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
             io.send("\033[Z", "internal operations");
             int mark = io.output().length();
-            io.send("\r", bidirectional ? "initialCellReverse" : "c  float32[2,1]");
+            io.send("\r", bidirectional ? "initialCellReverse · float32[2,1]" : "c · float32[2,1]");
             io.await(bidirectional ? "finalCellReverse" : "nextCell · float32[2,1]", mark);
             io.send("\033", "MODEL BUILDER");
             io.send("g", bidirectional ? "MERMAID / Internal: BidirectionalLSTM / stack" : "MERMAID / Internal: LSTM / stack");

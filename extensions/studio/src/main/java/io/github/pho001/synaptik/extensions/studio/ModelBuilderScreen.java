@@ -554,9 +554,12 @@ final class ModelBuilderScreen {
         } else {
             for (int i = 0; i < block.inputs().size(); i++) {
                 var input = block.inputs().get(i);
-                if (scopePath.isEmpty() && !captured() && !authored) {
-                    ports.add(new InspectorContent.Action("input-shape/" + i, "Edit input " + i + " shape · " + ModelDetails.tensor(input)));
-                    ports.add(new InspectorContent.Action("input-type/" + i, "Edit input " + i + " data type · " + input.dataType()));
+                if (scopePath.isEmpty() && !captured() && (!authored || input.shape().isRanked())) {
+                    String role = authored ? ModelDetails.inputName(node, i, "") : "";
+                    var signature = (role.isEmpty() ? "" : role + " · ") + ModelDetails.tensor(input);
+                    ports.add(new InspectorContent.Action("input-shape/" + i, "Edit input " + i + " shape · " + signature));
+                    if (!authored)
+                        ports.add(new InspectorContent.Action("input-type/" + i, "Edit input " + i + " data type · " + input.dataType()));
                 } else ports.add(new InspectorContent.Field(ModelDetails.inputName(node, i, "Input " + i), ModelDetails.tensor(input)));
             }
             for (int i = 0; i < block.outputs().size(); i++) {
@@ -848,7 +851,7 @@ final class ModelBuilderScreen {
         preflight = preview.built();
         validation = "";
         layout();
-        selectUse(use);
+        if (use != null) selectUse(use);
     }
 
     private void field(String name) throws IOException {
@@ -922,7 +925,13 @@ final class ModelBuilderScreen {
         TensorDescriptor changed;
         if (shape) {
             Shape value = inputShape(console, title + " shape", current.shape());
-            if (value == null) return;
+            if (value == null || value.equals(current.shape())) return;
+            if (authored()) {
+                var shapes = new ArrayList<>(layer.inputs().stream().map(TensorDescriptor::shape).toList());
+                shapes.set(port, value);
+                applyAuthored(version.revision().withInputShapes(shapes), null, null);
+                return;
+            }
             changed = new TensorDescriptor(current.dataType(), value);
         } else {
             var types = new ArrayList<>(INPUT_TYPES);
