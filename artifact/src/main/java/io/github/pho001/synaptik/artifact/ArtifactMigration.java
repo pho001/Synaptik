@@ -28,13 +28,29 @@ public final class ArtifactMigration {
 
     /** Reads one supported file with default limits, leaving the source unchanged. */
     public static ModelArtifact load(Path path) throws IOException {
-        return loadFile(Artifacts.canonicalPath(path), true);
+        return loadFile(Artifacts.canonicalPath(path), ArtifactLimits.defaults(), true, null);
     }
 
-    private static ModelArtifact loadFile(Path target, boolean allowSectioned) throws IOException {
+    /**
+     * Admits a historical document with explicit resource limits and a token for the exact bytes
+     * used for admission. The token can be used to protect a subsequent conditional publication.
+     * @param path historical model or model with an attached continuation
+     * @param limits resource limits for decoding the document
+     * @return the admitted model and the complete source document's token from the same file handle
+     * @throws IOException if the file cannot be admitted
+     */
+    public static Artifacts.Opened open(Path path, ArtifactLimits limits) throws IOException {
+        var digest = Artifacts.sha256();
+        var artifact = loadFile(Artifacts.canonicalPath(path), limits, true, digest);
+        return new Artifacts.Opened(artifact, HexFormat.of().formatHex(digest.digest()));
+    }
+
+    private static ModelArtifact loadFile(Path target, ArtifactLimits limits, boolean allowSectioned,
+                                          MessageDigest digest) throws IOException {
         try (FileChannel channel = FileChannel.open(target, StandardOpenOption.READ)) {
             var input = new BufferedInputStream(Channels.newInputStream(channel));
-            var artifact = readFrom(input, channel.size(), ArtifactLimits.defaults(), target.getParent(), allowSectioned);
+            var artifact = readFrom(digest == null ? input : new DigestInputStream(input, digest),
+                    channel.size(), limits, target.getParent(), allowSectioned);
             if (input.read() != -1) throw new IOException("Trailing artifact bytes");
             return artifact;
         }
@@ -43,7 +59,7 @@ public final class ArtifactMigration {
     /** Atomically writes the current format to a separate destination after admitting the historical source. */
     public static void migrate(Path source, Path destination) throws IOException {
         var opened = Artifacts.canonicalPath(source);
-        var artifact = loadFile(opened, false);
+        var artifact = loadFile(opened, ArtifactLimits.defaults(), false, null);
         try {
             if (Files.isSameFile(opened, destination)) {
                 throw new IOException("Cannot migrate artifact: conversion destination (" + destination

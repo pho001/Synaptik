@@ -1,5 +1,7 @@
 package io.github.pho001.synaptik.execution;
 
+import io.github.pho001.synaptik.artifact.ArtifactLimits;
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
@@ -43,7 +45,7 @@ class PromotedRunExecutionTest {
                 header.readLong();
                 assertEquals(22, header.readInt());
             }
-            var originalDocument = Artifacts.open(original);
+            var originalDocument = ArtifactMigration.open(original, ArtifactLimits.defaults());
             var legacy = RunFiles.decode(originalDocument, original).orElseThrow();
             assertTrue(legacy.model().program().structure().isPresent());
             assertTrue(legacy.model().program().source().isEmpty());

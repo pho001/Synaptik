@@ -96,6 +96,7 @@ Record accessors expose each frozen component. Constructors require scalar float
 | `readFrom(source,encodedBytes,limits)` | Borrows source, exact byte count including checksum; no probing past frame | One validated V22 block; enclosing EOF remains caller's responsibility |
 | `hasHeader(path)` | Opens/closes file; reads only magic | Boolean format hint, false for truncated magic; not validation |
 | `programFingerprint(program)` | Frozen program only, no values | SHA-256 hex over versioned program encoding with stable map ordering, including graph/ABI metadata |
+| `ArtifactMigration.open(path,limits)` | Explicit admission of a V1–V22 document with resource limits | Detached artifact and exact token from the same open, including the original directory for an attached continuation |
 | `ArtifactMigration.migrate(source,destination)` | Explicit V1–V21 conversion | Equivalent frozen phases and exact state in a current V22 document |
 | `ArtifactMigration.promoteDefinition(artifact)` | Opt-in promotion of an admitted legacy NN hierarchy | A verified authored definition with unchanged frozen phases, public ports and state. Refuses a hierarchy that cannot reproduce inference; a saved continuation must be handled by the runner. |
 

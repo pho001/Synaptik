@@ -65,6 +65,23 @@ class ArtifactMigrationV22Test {
         assertFalse(Files.exists(destination));
     }
 
+    @Test void openingRetainsTheOriginalTokenEvenIfTheHistoricalPathIsReplaced() throws IOException {
+        var historical = Files.write(directory.resolve("historical.synmodel"), fixture(AUTHORED));
+        var opened = ArtifactMigration.open(historical, LIMITS);
+        assertAuthoredContent(opened.artifact());
+        assertEquals(Artifacts.versionToken(historical), opened.version());
+        assertEquals(directory.toRealPath(), opened.artifact().runSection().orElseThrow().directory().orElseThrow());
+
+        var replacement = directory.resolve(TONE);
+        byte[] other = fixture(TONE);
+        Files.write(replacement, other);
+        Files.move(replacement, historical, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        var refused = assertThrows(IOException.class,
+                () -> Artifacts.replace(historical, opened.version(), opened.artifact()));
+        assertTrue(refused.getMessage().contains("changed on disk"), refused::getMessage);
+        assertArrayEquals(other, Files.readAllBytes(historical));
+    }
+
     @Test void admittingV22ForReadingDoesNotAuthorizeReplacingAMigrationDestination() throws IOException {
         var source = Files.write(directory.resolve(TONE), fixture(TONE));
         byte[] previous = fixture(AUTHORED);
