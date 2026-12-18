@@ -72,7 +72,21 @@ final class CapturedProjection {
         var forward = new StatefulGraph(captured, inference.schema(), bindings, publicCount);
         var program = new ModelProgram(forward, Optional.empty(), source.program().dimensions(),
                 Optional.empty(), legacyPrecision.map(policy -> definition(forward, Optional.of(policy))),
-                Optional.empty(), source.program().metadata());
+                source.program().portNames().map(names -> projectNames(names, publicCount)), source.program().metadata());
         return new ModelArtifact(program, source.state().project(inference.schema()));
+    }
+
+    private static ModelProgram.PortNames projectNames(ModelProgram.PortNames existing, int count) {
+        var old = existing.outputs();
+        if (count == old.size()) return existing;
+        if (count < old.size()) return new ModelProgram.PortNames(existing.inputs(), old.subList(0, count));
+        // Reconnecting a captured result keeps the destination slot's name. Appended slots get unused ABI names.
+        var outputs = new ArrayList<>(old);
+        var used = new HashSet<>(old);
+        for (int suffix = old.size(); outputs.size() < count; suffix++) {
+            var name = "output_" + suffix;
+            if (used.add(name)) outputs.add(name);
+        }
+        return new ModelProgram.PortNames(existing.inputs(), outputs);
     }
 }

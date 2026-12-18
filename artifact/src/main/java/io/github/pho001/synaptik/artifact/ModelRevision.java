@@ -752,15 +752,20 @@ public final class ModelRevision {
         if (definition.layer().kind().equals("Captured")) {
             if (!reuseState && source != null && !source.program().inference().schema().entries().isEmpty())
                 throw new IllegalArgumentException("A captured block needs its saved state. Define NN layers to initialize fresh values.");
-            var artifact = retainInferencePorts(CapturedProjection.project(source, definition, legacyPrecision(source)), true);
+            var projected = CapturedProjection.project(source, definition, legacyPrecision(source));
+            var artifact = retainInferenceDetails(projected, projected.program(), true);
             return new Built(null, artifact, artifact.state().schema().entries(), List.of(), false);
         }
         Model model = RevisionModels.build(definition);
         var initialization = RevisionModels.initialize(model, source, reuseState);
         var original = source == null ? null : source.program();
-        var artifact = retainInferencePorts(RevisionCapture.inference(initialization.model(), initialization.state(),
+        var artifact = RevisionCapture.inference(initialization.model(), initialization.state(),
                 original == null ? Map.of() : original.dimensions(),
-                original == null ? Optional.empty() : original.metadata()), false);
+                original == null ? Optional.empty() : original.metadata());
+        if (original != null) {
+            var program = retainLegacyPortNames(artifact.program(), original);
+            artifact = retainInferenceDetails(artifact, program, false);
+        }
         return new Built(initialization.model(), artifact, initialization.retained(), initialization.initialized(),
                 source != null);
     }
@@ -805,8 +810,11 @@ public final class ModelRevision {
                 artifact = new ModelArtifact(program, source.state(), source.storedValues(), source.runSection());
             }
         } else {
-            artifact = retainInferencePorts(RevisionCapture.inference(model, transfer.values(), original.dimensions(),
-                    original.metadata()), false);
+            artifact = RevisionCapture.inference(model, transfer.values(), original.dimensions(), original.metadata());
+            // These edits keep the authored input and publication slots; their external aliases still name those slots.
+            var names = original.portNames().orElseThrow();
+            var program = artifact.program().withPortNames(names.inputs(), names.outputs());
+            artifact = retainInferenceDetails(artifact, program, false);
         }
         return new Built(model, artifact, transfer.retained(), transfer.initialized(), false);
     }
@@ -971,19 +979,18 @@ public final class ModelRevision {
         }
     }
 
-    private ModelArtifact retainInferencePorts(ModelArtifact artifact, boolean captured) {
-        if (source == null) return artifact;
+    private static ModelProgram retainLegacyPortNames(ModelProgram program, ModelProgram original) {
+        var names = original.portNames().orElse(null);
+        if (names == null) return program;
+        var inputs = program.inputNames();
+        var outputs = program.outputNames();
+        if (inputs.size() != names.inputs().size() && outputs.size() != names.outputs().size()) return program;
+        return program.withPortNames(inputs.size() == names.inputs().size() ? names.inputs() : inputs,
+                outputs.size() == names.outputs().size() ? names.outputs() : outputs);
+    }
+
+    private ModelArtifact retainInferenceDetails(ModelArtifact artifact, ModelProgram program, boolean captured) {
         var original = source.program();
-        var program = artifact.program();
-        if (original.portNames().isPresent()) {
-            var names = original.portNames().orElseThrow();
-            var inputs = program.inputNames();
-            var outputs = program.outputNames();
-            if (inputs.size() == names.inputs().size() || outputs.size() == names.outputs().size()) {
-                program = program.withPortNames(inputs.size() == names.inputs().size() ? names.inputs() : inputs,
-                        outputs.size() == names.outputs().size() ? names.outputs() : outputs);
-            }
-        }
         // Authored edits keep the public input order and default-buffer declarations. A rebuilt legacy
         // hierarchy lacks that identity contract, so it only retains defaults for the same inference.
         if (!original.inputDefaults().isEmpty()

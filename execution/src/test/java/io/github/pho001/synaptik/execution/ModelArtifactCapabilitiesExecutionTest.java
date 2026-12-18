@@ -138,7 +138,8 @@ class ModelArtifactCapabilitiesExecutionTest {
         var graph = StateCapture.capture(CaptureRequest.forward(List.of(draw.output())).withInputs(List.of(rng)),
                 schema, Map.of("rng", rng), Map.of("rng", draw.nextState().tensor()));
         var state = StateSnapshot.of(schema, Map.of("rng", HostValue.longs(Shape.of(2), 8, 13).toByteArray()));
-        var before = save(temp.resolve("rng.synmodel"), new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()), state));
+        var program = new ModelProgram(graph, Optional.empty(), Map.of()).withPortNames(List.of(), List.of("output_1"));
+        var before = save(temp.resolve("rng.synmodel"), new ModelArtifact(program, state));
         var revision = ModelRevision.open(before);
         var root = revision.definition();
         var layer = root.layer();
@@ -146,17 +147,25 @@ class ModelArtifactCapabilitiesExecutionTest {
                 List.of(layer.outputs().getFirst(), layer.outputs().getFirst()), layer.stateNames()),
                 List.of(), Map.of("output/0", "captured:0", "output/1", "captured:0"));
         var after = save(temp.resolve("rng-projected.synmodel"), revision.withDefinition(duplicated).build(true).artifact());
+        assertEquals(List.of("output_1", "output_2"), after.program().outputNames());
         assertEquals(2, after.program().inference().forwardOutputCount());
         assertEquals(2, after.program().inference().bindings().getFirst().updateIndex().orElseThrow());
+        var shrunk = save(temp.resolve("rng-shrunk.synmodel"),
+                ModelRevision.open(after).withDefinition(root).build(true).artifact());
+        assertEquals(List.of("output_1"), shrunk.program().outputNames());
+        assertEquals(1, shrunk.program().inference().bindings().getFirst().updateIndex().orElseThrow());
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
              var original = Execution.on(runtime).load(before).compileInference();
-             var projected = Execution.on(runtime).load(after).compileInference()) {
+             var projected = Execution.on(runtime).load(after).compileInference();
+             var restored = Execution.on(runtime).load(shrunk).compileInference()) {
             var drawn = original.run(List.of()).getFirst().toFloatArray();
             var outputs = projected.run(List.of());
             assertArrayEquals(drawn, outputs.getFirst().toFloatArray());
             assertArrayEquals(drawn, outputs.getLast().toFloatArray());
+            assertArrayEquals(drawn, restored.run(List.of()).getFirst().toFloatArray());
             var advanced = original.snapshot().data("rng");
             assertEquals(-1L, advanced.mismatch(projected.snapshot().data("rng")));
+            assertEquals(-1L, advanced.mismatch(restored.snapshot().data("rng")));
             assertTrue(state.data("rng").mismatch(advanced) >= 0, "the inference advanced its RNG");
         }
     }
