@@ -526,15 +526,18 @@ class LegacySourcePromotionTest {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
         var detached = Model.builder().inputExact(input).named("unused").linear(2).build();
         var inner = wired("inner", input, detached, "unused", List.of(new WiredPlan.Port(-1, 0)));
-        var model = wired("outer", input, inner, "wrapped", List.of(new WiredPlan.Port(0, 0)));
-        var original = ModelPreparation.inference(model, model.initialState());
-        var revision = ModelRevision.open(original);
-        var block = revision.definition().children().getFirst();
-        assertFalse(original.state().schema().entries().isEmpty());
-        var saved = revision.withoutUse(block.useId().orElseThrow()).build(true).artifact();
-        assertEquals(List.of(), saved.state().schema().entries());
-        var graph = saved.program().source().orElseThrow().graph();
-        assertTrue(graph.nodes().stream().allMatch(node -> node.operation() instanceof GraphOperation.Alias));
+        var outer = wired("outer", input, inner, "wrapped", List.of(new WiredPlan.Port(0, 0)));
+        for (var model : List.of(inner, outer)) {
+            var original = ModelPreparation.inference(model, model.initialState());
+            var revision = ModelRevision.open(original);
+            var block = revision.definition().children().getFirst();
+            assertFalse(original.state().schema().entries().isEmpty());
+            assertTrue(revision.canRemoveUse(block.useId().orElseThrow()));
+            var saved = revision.withoutUse(block.useId().orElseThrow()).build(true).artifact();
+            assertEquals(List.of(), saved.state().schema().entries());
+            var graph = saved.program().source().orElseThrow().graph();
+            assertTrue(graph.nodes().stream().allMatch(node -> node.operation() instanceof GraphOperation.Alias));
+        }
     }
 
     @Test void refusesRemovingAWiredBlockWhileAnotherPublicationReadsItsInternalResult() throws IOException {

@@ -3,17 +3,13 @@ package io.github.pho001.synaptik.extensions.workbench.model;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
-import io.github.pho001.synaptik.extensions.workbench.model.ModelGraph.FeatureBinding;
-import io.github.pho001.synaptik.extensions.workbench.model.ModelGraph.FeatureKind;
+import io.github.pho001.synaptik.extensions.workbench.model.InputShapes.InputEdit;
 import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import io.github.pho001.synaptik.tensor.shape.Dimension;
-import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.awt.KeyboardFocusManager;
 import java.awt.Point;
 import java.io.IOException;
@@ -34,8 +30,6 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import javax.swing.undo.AbstractUndoableEdit;
 import org.eclipse.elk.core.options.Direction;
 
@@ -173,8 +167,6 @@ final class SynaptikModel implements ModelEditor.Content {
         editor.connections.repaint();
     }
 
-    private record InputEdit(Shape shape, FeatureBinding binding) {}
-
     private void showInputShapes() {
         var ports = draft.layer().inputs();
         var edits = new ArrayList<Supplier<InputEdit>>();
@@ -209,7 +201,8 @@ final class SynaptikModel implements ModelEditor.Content {
             var source = inputSources.get(i);
             showInputSource(source);
             if (!advancedShape && hasFeatureAxis(shape)) {
-                edits.add(featureAxes(shape, binding, source, ports.size() == 1 ? "features" : "features" + (i + 1)));
+                edits.add(InputShapes.featureAxes(editor.parameters, shape, binding, source,
+                        ports.size() == 1 ? "features" : "features" + (i + 1), true));
                 continue;
             }
             var current = InputShapes.shapeText(shape);
@@ -229,21 +222,7 @@ final class SynaptikModel implements ModelEditor.Content {
         editor.parameters.add(SwingControls.row(SwingControls.button("Apply input shapes", () -> {
             try {
                 var values = edits.stream().map(Supplier::get).toList();
-                var bindings = new LinkedHashMap<String, Long>();
-                for (var edit : values) {
-                    if (edit.binding() == null || edit.binding().symbol().isEmpty()) continue;
-                    var symbol = edit.binding().symbol();
-                    long extent = edit.shape().dimension(-1).staticSize().orElseThrow();
-                    var previous = bindings.putIfAbsent(symbol, extent);
-                    if (previous != null && previous != extent)
-                        throw new IllegalArgumentException("Use one value for feature symbol " + symbol + ".");
-                }
-                for (var edit : values) {
-                    if (!edit.shape().isRanked()) continue;
-                    for (var axis : edit.shape().dimensions())
-                        if (axis.dynamicSymbol().filter(bindings::containsKey).isPresent())
-                            throw new IllegalArgumentException("Use a different name for the feature and dynamic axis symbols.");
-                }
+                InputShapes.validateBindings(values);
                 var edited = ModelGraph.inputShapes(draft, values.stream().map(InputEdit::shape).toList());
                 for (int i = 0; i < values.size(); i++) edited = ModelGraph.bindFeatures(edited, i, values.get(i).binding());
                 change(edited);
@@ -262,120 +241,6 @@ final class SynaptikModel implements ModelEditor.Content {
         editor.parameters.add(SwingControls.row(origin));
         if (source.shape() != null)
             editor.parameters.add(SwingControls.row(new JLabel("Workflow shape  " + InputShapes.describe(source.shape()))));
-    }
-
-    private Supplier<InputEdit> featureAxes(Shape shape, FeatureBinding savedBinding, ModelEditor.InputFeatures source, String defaultSymbol) {
-        var batchAxis = shape.dimension(0);
-        int last = shape.rank() - 1;
-        long currentWidth = shape.dimension(last).staticSize().orElseThrow();
-        var observed = InputShapes.workflowWidth(shape, source == null ? null : source.shape());
-        var batchMode = new JComboBox<>(new String[]{"Dynamic", "Fixed"});
-        batchMode.setSelectedIndex(batchAxis.isStatic() ? 1 : 0);
-        var batchSize = new JTextField(Long.toString(batchAxis.staticSize().orElse(1)), 5);
-        var batchRow = fieldRow("Batch size", batchMode, batchSize);
-        editor.parameters.add(batchRow);
-        var middle = new ArrayList<JTextField>();
-        for (int i = 1; i < last; i++) {
-            var axis = shape.dimension(i);
-            var field = new JTextField(axis.dynamicSymbol().orElseGet(() -> Long.toString(axis.staticSize().orElseThrow())), 7);
-            middle.add(field);
-            editor.parameters.add(fieldRow("Axis " + (i + 1), field));
-        }
-
-        boolean allowWorkflow = source != null || savedBinding != null && savedBinding.kind() == FeatureKind.WORKFLOW;
-        var choices = allowWorkflow ? FeatureKind.values() : new FeatureKind[]{FeatureKind.FIXED, FeatureKind.SYMBOLIC};
-        var mode = new JComboBox<>(choices);
-        mode.setSelectedItem(savedBinding != null ? savedBinding.kind() : observed.isEmpty() ? FeatureKind.FIXED : FeatureKind.WORKFLOW);
-        editor.parameters.add(fieldRow("Features", mode));
-        var symbol = new JTextField(savedBinding == null || savedBinding.symbol().isEmpty() ? defaultSymbol : savedBinding.symbol(), 11);
-        var symbolRow = fieldRow("Symbol", symbol);
-        var value = new JTextField(Long.toString(currentWidth), 7);
-        var valueRow = fieldRow("Feature count", value);
-        var derived = new JLabel();
-        var derivedRow = SwingControls.row(new JLabel("Derived value"), derived);
-        var origin = new JLabel();
-        origin.putClientProperty("html.disable", true);
-        var originRow = SwingControls.row(new JLabel("Source"), origin);
-        var symbolic = new JLabel();
-        symbolic.putClientProperty("html.disable", true);
-        var symbolicRow = SwingControls.row(symbolic);
-        var impact = new JLabel();
-        WorkbenchTheme.style(impact, theme -> impact.setForeground(theme.muted));
-        editor.parameters.add(symbolRow);
-        editor.parameters.add(valueRow);
-        editor.parameters.add(derivedRow);
-        editor.parameters.add(originRow);
-        editor.parameters.add(SwingControls.row(new JLabel("Current input shape  " + InputShapes.describe(shape))));
-        editor.parameters.add(symbolicRow);
-        editor.parameters.add(SwingControls.row(impact));
-        batchSize.getAccessibleContext().setAccessibleName("Fixed batch size");
-        Runnable refreshSymbolicShape = () -> {
-            boolean symbolicFeatures = mode.getSelectedItem() != FeatureKind.FIXED;
-            boolean dynamicBatch = batchMode.getSelectedIndex() == 0;
-            symbolicRow.setVisible(symbolicFeatures || dynamicBatch || middle.stream().anyMatch(field -> InputShapes.axisName(field.getText().strip())));
-            var axes = new ArrayList<String>();
-            axes.add(dynamicBatch ? batchAxis.dynamicSymbol().orElse("batch") : batchSize.getText().strip());
-            middle.forEach(field -> axes.add(field.getText().strip()));
-            axes.add((symbolicFeatures ? symbol : value).getText().strip());
-            symbolic.setText("Symbolic shape  [" + String.join(", ", axes) + "]");
-        };
-        var axisFields = new ArrayList<>(middle);
-        axisFields.addAll(List.of(batchSize, value, symbol));
-        for (var field : axisFields) field.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent event) { refreshSymbolicShape.run(); }
-            @Override public void removeUpdate(DocumentEvent event) { refreshSymbolicShape.run(); }
-            @Override public void changedUpdate(DocumentEvent event) { refreshSymbolicShape.run(); }
-        });
-        Runnable refreshControls = () -> {
-            var selected = (FeatureKind) mode.getSelectedItem();
-            boolean fromWorkflow = selected == FeatureKind.WORKFLOW;
-            batchSize.setVisible(batchMode.getSelectedIndex() == 1);
-            symbolRow.setVisible(selected != FeatureKind.FIXED);
-            valueRow.setVisible(!fromWorkflow);
-            derivedRow.setVisible(fromWorkflow);
-            originRow.setVisible(selected == FeatureKind.SYMBOLIC || fromWorkflow && source == null);
-            derived.setText(observed.isPresent() ? Long.toString(observed.getAsLong())
-                    : savedBinding != null && savedBinding.kind() == FeatureKind.WORKFLOW ? currentWidth + " (last applied)" : "—");
-            origin.setText(fromWorkflow ? (source == null ? "Workflow (unavailable here)" : source.source()) : "Manual binding");
-            impact.setText(fromWorkflow && observed.isEmpty() ? "A matching workflow shape is needed."
-                    : fromWorkflow && observed.orElse(currentWidth) != currentWidth ? "Applying may reinitialize weights."
-                    : " ");
-            refreshSymbolicShape.run();
-            editor.parameters.revalidate();
-        };
-        batchMode.addActionListener(event -> refreshControls.run());
-        mode.addActionListener(event -> refreshControls.run());
-        refreshControls.run();
-        return () -> {
-            var selected = (FeatureKind) mode.getSelectedItem();
-            String name = selected == FeatureKind.FIXED ? "" : symbol.getText().strip();
-            if (selected != FeatureKind.FIXED && !InputShapes.axisName(name)) throw new IllegalArgumentException("Enter a valid feature symbol.");
-            long width;
-            if (selected != FeatureKind.WORKFLOW) width = InputShapes.extent(value.getText(), "Features");
-            else if (observed.isPresent()) width = observed.getAsLong();
-            else if (savedBinding != null && savedBinding.kind() == FeatureKind.WORKFLOW) width = currentWidth;
-            else throw new IllegalArgumentException("Run the workflow to derive the feature count.");
-            Dimension batch = batchMode.getSelectedIndex() == 0 ? new DynamicDimension(batchAxis.dynamicSymbol().orElse("batch"))
-                    : new StaticDimension(InputShapes.extent(batchSize.getText(), "Batch size"));
-            var axes = shape.dimensions().toArray(Dimension[]::new);
-            axes[0] = batch;
-            for (int i = 1; i < last; i++) axes[i] = InputShapes.parseAxis(middle.get(i - 1).getText().strip());
-            axes[last] = new StaticDimension(width);
-            var binding = selected == FeatureKind.FIXED && savedBinding == null && observed.isEmpty() && width == currentWidth
-                    ? null : new FeatureBinding(selected, name);
-            return new InputEdit(Shape.ofDimensions(axes), binding);
-        };
-    }
-
-    private static JPanel fieldRow(String name, JComponent field, JComponent... extras) {
-        var label = new JLabel(name);
-        label.setLabelFor(field);
-        field.getAccessibleContext().setAccessibleName(name);
-        var controls = new JComponent[extras.length + 2];
-        controls[0] = label;
-        controls[1] = field;
-        System.arraycopy(extras, 0, controls, 2, extras.length);
-        return SwingControls.row(controls);
     }
 
     private void showParameters(ModelStructure layer) {

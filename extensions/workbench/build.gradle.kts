@@ -72,4 +72,10 @@ tasks.processResources {
 sourceSets.test { java.srcDir("examples/gusty") }
 
 tasks.compileJava { options.compilerArgs.add("-parameters") }
-tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }
+tasks.withType<Test>().configureEach {
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
+    inputs.files(fileTree("examples/audio-classification"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(rootProject.file("artifact/src/test/resources/legacy/tone-classifier-v22.synmodel"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}

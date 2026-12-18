@@ -100,7 +100,7 @@ final class AuthoredDraft {
         return anchors.stream().map(anchor -> publicOrigin(source, anchor)).toList();
     }
 
-    private static ValueId publicOrigin(Model.Source source, Anchor from) {
+    static ValueId publicOrigin(Model.Source source, Anchor from) {
         var value = from.result();
         var graph = source.graph();
         if (!from.region().isEmpty()) throw new IllegalArgumentException("Connect a value in the root scope");
@@ -262,7 +262,7 @@ final class AuthoredDraft {
 
         Model.Source reconnect(Model.Source source, ValueId value) {
             if (!source.graph().value(value()).descriptor().equals(source.graph().value(value).descriptor()))
-                throw new IllegalArgumentException("Intermediate insertion must preserve the consumer's inlet descriptor");
+                throw new IllegalArgumentException("The connection must preserve the consumer's inlet descriptor");
             var operands = new ArrayList<>(target.node().inputs());
             operands.set(index, value);
             return AuthoredModelEdit.replace(source, target, target.node().operation(), operands);

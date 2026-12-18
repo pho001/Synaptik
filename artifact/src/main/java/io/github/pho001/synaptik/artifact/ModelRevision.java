@@ -822,7 +822,7 @@ public final class ModelRevision {
     }
 
     /**
-     * Reports whether this authored use can be removed by reconnecting its exact data inlet.
+     * Reports whether this authored use can be dropped unused or bypassed with its exact data inlet.
      * @param useId stable UUID of the selected use
      * @return whether the use has a verified removal in the root scope
      */
@@ -837,8 +837,9 @@ public final class ModelRevision {
     }
 
     /**
-     * Removes a one-input, one-output use directly in an authored Wired or Sequential root.
-     * Consumers read the verified data inlet, which must have the exact output descriptor.
+     * Removes an unused single-result block from an authored Wired root, or bypasses a
+     * one-input, one-output block directly in a Wired or Sequential root. When bypassing,
+     * consumers read the verified data inlet, which must have the exact output descriptor.
      * State still used by the remaining graph is retained when the revision is built with state reuse.
      * @param useId stable UUID of the selected use
      * @return the edited revision
@@ -990,7 +991,7 @@ public final class ModelRevision {
     }
 
     /**
-     * Reconnects one operand of an authored Gather variant, position layer, block, primitive leaf, identity, Concat or RepeatPort.
+     * Reconnects a supported authored operand, including a verified direct inlet at a Wired root.
      * The new value may be another use's result or a graph input; it must belong to the same region.
      * @param useId stable UUID of the consuming use
      * @param operand zero-based position in its operands
@@ -1029,7 +1030,17 @@ public final class ModelRevision {
             };
             default -> false;
         };
-        if (!supported) throw new IllegalArgumentException(port + ": this use does not support reconnecting operands");
+        if (!supported) {
+            if (!draft.structure().layer().kind().equals("Wired"))
+                throw new IllegalArgumentException(port + ": this use does not support reconnecting operands");
+            try {
+                var inlet = AuthoredDraft.inlet(draft, useId, operand);
+                var value = AuthoredDraft.publicOrigin(draft, from);
+                return value.equals(inlet.value()) ? this : reviseAuthored(inlet.reconnect(draft, value));
+            } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
+                throw new IllegalArgumentException(port + ": " + error.getMessage(), error);
+            }
+        }
         if (operand < 0 || operand >= use.node().inputs().size())
             throw new IllegalArgumentException(port + ": operand is outside the port range");
         if (!from.region().equals(use.region())) throw new IllegalArgumentException(port + ": source belongs to a different region");

@@ -21,7 +21,7 @@ Both **Subworkflow** blocks point to [prepare-audio](audio-classification/prepar
 
 Double-click either **Subworkflow** to edit the shared preparation in the same tab. Save it, return via **← Audio Classification**, and select **Run workflow**. The workflow prepares the training data again and uses the updated features for both training and inference.
 
-Double-click **Model** to edit the classifier layers in the same Workflow tab. Use the breadcrumb to return. Saving an edited model as a `.synmodel` updates the block's file. Save the workflow to keep that reference.
+Double-click **Model** to edit the supplied native classifier in the same Workflow tab. Use the breadcrumb to return. Saving an edited model as a `.synmodel` updates the block's file. Save the workflow to keep that reference.
 
 To try 16 mel bands, set **Mel Features → Mel bands** to 16 in the shared Subworkflow, save it and run **Audio Classification**. The **Training data** wire marks the mismatch with the model's 12-feature input. Open **Model → Input → Parameters** and leave **Batch size** at **Dynamic**. Select **Features → From workflow** to take the width of 16 from **prepare-audio → Features**. Apply the input shapes and save the model, then run the workflow again to train and predict with 16 features. The inference reshape adds a single-recording batch axis and infers the feature count.
 

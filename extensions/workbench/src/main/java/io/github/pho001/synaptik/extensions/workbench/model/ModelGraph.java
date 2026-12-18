@@ -36,7 +36,11 @@ final class ModelGraph {
     record FeatureBinding(FeatureKind kind, String symbol) {}
 
     static FeatureBinding featureBinding(ModelStructure root, int index) {
-        var stored = root.attributes().get(FEATURES + index);
+        return featureBinding(root.attributes(), index);
+    }
+
+    static FeatureBinding featureBinding(Map<String, String> properties, int index) {
+        var stored = properties.get(FEATURES + index);
         if (stored == null) return null;
         var parts = stored.split(" ", 2);
         try { return new FeatureBinding(FeatureKind.valueOf(parts[0]), parts.length == 1 ? "" : parts[1]); }
@@ -45,10 +49,14 @@ final class ModelGraph {
 
     static ModelStructure bindFeatures(ModelStructure root, int index, FeatureBinding binding) {
         var attributes = new LinkedHashMap<>(root.attributes());
-        if (binding == null) attributes.remove(FEATURES + index);
-        else attributes.put(FEATURES + index, binding.kind().name()
-                + (binding.symbol().isBlank() ? "" : " " + binding.symbol()));
+        bindFeatures(attributes, index, binding);
         return withAttributes(root, attributes);
+    }
+
+    static void bindFeatures(Map<String, String> properties, int index, FeatureBinding binding) {
+        if (binding == null) properties.remove(FEATURES + index);
+        else properties.put(FEATURES + index, binding.kind().name()
+                + (binding.symbol().isBlank() ? "" : " " + binding.symbol()));
     }
 
     static Direction direction(ModelStructure root) { return ModelLayout.direction(root.attributes()); }

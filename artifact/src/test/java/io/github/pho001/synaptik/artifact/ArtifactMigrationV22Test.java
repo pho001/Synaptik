@@ -15,7 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ArtifactMigrationV22Test {
-    // Unmodified copy of extensions/workbench/examples/audio-classification/tone-classifier.synmodel.
+    // Archived source-free V22 release of the Workbench Tone classifier.
     private static final String TONE = "tone-classifier-v22.synmodel";
     // Written by V22 Artifacts.writeTo: the seeded (42) scalar-feature Linear model "probe",
     // with an explicit checkpoint (1.25f weight, -0.0f bias) and opaque run bytes.

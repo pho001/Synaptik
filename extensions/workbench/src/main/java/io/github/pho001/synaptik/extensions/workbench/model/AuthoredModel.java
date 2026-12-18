@@ -6,7 +6,8 @@ import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.ArtifactPaths;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.extensions.workbench.model.AuthoredRegion.Inlet;
-import io.github.pho001.synaptik.extensions.workbench.model.ModelGraph.FeatureKind;
+import io.github.pho001.synaptik.extensions.workbench.model.InputShapes.InputEdit;
+import io.github.pho001.synaptik.extensions.workbench.model.ModelGraph.FeatureBinding;
 import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
@@ -23,10 +24,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation;
-import io.github.pho001.synaptik.tensor.shape.Dimension;
-import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.awt.BorderLayout;
 import java.awt.Font;
 import java.awt.KeyboardFocusManager;
@@ -83,8 +81,8 @@ final class AuthoredModel implements ModelEditor.Content {
 
         String summary() { return "Model valid · " + retained.size() + " state entries retained · " + initialized.size() + " initialized"; }
     }
-    private record Draft(ModelArtifact artifact, ModelRevision revision, ModelLayout layout, Set<Inlet> disconnected,
-                         Transfer transfer) {}
+    private record Draft(ModelArtifact artifact, ModelRevision revision, ModelLayout layout,
+                         Map<Integer, FeatureBinding> inputBindings, Set<Inlet> disconnected, Transfer transfer) {}
     private record FocusView(String use, int operand) {}
     private record View(Draft draft, String selection, List<RegionStep> scope, FocusView focus, UUID enclosingBlock) {}
 
@@ -149,7 +147,7 @@ final class AuthoredModel implements ModelEditor.Content {
         checkpoint = loaded.checkpoint();
         var artifact = loaded.artifact();
         path = hasTraining(artifact) ? null : editor.source();
-        draft = new Draft(artifact, loaded.revision(), layoutOf(artifact), Set.of(), null);
+        draft = new Draft(artifact, loaded.revision(), layoutOf(artifact), inputBindings(artifact), Set.of(), null);
         if (loaded.origin() != null) {
             saved = draft;
             publication = originalPublication = new Publication(loaded.origin(), artifact);
@@ -204,11 +202,21 @@ final class AuthoredModel implements ModelEditor.Content {
     @Override public JComponent canvas() { return view; }
     @Override public boolean editable() { return true; }
     @Override public String catalogHint() {
-        return "Choose a model output or drag onto a supported connection. Extra layer inputs become named model inputs.";
+        return "Drop on empty canvas to place before wiring, or on a connection to insert. "
+                + "Insertion can add named model inputs for extra layer ports.";
     }
 
     @Override public ModelEditor.InputSignature inputSignature() {
-        return ModelEditor.InputSignature.of(draft.artifact().program());
+        var source = draft.revision().authoredSource().orElseThrow();
+        var publishedNames = draft.artifact().program().inputNames();
+        var inputs = new ArrayList<TensorDescriptor>(source.inputs().size());
+        var names = new ArrayList<String>(source.inputs().size());
+        for (var input : source.inputs()) {
+            int position = inputs.size();
+            inputs.add(source.graph().value(source.graph().inputs().get(input.graphInputIndex())).descriptor());
+            names.add(position < publishedNames.size() ? publishedNames.get(position) : input.name());
+        }
+        return new ModelEditor.InputSignature(List.copyOf(inputs), List.copyOf(names), source.precision());
     }
 
     private record CatalogOutput(int index, String name) {
@@ -235,9 +243,8 @@ final class AuthoredModel implements ModelEditor.Content {
 
     @Override public void updateCatalogActions() {
         var block = editor.catalogSelection();
-        var names = draft.artifact().program().outputNames();
         var next = !canDrag(block) ? List.<CatalogOutput>of() : editableOutputSlots().stream()
-                .filter(slot -> eligiblePublication(block, slot)).map(slot -> new CatalogOutput(slot, names.get(slot))).toList();
+                .filter(slot -> eligiblePublication(block, slot)).map(slot -> new CatalogOutput(slot, outputName(slot))).toList();
         if (!next.equals(catalogOutputs)) {
             var previous = (CatalogOutput) catalogOutput.getSelectedItem();
             catalogOutputs = next;
@@ -347,8 +354,10 @@ final class AuthoredModel implements ModelEditor.Content {
         if (!canDrag(block)) return null;
         var canvas = CatalogDrag.canvasAt(viewport, event, NetworkCanvas.class);
         if (canvas == null) return null;
-        var port = canvas.catalogInletAt(CatalogDrag.point(canvas, event));
-        if (port == null) return null;
+        var point = CatalogDrag.point(canvas, event);
+        var port = canvas.catalogInletAt(point);
+        if (port == null) return canvas.getComponentAt(point) == canvas
+                ? new CatalogDrag.Target(false, () -> {}, () -> {}, () -> placeCatalogLayer(block, canvas, point)) : null;
         int publication = editablePublication(port) ? port.index() : -1;
         var consumer = publication < 0 && !disconnected(port) ? catalogConsumer(port) : null;
         if (publication < 0 && consumer == null) return null;
@@ -363,6 +372,87 @@ final class AuthoredModel implements ModelEditor.Content {
                 () -> canvas.previewCatalogInlet(null), result == AMBIGUOUS_RESULT
                 ? () -> message("Select the catalog block and choose a layer result before dropping it.")
                 : () -> insertCatalogLayer(block, layer, result, publication, consumer));
+    }
+
+    private String outputName(int slot) {
+        var savedNames = draft.artifact().program().outputNames();
+        return slot < savedNames.size() ? savedNames.get(slot) : region.outputNames().get(slot);
+    }
+
+    private void placeCatalogLayer(ModelLayerCatalog block, NetworkCanvas canvas, Point point) {
+        var root = draft.revision().definition();
+        var origins = new LinkedHashMap<TensorDescriptor, Anchor>();
+        for (var use : displayedRegion.uses()) {
+            if (key(use).equals(selection)) {
+                addCatalogOrigin(canvas, root, use, origins);
+                break;
+            }
+        }
+        for (var value : displayedRegion.inputs())
+            origins.putIfAbsent(region.graph().value(value).descriptor(), new Anchor(List.of(), value));
+        for (var use : displayedRegion.uses()) addCatalogOrigin(canvas, root, use, origins);
+
+        String missingRole = null;
+        for (var descriptor : origins.keySet()) {
+            var layer = candidate(block, descriptor);
+            if (layer == null) continue;
+            var inputs = layer.inputDescriptors();
+            if (inputs.isEmpty() || !inputs.getFirst().equals(descriptor)) continue;
+            var provisional = new ArrayList<Anchor>(inputs.size());
+            for (int i = 0; i < inputs.size(); i++) {
+                var origin = origins.get(inputs.get(i));
+                if (origin == null) {
+                    if (missingRole == null) missingRole = layer.source().orElseThrow().inputs().get(i).name();
+                    break;
+                }
+                provisional.add(origin);
+            }
+            if (provisional.size() != inputs.size()) continue;
+            try {
+                placeUnwiredBlock(candidateName, layer, provisional, point);
+            } catch (IllegalArgumentException | IllegalStateException error) { message(error.getMessage()); }
+            return;
+        }
+        message(missingRole == null ? block + ": No compatible data input or result is visible."
+                : block + ": No visible source has the required descriptor for " + missingRole + ".");
+    }
+
+    private void addCatalogOrigin(NetworkCanvas canvas, ModelStructure root, ModelStructure use,
+                                  Map<TensorDescriptor, Anchor> origins) {
+        if (use == root || use.layer().kind().equals("ScopeInput") || canvas.nodeFor(use) == null
+                || pendingCatalogOutput(use)) return;
+        var anchor = use.anchor().orElseThrow();
+        // An internal block result can be a source, but a publication is a destination.
+        if (region.outputs().contains(anchor.result())
+                || use.layer().kind().equals("ScopeOutput") && !region.blockResults().contains(anchor.result())) return;
+        origins.putIfAbsent(region.graph().value(anchor.result()).descriptor(), anchor);
+    }
+
+    private void placeUnwiredBlock(String name, Model layer, List<Anchor> provisional, Point point) {
+        // A native preview still needs typed operands. These only specialize the block's geometry;
+        // disconnected inlets have no visible wire and the draft cannot be saved with these bindings.
+        var revision = draft.revision().withBlock(name, layer, provisional);
+        var use = revision.definition().children().stream().filter(child -> child.layer().name().equals(name))
+                .findFirst().orElseThrow();
+        var localPorts = new AuthoredPorts(revision.authoredSource().orElseThrow().graph());
+        if (use.anchor().isEmpty() || AuthoredRegion.hiddenBoundary(use, localPorts))
+            throw new IllegalArgumentException(name + ": Drop onto a connection; this block has no editable whole-block inlets on the canvas.");
+        var operands = AuthoredRegion.explicitOperands(use, localPorts);
+        var visible = localPorts.inputs(use);
+        if (operands.size() != provisional.size() || !visible.isEmpty() && visible.size() != operands.size())
+            throw new IllegalArgumentException(name + ": Drop onto a connection; the block's inlets cannot be verified.");
+        var id = use.useId().orElseThrow();
+        var missing = new LinkedHashSet<>(draft.disconnected());
+        for (int i = 0; i < operands.size(); i++) {
+            // Validate the same boundary a later wire will change even if it restores this operand.
+            revision.withOperand(id, i, new Anchor(List.of(), operands.get(i)));
+            missing.add(new Inlet(id, i));
+        }
+        var placements = new LinkedHashMap<>(draft.layout().positions());
+        placements.put(key(use), NetworkCanvas.bounded(point));
+        editor.inspector.setSelectedIndex(0);
+        change(new Draft(draft.artifact(), revision, new ModelLayout(direction(), placements), draft.inputBindings(),
+                Set.copyOf(missing), draft.transfer()), key(use));
     }
 
     private Inlet catalogConsumer(NetworkCanvas.Port port) {
@@ -776,7 +866,7 @@ final class AuthoredModel implements ModelEditor.Content {
             });
             editor.parameters.add(SwingControls.row(advanced));
         }
-        var edits = editable ? new ArrayList<Supplier<Shape>>(inputs.size()) : null;
+        var edits = editable ? new ArrayList<Supplier<InputEdit>>(inputs.size()) : null;
         for (int i = 0; i < inputs.size(); i++) {
             var port = graph.value(inputs.get(i)).descriptor();
             editor.parameters.add(SwingControls.row(label(signature.inputNames().get(i) + " · " + descriptor(port))));
@@ -788,11 +878,19 @@ final class AuthoredModel implements ModelEditor.Content {
                     editor.parameters.add(SwingControls.row(label("Workflow shape  " + InputShapes.describe(source.shape()))));
             }
             var shape = port.shape();
-            edits.add(!advancedShape && InputShapes.hasFeatureAxis(shape)
-                    ? featureShapeField(shape, source) : inputShapeField(shape, i));
+            var binding = InputShapes.hasFeatureAxis(shape) ? draft.inputBindings().get(i) : null;
+            if (!advancedShape && InputShapes.hasFeatureAxis(shape)) {
+                edits.add(InputShapes.featureAxes(editor.parameters, shape, binding, source,
+                        inputs.size() == 1 ? "features" : "features" + (i + 1), false));
+            } else {
+                var field = inputShapeField(shape, i);
+                edits.add(() -> {
+                    var edited = field.get();
+                    return new InputEdit(edited, edited.equals(shape) ? binding : null);
+                });
+            }
         }
-        if (editable) button("Apply input shapes", () -> edit(() ->
-                draft.revision().withInputShapes(edits.stream().map(Supplier::get).toList()), null, null, false));
+        if (editable) button("Apply input shapes", () -> applyInputEdits(edits));
         if (editableWiredRoot()) showAddInput();
     }
 
@@ -817,13 +915,15 @@ final class AuthoredModel implements ModelEditor.Content {
         List<PublishSource> sources;
         if (node.structure() != null) {
             var use = node.structure();
+            if (pendingCatalogOutput(use)) return;
             sources = List.of(new PublishSource(use.layer().name(), use.anchor().orElseThrow()));
         } else if (node.title().equals("Input")) {
             var names = draft.artifact().program().inputNames();
             sources = java.util.stream.IntStream.range(0, displayedRegion.inputs().size()).mapToObj(i -> {
                 var value = displayedRegion.inputs().get(i);
                 int input = displayedRegion == region ? i : region.inputs().indexOf(value);
-                return new PublishSource(names.get(input), new Anchor(List.of(), value));
+                return new PublishSource(input < names.size() ? names.get(input) : region.inputNames().get(input),
+                        new Anchor(List.of(), value));
             }).toList();
         } else return;
         if (sources.isEmpty()) return;
@@ -845,54 +945,33 @@ final class AuthoredModel implements ModelEditor.Content {
                 ? shape : InputShapes.parseInputShape(field.getText());
     }
 
-    private Supplier<Shape> featureShapeField(Shape shape, ModelEditor.InputFeatures source) {
-        var batchAxis = shape.dimension(0);
-        var currentBatch = batchAxis.staticSize();
-        long currentWidth = shape.dimension(-1).staticSize().orElseThrow();
-        var observed = InputShapes.workflowWidth(shape, source == null ? null : source.shape());
+    private static Map<Integer, FeatureBinding> inputBindings(ModelArtifact artifact) {
+        var program = artifact.program();
+        if (program.metadata().isEmpty()) return Map.of();
+        var properties = program.metadata().orElseThrow().properties();
+        var bindings = new LinkedHashMap<Integer, FeatureBinding>();
+        for (int i = 0; i < program.inputNames().size(); i++) {
+            var binding = ModelGraph.featureBinding(properties, i);
+            if (binding != null) bindings.put(i, binding);
+        }
+        return Map.copyOf(bindings);
+    }
 
-        var batchMode = new JComboBox<>(new String[]{"Dynamic", "Fixed"});
-        batchMode.setSelectedIndex(currentBatch.isPresent() ? 1 : 0);
-        var batchSize = new JTextField(Long.toString(currentBatch.orElse(1)), 5);
-        var batchRow = inputRow("Fixed batch size", batchSize);
-        editor.parameters.add(inputRow("Batch size", batchMode));
-        editor.parameters.add(batchRow);
-
-        var features = new JComboBox<>(source == null ? new FeatureKind[]{FeatureKind.FIXED}
-                : new FeatureKind[]{FeatureKind.FIXED, FeatureKind.WORKFLOW});
-        var width = new JTextField(Long.toString(currentWidth), 7);
-        var widthRow = inputRow("Feature count", width);
-        var derivedRow = SwingControls.row(label("Derived value"),
-                label(observed.isPresent() ? Long.toString(observed.getAsLong()) : "—"));
-        editor.parameters.add(inputRow("Features", features));
-        editor.parameters.add(widthRow);
-        editor.parameters.add(derivedRow);
-        Runnable refreshControls = () -> {
-            boolean workflow = features.getSelectedItem() == FeatureKind.WORKFLOW;
-            batchRow.setVisible(batchMode.getSelectedIndex() == 1);
-            widthRow.setVisible(!workflow);
-            derivedRow.setVisible(workflow);
-            editor.parameters.revalidate();
-        };
-        batchMode.addActionListener(event -> refreshControls.run());
-        features.addActionListener(event -> refreshControls.run());
-        refreshControls.run();
-
-        return () -> {
-            long newWidth = features.getSelectedItem() == FeatureKind.WORKFLOW
-                    ? observed.orElseThrow(() -> new IllegalArgumentException("Run the workflow to derive the feature count from a matching shape."))
-                    : InputShapes.extent(width.getText(), "Features");
-            Dimension batch = batchAxis;
-            if (batchMode.getSelectedIndex() == 1) {
-                long size = InputShapes.extent(batchSize.getText(), "Batch size");
-                if (currentBatch.orElse(-1) != size) batch = new StaticDimension(size);
-            } else if (currentBatch.isPresent()) batch = new DynamicDimension("batch");
-            if (batch == batchAxis && newWidth == currentWidth) return shape;
-            var axes = shape.dimensions().toArray(Dimension[]::new);
-            axes[0] = batch;
-            if (newWidth != currentWidth) axes[axes.length - 1] = new StaticDimension(newWidth);
-            return Shape.ofDimensions(axes);
-        };
+    private void applyInputEdits(List<Supplier<InputEdit>> edits) {
+        try {
+            var values = edits.stream().map(Supplier::get).toList();
+            InputShapes.validateBindings(values);
+            var revision = draft.revision().withInputShapes(values.stream().map(InputEdit::shape).toList());
+            var bindings = new LinkedHashMap<Integer, FeatureBinding>();
+            for (int i = 0; i < values.size(); i++) {
+                var binding = values.get(i).binding();
+                if (binding != null) bindings.put(i, binding);
+            }
+            if (revision == draft.revision() && bindings.equals(draft.inputBindings())) return;
+            var next = rebuild(revision, draft.layout(), draft.disconnected());
+            next = new Draft(next.artifact(), next.revision(), next.layout(), Map.copyOf(bindings), next.disconnected(), next.transfer());
+            change(next, selection);
+        } catch (IllegalArgumentException | IllegalStateException error) { message(error.getMessage()); }
     }
 
     private static JPanel inputRow(String name, JComponent field) {
@@ -906,8 +985,41 @@ final class AuthoredModel implements ModelEditor.Content {
         @Override public String toString() { return label; }
     }
 
-    private List<SourceChoice> focusedSources() {
-        if (focusedSources != null) return focusedSources;
+    private Set<ValueId> pendingFocusedValues() {
+        if (draft.disconnected().isEmpty()) return Set.of();
+        var committed = draft.artifact().program().source().orElseThrow().structure();
+        var definition = draft.revision().definition();
+        var pendingUses = new LinkedHashSet<UUID>();
+        var pending = new LinkedHashSet<ValueId>();
+        for (var inlet : draft.disconnected()) {
+            if (!pendingUses.add(inlet.use()) || find(committed, inlet.use()) != null) continue;
+            var use = find(definition, inlet.use());
+            var retained = use.anchor().filter(anchor -> anchor.region().equals(region.path()))
+                    .map(anchor -> AuthoredRegion.explicitOperands(use, ports)).orElseGet(List::of);
+            collectPendingFocusedValues(use, retained, pending);
+        }
+        if (pending.isEmpty()) return pending;
+        pending.removeAll(region.graph().inputs());
+        // A result does not become an available source just because it is seen through an unnamed alias.
+        for (var node : region.graph().nodes()) {
+            for (var operand : node.inputs()) {
+                if (!pending.contains(operand)) continue;
+                pending.addAll(node.outputs());
+                break;
+            }
+        }
+        return pending;
+    }
+
+    private void collectPendingFocusedValues(ModelStructure use, List<ValueId> retained, Set<ValueId> pending) {
+        var anchor = use.anchor().orElse(null);
+        if (anchor != null && anchor.region().equals(region.path()) && !retained.contains(anchor.result()))
+            pending.add(anchor.result());
+        for (var child : use.children()) collectPendingFocusedValues(child, retained, pending);
+    }
+
+    private List<SourceChoice> focusedSources(Set<ValueId> pending) {
+        if (pending.isEmpty() && focusedSources != null) return focusedSources;
         var choices = new LinkedHashMap<ValueId, SourceChoice>();
         for (int i = 0; i < region.inputs().size(); i++) {
             var value = region.inputs().get(i);
@@ -915,23 +1027,29 @@ final class AuthoredModel implements ModelEditor.Content {
         }
         for (var use : region.uses()) if (!region.isHidden(use, ports)) {
             var value = use.anchor().orElseThrow().result();
-            choices.putIfAbsent(value, new SourceChoice(value, use.layer().name()));
+            if (!pending.contains(value)) choices.putIfAbsent(value, new SourceChoice(value, use.layer().name()));
         }
         for (var use : region.uses()) if (!region.isHidden(use, ports))
-            for (var value : region.operands(use, ports)) addAnonymousSource(choices, value);
-        for (var value : region.outputs()) addAnonymousSource(choices, value);
-        return focusedSources = List.copyOf(choices.values());
+            for (var value : region.operands(use, ports)) addAnonymousSource(choices, value, pending);
+        for (var value : region.outputs()) addAnonymousSource(choices, value, pending);
+        var available = List.copyOf(choices.values());
+        if (pending.isEmpty()) focusedSources = available;
+        return available;
     }
 
-    private void addAnonymousSource(Map<ValueId, SourceChoice> choices, ValueId value) {
-        choices.computeIfAbsent(value, id -> new SourceChoice(id, region.internalInputs().getOrDefault(id, "Graph value #" + id.value())));
+    private void addAnonymousSource(Map<ValueId, SourceChoice> choices, ValueId value, Set<ValueId> pending) {
+        if (!pending.contains(value))
+            choices.computeIfAbsent(value, id -> new SourceChoice(id, region.internalInputs().getOrDefault(id, "Graph value #" + id.value())));
     }
 
     private void sourceChooser(ModelStructure use, int operand, String name) {
-        var previous = (markerPortUse(use) ? reconnectOperands(use) : ports.inputs(use)).get(operand);
+        var key = new Inlet(use.useId().orElseThrow(), operand);
+        var previous = draft.disconnected().contains(key) ? null
+                : (markerPortUse(use) ? reconnectOperands(use) : ports.inputs(use)).get(operand);
         var target = use.anchor().orElseThrow().result();
         var current = region;
-        var sources = focusedSources();
+        var pending = pendingFocusedValues();
+        var sources = focusedSources(pending);
         var available = new ArrayList<SourceChoice>(sources.size() + 1);
         SourceChoice selected = null;
         for (var candidate : sources) {
@@ -939,7 +1057,7 @@ final class AuthoredModel implements ModelEditor.Content {
             available.add(candidate);
             if (candidate.value().equals(previous)) selected = candidate;
         }
-        if (selected == null) {
+        if (selected == null && previous != null && !pending.contains(previous)) {
             selected = new SourceChoice(previous, "Graph value #" + previous.value());
             available.add(selected);
         }
@@ -947,11 +1065,14 @@ final class AuthoredModel implements ModelEditor.Content {
         choices.getAccessibleContext().setAccessibleName("Source for " + name);
         choices.setSelectedItem(selected);
         editor.connections.add(SwingControls.row(choices));
-        var key = new Inlet(use.useId().orElseThrow(), operand);
         editor.connections.add(SwingControls.row(SwingControls.button("Connect " + name, () -> {
-            if (region == current && choices.getSelectedItem() instanceof SourceChoice chosen)
-                edit(() -> draft.revision().withOperand(key.use(), key.operand(), new Anchor(current.path(), chosen.value())),
-                        use, key, false);
+            if (region != current || !(choices.getSelectedItem() instanceof SourceChoice chosen)) return;
+            if (pendingFocusedValues().contains(chosen.value())) {
+                message("Connect the block's inputs before using its result.");
+                return;
+            }
+            edit(() -> draft.revision().withOperand(key.use(), key.operand(), new Anchor(current.path(), chosen.value())),
+                    use, key, false);
         })));
     }
 
@@ -1256,7 +1377,7 @@ final class AuthoredModel implements ModelEditor.Content {
                 case IndexOperation.GatherElements ignored -> use.layer().kind().equalsIgnoreCase("GatherElements");
                 case IndexOperation.GatherNd ignored -> use.layer().kind().equalsIgnoreCase("GatherNd");
                 case IndexOperation.Concat ignored -> use.layer().kind().equalsIgnoreCase("Concat");
-                default -> false;
+                default -> editableWiredRoot() && canInsertBeforeUse(new Inlet(use.useId().orElseThrow(), operand));
             };
             default -> false;
         };
@@ -1264,7 +1385,8 @@ final class AuthoredModel implements ModelEditor.Content {
 
     private boolean canConnect(NetworkLayout.Result layout, NetworkCanvas.Port from, NetworkCanvas.Port into) {
         var value = layout.authoredOutlets().get(from.geometry());
-        return value != null && (editableInlet(into) || editablePublication(into)
+        return value != null && !pendingCatalogOutput(from.node().structure())
+                && (editableInlet(into) || editablePublication(into)
                 && (from.node().structure() != null || region.inputs().contains(value)));
     }
 
@@ -1299,12 +1421,12 @@ final class AuthoredModel implements ModelEditor.Content {
         if (!editableInlet(port) || disconnected(port)) return;
         var missing = new LinkedHashSet<>(draft.disconnected());
         missing.add(inlet(port));
-        change(new Draft(draft.artifact(), draft.revision(), draft.layout(), Set.copyOf(missing), draft.transfer()),
+        change(new Draft(draft.artifact(), draft.revision(), draft.layout(), draft.inputBindings(), Set.copyOf(missing), draft.transfer()),
                 key(port.node().structure()));
     }
 
     private boolean canDelete(ModelStructure use) {
-        return !hasDisconnectedInput(use) && removable(use);
+        return removable(use) && (!hasDisconnectedInput(use) || pendingCatalogOutput(use));
     }
 
     private boolean removable(ModelStructure use) {
@@ -1315,9 +1437,17 @@ final class AuthoredModel implements ModelEditor.Content {
         return draft.disconnected().stream().anyMatch(port -> find(use, port.use()) != null);
     }
 
+    private boolean pendingCatalogOutput(ModelStructure use) {
+        if (use == null || draft.disconnected().isEmpty()) return false;
+        var id = use.useId().orElseThrow();
+        if (find(draft.artifact().program().source().orElseThrow().structure(), id) != null) return false;
+        return draft.revision().definition().children().stream()
+                .anyMatch(block -> find(block, id) != null && hasDisconnectedInput(block));
+    }
+
     private void delete(ModelStructure use) {
         if (!removable(use)) return;
-        if (hasDisconnectedInput(use)) {
+        if (hasDisconnectedInput(use) && !pendingCatalogOutput(use)) {
             message("Reconnect disconnected inputs before deleting " + use.layer().name() + ".");
             return;
         }
@@ -1329,7 +1459,13 @@ final class AuthoredModel implements ModelEditor.Content {
                 removePlacement(use, positions);
                 layout = new ModelLayout(layout.direction(), positions);
             }
-            change(rebuild(revision, layout, draft.disconnected()), selection);
+            var missing = draft.disconnected();
+            if (hasDisconnectedInput(use)) {
+                var remaining = new LinkedHashSet<>(missing);
+                remaining.removeIf(port -> find(use, port.use()) != null);
+                missing = Set.copyOf(remaining);
+            }
+            change(rebuild(revision, layout, missing), selection);
         } catch (IllegalArgumentException | IllegalStateException error) { message(error.getMessage()); }
     }
 
@@ -1385,17 +1521,21 @@ final class AuthoredModel implements ModelEditor.Content {
                 var position = points.remove(prior);
                 if (position != null) points.put(focus, position);
                 next = new Draft(next.artifact(), next.revision(), new ModelLayout(next.layout().direction(), points),
-                        next.disconnected(), next.transfer());
+                        next.inputBindings(), next.disconnected(), next.transfer());
             }
             change(next, focus);
         } catch (IllegalArgumentException | IllegalStateException error) { message(error.getMessage()); }
     }
 
     private Draft rebuild(ModelRevision revision, ModelLayout layout, Set<Inlet> missing) {
-        if (revision == draft.revision()) return new Draft(draft.artifact(), revision, layout, missing, draft.transfer());
+        var committed = draft.artifact().program().source().orElseThrow();
+        // Do not materialize a block or initialize its state while any of its operands are only preview context.
+        if (revision.authoredSource().orElseThrow() == committed
+                || missing.stream().anyMatch(port -> find(committed.structure(), port.use()) == null))
+            return new Draft(draft.artifact(), revision, layout, draft.inputBindings(), missing, draft.transfer());
         var built = revision.build(true);
         var artifact = built.artifact();
-        return new Draft(artifact, ModelRevision.open(artifact), layout, missing, Transfer.from(built, draft.transfer()));
+        return new Draft(artifact, ModelRevision.open(artifact), layout, draft.inputBindings(), missing, Transfer.from(built, draft.transfer()));
     }
 
     private static String key(ModelStructure use) { return "use/" + use.useId().orElseThrow(); }
@@ -1407,7 +1547,7 @@ final class AuthoredModel implements ModelEditor.Content {
     }
 
     private void place(ModelLayout layout) {
-        change(new Draft(draft.artifact(), draft.revision(), layout, draft.disconnected(), draft.transfer()), selection);
+        change(new Draft(draft.artifact(), draft.revision(), layout, draft.inputBindings(), draft.disconnected(), draft.transfer()), selection);
     }
 
     private void change(Draft next, String focus) {
@@ -1450,7 +1590,16 @@ final class AuthoredModel implements ModelEditor.Content {
                 : ArtifactPaths.sameTarget(publication.origin().path(), destination);
         if (replacesCurrent) protectState(publication, artifact);
         if (replacesOriginal && originalPublication != publication) protectState(originalPublication, artifact);
-        if (!draft.layout().equals(layoutOf(artifact))) artifact = ModelProperties.update(artifact, draft.layout()::write);
+        var priorBindings = inputBindings(artifact);
+        boolean layoutChanged = !draft.layout().equals(layoutOf(artifact));
+        boolean bindingsChanged = !draft.inputBindings().equals(priorBindings);
+        if (layoutChanged || bindingsChanged) artifact = ModelProperties.update(artifact, properties -> {
+            if (layoutChanged) draft.layout().write(properties);
+            if (bindingsChanged) {
+                priorBindings.keySet().forEach(input -> ModelGraph.bindFeatures(properties, input, null));
+                draft.inputBindings().forEach((input, binding) -> ModelGraph.bindFeatures(properties, input, binding));
+            }
+        });
         var runSave = ModelFile.prepareSave(artifact, checkpoint, destination,
                 artifact != opened.artifact() || !Objects.equals(original, opened.origin()));
         boolean writesOriginalEntry = replacesOriginal && ArtifactPaths.samePublicationPath(original.path(), destination);

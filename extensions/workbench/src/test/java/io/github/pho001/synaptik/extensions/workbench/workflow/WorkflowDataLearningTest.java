@@ -1,6 +1,5 @@
 package io.github.pho001.synaptik.extensions.workbench.workflow;
 
-import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
@@ -1708,7 +1707,8 @@ class WorkflowDataLearningTest {
         var sources = new ModelInputSources(graph.snapshot(), mismatch).find("model", model.program().inputNames());
         assertEquals(Map.of(0, new ModelEditor.InputFeatures("prepare-audio-16 → Features", Shape.of(4, 16))), sources);
         var modelFile = temp.resolve("tone-classifier-16.synmodel");
-        var authored = ModelRevision.open(ArtifactMigration.promoteDefinition(model));
+        var authored = ModelRevision.open(model);
+        assertTrue(authored.authoredSource().isPresent());
         var inputShape = authored.definition().layer().inputs().getFirst().shape();
         var resized = Shape.ofDimensions(inputShape.dimension(0), new StaticDimension(16));
         Artifacts.save(modelFile, authored.withInputShapes(List.of(resized)).build(true).artifact());

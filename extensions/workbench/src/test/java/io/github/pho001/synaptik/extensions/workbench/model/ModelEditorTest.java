@@ -137,10 +137,7 @@ class ModelEditorTest {
     }
 
     @Test void opensBothFormatsInTheModelEditorAndSavesTheirOwnFormat(@TempDir Path temp) throws Exception {
-        var legacy = Path.of("src/test/resources/legacy/tone-classifier-v6.synmodel");
-        assertThrows(IOException.class, () -> ModelEditor.readSource(legacy, false));
-        var nativePath = temp.resolve("tone-classifier.synmodel");
-        ArtifactMigration.migrate(legacy, nativePath);
+        var nativePath = Path.of("examples/audio-classification/tone-classifier.synmodel");
         var nativeSource = ModelEditor.readSource(nativePath, false);
         var onnxPath = temp.resolve("classifier.onnx");
         Onnx.write(onnxPath, nativeSource.artifact());
@@ -2913,6 +2910,62 @@ class ModelEditorTest {
         });
     }
 
+    @Test void focusedSourceChooserCannotConnectPendingCatalogResults(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var entry = Model.builder().inputExact(input).named("entry").identity().build();
+        var pipeline = Model.builder().inputExact(input);
+        for (int i = 0; i < 256; i++) pipeline.relu();
+        var tail = Model.builder().inputExact(input).named("tail").identity().build();
+        var artifact = ModelRevision.createNative(List.of(input), PrecisionPolicy.FLOAT32)
+                .withBlockAtPublication(0, "entry", entry, 0, List.of())
+                .withBlockAtPublication(0, "pipeline", pipeline.build(), 0, List.of())
+                .withBlockAtPublication(0, "tail", tail, 0, List.of()).build(true).artifact();
+        var path = temp.resolve("focused-wired.synmodel");
+        var saved = temp.resolve("focused-wired-connected.synmodel");
+        Artifacts.save(path, artifact);
+        var opened = ModelFixtures.load(path);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                choose(control(editor.view(), JComboBox.class, "Authored use"), "tail");
+                var original = control(editor.connections, JComboBox.class, "Source for Input 1");
+                var retained = original.getSelectedItem().toString();
+
+                choose(control(editor.view(), JComboBox.class, "Authored use"), "entry");
+                var catalog = layoutCatalog(editor, "relu");
+                dragCatalogToBlankCanvas(catalog, ModelLayerCatalog.RELU, canvas(editor));
+                assertTrue(editor.status.getText().startsWith("Disconnected input: relu-1."), editor.status::getText);
+
+                choose(control(editor.view(), JComboBox.class, "Authored use"), "tail");
+                var choices = control(editor.connections, JComboBox.class, "Source for Input 1");
+                assertEquals(retained, choices.getSelectedItem().toString());
+                assertEquals(java.util.stream.IntStream.range(0, original.getItemCount()).mapToObj(original::getItemAt)
+                                .map(Object::toString).toList(),
+                        java.util.stream.IntStream.range(0, choices.getItemCount()).mapToObj(choices::getItemAt)
+                                .map(Object::toString).toList());
+
+                choose(control(editor.view(), JComboBox.class, "Authored use"), "relu-1");
+                var inlet = control(editor.connections, JComboBox.class, "Source for Input 1");
+                assertNull(inlet.getSelectedItem());
+                choose(inlet, "entry");
+                button(editor.connections, "Connect Input 1").doClick(0);
+
+                choose(control(editor.view(), JComboBox.class, "Authored use"), "tail");
+                choose(control(editor.connections, JComboBox.class, "Source for Input 1"), "relu-1");
+                button(editor.connections, "Connect Input 1").doClick(0);
+                assertDoesNotThrow(() -> editor.save(saved));
+            } finally { editor.close(); }
+        });
+
+        var reopened = authored(Artifacts.load(saved));
+        var ports = new AuthoredPorts(reopened.graph());
+        var relu = namedUse(reopened, "relu-1");
+        assertEquals(List.of(namedUse(reopened, "entry").anchor().orElseThrow().result()),
+                AuthoredRegion.explicitOperands(relu, ports));
+        assertEquals(List.of(relu.anchor().orElseThrow().result()),
+                AuthoredRegion.explicitOperands(namedUse(reopened, "tail"), ports));
+    }
+
     @Test void reconnectsToAnAnonymousSourceFromAnotherLargeScopeView(@TempDir Path temp) throws Exception {
         var builder = Model.builder().input(DataType.FLOAT32, 1, 1, 1);
         for (int i = 0; i < 300; i++) builder.relu();
@@ -3523,26 +3576,58 @@ class ModelEditorTest {
     @Test void inputInspectorCanResizeFeaturesAndSaveWithoutChangingTheBatchAxis(@TempDir Path temp) throws Exception {
         var source = Path.of("examples/audio-classification/tone-classifier.synmodel");
         var loaded = ModelFixtures.load(source);
+        var bindingOnly = temp.resolve("tone-classifier-symbolic.synmodel");
         var target = temp.resolve("tone-classifier-16.synmodel");
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(source, loaded, () -> {});
-            button(canvas(editor), "Input").doClick(0);
-            var mode = control(editor.view(), javax.swing.JComboBox.class, "Features");
-            assertEquals(ModelGraph.FeatureKind.FIXED, mode.getSelectedItem());
-            mode.setSelectedItem(ModelGraph.FeatureKind.SYMBOLIC);
-            assertEquals("Dynamic", control(editor.view(), javax.swing.JComboBox.class, "Batch size").getSelectedItem());
-            control(editor.view(), JTextField.class, "Symbol").setText("input_width");
-            control(editor.view(), JTextField.class, "Feature count").setText("16");
-            button(editor.view(), "Apply input shapes").doClick(0);
-            assertDoesNotThrow(() -> editor.save(target));
+            try {
+                button(canvas(editor), "Input").doClick(0);
+                var features = control(editor.view(), javax.swing.JComboBox.class, "Features");
+                assertEquals(ModelGraph.FeatureKind.FIXED, features.getSelectedItem());
+                assertEquals("Dynamic", control(editor.view(), javax.swing.JComboBox.class, "Batch size").getSelectedItem());
+                features.setSelectedItem(ModelGraph.FeatureKind.SYMBOLIC);
+                control(editor.view(), JTextField.class, "Symbol").setText("input_width");
+                button(editor.view(), "Apply input shapes").doClick(0);
+                assertTrue(editor.needsSave());
+
+                button(editor.view(), "Undo").doClick(0);
+                assertFalse(editor.needsSave());
+                assertEquals(ModelGraph.FeatureKind.FIXED,
+                        control(editor.view(), javax.swing.JComboBox.class, "Features").getSelectedItem());
+                button(editor.view(), "Redo").doClick(0);
+                assertEquals(ModelGraph.FeatureKind.SYMBOLIC,
+                        control(editor.view(), javax.swing.JComboBox.class, "Features").getSelectedItem());
+                assertEquals("input_width", control(editor.view(), JTextField.class, "Symbol").getText());
+                assertDoesNotThrow(() -> editor.save(bindingOnly));
+
+                control(editor.view(), JTextField.class, "Feature count").setText("16");
+                button(editor.view(), "Apply input shapes").doClick(0);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
         });
+        var originalState = loaded.artifact().state();
+        var bindingState = Artifacts.load(bindingOnly).state();
+        assertEquals(originalState.schema().entries(), bindingState.schema().entries());
+        for (var entry : originalState.schema().entries())
+            assertEquals(-1L, originalState.data(entry.name()).mismatch(bindingState.data(entry.name())), entry.name());
+
         var resized = ModelFixtures.load(target);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(target, resized, () -> {});
+            try {
+                button(canvas(editor), "Input").doClick(0);
+                assertEquals(ModelGraph.FeatureKind.SYMBOLIC,
+                        control(editor.view(), javax.swing.JComboBox.class, "Features").getSelectedItem());
+                assertEquals("input_width", control(editor.view(), JTextField.class, "Symbol").getText());
+                assertEquals("16", control(editor.view(), JTextField.class, "Feature count").getText());
+                assertEquals("Dynamic", control(editor.view(), javax.swing.JComboBox.class, "Batch size").getSelectedItem());
+            } finally { editor.close(); }
+        });
         assertTrue(resized.readOnly().isEmpty(), resized.readOnly());
         var input = resized.definition().layer().inputs().getFirst().shape();
         assertEquals("batch", input.dimension(0).dynamicSymbol().orElseThrow());
         assertEquals(16, input.dimension(1).staticSize().orElseThrow());
-        assertEquals(new ModelGraph.FeatureBinding(ModelGraph.FeatureKind.SYMBOLIC, "input_width"),
-                ModelGraph.featureBinding(resized.definition(), 0));
+        assertTrue(resized.revision().authoredSource().isPresent());
         var previous = loaded.artifact().state().schema().entries();
         var updated = resized.artifact().state().schema().entries();
         assertEquals(previous.size(), updated.size());
@@ -3552,13 +3637,11 @@ class ModelEditorTest {
                 .filter(entry -> entry.name().equals(resizedWeights.name())).findFirst().orElseThrow().descriptor().shape().elementCount());
     }
 
-    @Test void appliesWorkflowFeaturesToPromotedToneAndKeepsTheDynamicBatch(@TempDir Path temp) throws Exception {
-        var path = temp.resolve("promoted-tone.synmodel");
-        var historical = ArtifactMigration.load(Path.of("src/test/resources/legacy/tone-classifier-v6.synmodel"));
-        var model = ArtifactMigration.promoteDefinition(historical);
-        Artifacts.save(path, model);
-        var loaded = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
-        var target = temp.resolve("promoted-tone-16.synmodel");
+    @Test void appliesWorkflowFeaturesToShippedToneAndKeepsTheDynamicBatch(@TempDir Path temp) throws Exception {
+        var path = Path.of("examples/audio-classification/tone-classifier.synmodel");
+        var loaded = ModelFixtures.load(path);
+        var model = loaded.artifact();
+        var target = temp.resolve("tone-16.synmodel");
 
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(path, loaded, () -> {}, Map.of(
@@ -3710,62 +3793,163 @@ class ModelEditorTest {
                 edited.layer().inputs().stream().map(TensorDescriptor::shape).toList());
     }
 
-    @Test void modelCanvasPlacesMovesConnectsAndDeletesLayers(@TempDir Path temp) throws Exception {
+    @Test void toneReplacementKeepsPendingInputsAndCanDiscardAnUnwiredLayer(@TempDir Path temp) throws Exception {
+        var path = Path.of("examples/audio-classification/tone-classifier.synmodel");
+        var loaded = ModelFixtures.load(path);
+        var replacementPath = temp.resolve("replacement.synmodel");
+        var saved = temp.resolve("discarded-preview.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, loaded, () -> {});
+            try {
+                var catalog = layoutCatalog(editor, "add");
+                dragCatalogToBlankCanvas(catalog, ModelLayerCatalog.ADD, canvas(editor));
+                assertTrue(editor.status.getText().startsWith("Disconnected input: add-1."), editor.status::getText);
+                button(canvas(editor), "Input").doClick(0);
+                control(editor.parameters, JComboBox.class, "Features").setSelectedItem(ModelGraph.FeatureKind.SYMBOLIC);
+                control(editor.parameters, JTextField.class, "Symbol").setText("keep_width");
+                button(editor.parameters, "Apply input shapes").doClick(0);
+                control(editor.parameters, JTextField.class, "New input name").setText("context");
+                control(editor.parameters, JTextField.class, "New input shape").setText("1 3");
+                button(editor.parameters, "Add model input").doClick(0);
+                assertThrows(IOException.class, () -> editor.save(saved));
+                var replacement = replacementEditor(editor);
+                try { assertDoesNotThrow(() -> replacement.save(replacementPath)); }
+                finally { replacement.close(); }
+                var canvas = canvas(editor);
+                button(canvas, "add-1").doClick(0);
+                var binding = canvas.getInputMap().get(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0));
+                canvas.getActionMap().get(binding).actionPerformed(new ActionEvent(canvas, 0, "Delete"));
+                assertDoesNotThrow(() -> editor.save(saved));
+            } finally { editor.close(); }
+        });
+
+        var replacement = Artifacts.load(replacementPath);
+        var edited = Artifacts.load(saved);
+        var expectedTypes = List.of(loaded.artifact().program().inputTypes().getFirst(),
+                new ValueType.Tensor(new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3))));
+        assertEquals(List.of("features", "context"), replacement.program().inputNames());
+        assertEquals(List.of("features", "context"), edited.program().inputNames());
+        assertEquals(expectedTypes, replacement.program().inputTypes());
+        assertEquals(expectedTypes, edited.program().inputTypes());
+        assertEquals(expectedTypes, replacement.program().outputTypes());
+        assertTrue(replacement.state().schema().entries().isEmpty());
+        assertTrue(use(authored(edited).structure(), "add-1").isEmpty());
+        assertEquals(new ModelGraph.FeatureBinding(ModelGraph.FeatureKind.SYMBOLIC, "keep_width"),
+                ModelGraph.featureBinding(edited.program().metadata().orElseThrow().properties(), 0));
+        assertSnapshot(loaded.artifact().state(), edited.state());
+    }
+
+    @Test void shippedToneCanvasInsertsMovesReconnectsAndRemovesLayers(@TempDir Path temp) throws Exception {
         var source = Path.of("examples/audio-classification/tone-classifier.synmodel");
         var loaded = ModelFixtures.load(source);
+        var graph = loaded.revision().authoredSource().orElseThrow().structure();
         var saved = temp.resolve("edited.synmodel");
+        var reconnected = temp.resolve("reconnected.synmodel");
+        var moved = new java.util.concurrent.atomic.AtomicReference<Point>();
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(source, loaded, () -> {});
-            var canvas = canvas(editor);
-            var from = button(canvas, "0 · Output 1");
-            var into = button(canvas, "1 · Input 1");
-            var start = center(from);
-            var end = center(into);
-            var connection = new Point((start.x + end.x) / 2, (start.y + end.y) / 2);
-            assertEquals("1", canvas.inletAt(connection).node().title());
-            assertTrue(editor.placeLayer(canvas, ModelLayerCatalog.IDENTITY, connection));
-            assertDoesNotThrow(() -> editor.save(temp.resolve("inserted.synmodel")));
+            try {
+                var canvas = canvas(editor);
+                var first = displayedUse(canvas, loaded, graph, "layers/0");
+                var activation = displayedUse(canvas, loaded, graph, "layers/1");
+                var inlet = activation.title() + " · " + activation.portName(false, 0);
+                var catalog = layoutCatalog(editor, "identity");
+                dragCatalogLayer(catalog, ModelLayerCatalog.IDENTITY, canvas(editor), inlet);
+                button(canvas(editor), "identity-1").doClick(0);
+                catalog = layoutCatalog(editor, "relu");
+                var origin = dragCatalogToBlankCanvas(catalog, ModelLayerCatalog.RELU, canvas(editor));
+                canvas = canvas(editor);
+                assertEquals(origin, button(canvas, "relu-1").getLocation(), editor.status::getText);
+                var reluInlet = "relu-1 · Input 1";
+                assertEquals("Disconnected", button(canvas, reluInlet).getAccessibleContext().getAccessibleDescription());
+                var descriptor = activation.inputs().getFirst();
+                assertTrue(labels(editor.connections).contains("Input 1 · " + descriptor.dataType() + " " + descriptor.shape()));
+                button(canvas, activation.name()).doClick(0);
+                assertTrue(labels(editor.connections).contains("← identity-1"), editor.status::getText);
+                button(editor.view(), "Undo").doClick(0);
+                assertTrue(components(canvas(editor)).filter(JButton.class::isInstance)
+                        .noneMatch(component -> "relu-1".equals(component.getAccessibleContext().getAccessibleName())));
+                button(editor.view(), "Redo").doClick(0);
+                canvas = canvas(editor);
+                var layer = button(canvas, "relu-1");
+                assertEquals(origin, layer.getLocation());
+                mouse(layer, MouseEvent.MOUSE_PRESSED, new Point(10, 10));
+                mouse(layer, MouseEvent.MOUSE_DRAGGED, new Point(50, 37));
+                mouse(layer, MouseEvent.MOUSE_RELEASED, new Point(10, 10));
+                moved.set(new Point(origin.x + 40, origin.y + 27));
+                assertEquals(moved.get(), button(canvas(editor), "relu-1").getLocation());
+                var refusal = assertThrows(IOException.class, () -> editor.save(saved));
+                assertEquals("Disconnected input: relu-1.input/0", refusal.getMessage());
+                assertFalse(Files.exists(saved));
 
-            var origin = new Point(46, 135);
-            canvas = canvas(editor);
-            assertTrue(editor.placeLayer(canvas, ModelLayerCatalog.RELU, origin));
-            assertThrows(IOException.class, () -> editor.save(saved));
-            canvas = canvas(editor);
-            var layer = button(canvas, "relu-1");
-            assertEquals(origin, layer.getLocation());
-            mouse(layer, MouseEvent.MOUSE_PRESSED, new Point(10, 10));
-            mouse(layer, MouseEvent.MOUSE_DRAGGED, new Point(50, 37));
-            mouse(layer, MouseEvent.MOUSE_RELEASED, new Point(10, 10));
-            var moved = new Point(86, 162);
-            canvas = canvas(editor);
-            assertEquals(moved, button(canvas, "relu-1").getLocation());
+                button(canvas(editor), "Input").doClick(0);
+                control(editor.parameters, JComboBox.class, "Features").setSelectedItem(ModelGraph.FeatureKind.SYMBOLIC);
+                control(editor.parameters, JTextField.class, "Symbol").setText("draft_width");
+                button(editor.parameters, "Apply input shapes").doClick(0);
+                assertEquals(moved.get(), button(canvas(editor), "relu-1").getLocation());
+                assertEquals("Disconnected", button(canvas(editor), reluInlet).getAccessibleContext().getAccessibleDescription());
+                assertThrows(IOException.class, () -> editor.save(saved));
 
-            dragWire(canvas, "identity-1 · Output 1", "relu-1 · Input 1");
-            canvas = canvas(editor);
-            dragWire(canvas, "relu-1 · Output 1", "1 · Input 1");
-            assertDoesNotThrow(() -> editor.save(saved));
-            canvas = canvas(editor);
-            button(canvas, "relu-1").doClick(0);
-            var binding = canvas.getInputMap().get(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0));
-            canvas.getActionMap().get(binding).actionPerformed(new ActionEvent(canvas, 0, "Delete"));
-            assertTrue(components(canvas(editor)).filter(JButton.class::isInstance)
-                    .noneMatch(component -> "relu-1".equals(component.getAccessibleContext().getAccessibleName())));
-            assertThrows(IOException.class, () -> editor.save(saved));
+                dragWire(canvas(editor), "relu-1 · Output 1", inlet, 0);
+                button(canvas(editor), activation.name()).doClick(0);
+                assertTrue(labels(editor.connections).contains("← identity-1"), editor.status::getText);
+                dragWire(canvas(editor), "identity-1 · Output 1", reluInlet, 0);
+                button(canvas(editor), "relu-1").doClick(0);
+                assertTrue(labels(editor.connections).contains("← identity-1"), editor.status::getText);
+                dragWire(canvas(editor), "relu-1 · Output 1", inlet, 0);
+                button(canvas(editor), activation.name()).doClick(0);
+                assertTrue(labels(editor.connections).contains("← relu-1"), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(saved));
 
-            dragWire(canvas(editor), "identity-1 · Output 1", "1 · Input 1");
-            assertDoesNotThrow(() -> editor.save(temp.resolve("reconnected.synmodel")));
-            assertTrue(editor.placeLayer(canvas(editor), ModelLayerCatalog.CONV_2D, new Point(55, 390)));
-            dragWire(canvas(editor), "Input · Output 1", "conv-2d-1 · Input 1");
-            var failure = assertThrows(IOException.class, () -> editor.save(saved));
-            assertTrue(failure.getMessage().contains("rank"), failure.getMessage());
+                canvas = canvas(editor);
+                button(canvas, "relu-1").doClick(0);
+                var binding = canvas.getInputMap().get(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0));
+                canvas.getActionMap().get(binding).actionPerformed(new ActionEvent(canvas, 0, "Delete"));
+                canvas = canvas(editor);
+                button(canvas, activation.name()).doClick(0);
+                assertTrue(labels(editor.connections).contains("← identity-1"), editor.status::getText);
+                dragWire(canvas, first.title() + " · " + first.portName(true, 0), inlet, 0);
+                button(canvas(editor), activation.name()).doClick(0);
+                assertTrue(labels(editor.connections).contains("← " + first.name()), labels(editor.connections)::toString);
+                assertDoesNotThrow(() -> editor.save(reconnected));
+
+                catalog = layoutCatalog(editor, "conv");
+                dragCatalogToBlankCanvas(catalog, ModelLayerCatalog.CONV_2D, canvas(editor));
+                assertTrue(editor.status.getText().contains("No compatible data input or result"), editor.status::getText);
+                assertFalse(editor.needsSave());
+
+                catalog = layoutCatalog(editor, "gather");
+                dragCatalogToBlankCanvas(catalog, ModelLayerCatalog.GATHER, canvas(editor));
+                assertTrue(editor.status.getText().contains("required descriptor for indices"), editor.status::getText);
+                assertFalse(editor.needsSave());
+            } finally { editor.close(); }
         });
-        var reopened = ModelFixtures.load(saved);
+        var edited = Artifacts.load(saved);
+        var relu = use(authored(edited).structure(), "relu-1").orElseThrow();
+        var properties = edited.program().metadata().orElseThrow().properties();
+        assertEquals(moved.get(), ModelLayout.position(properties, "use/" + relu.useId().orElseThrow()));
+        assertEquals(new ModelGraph.FeatureBinding(ModelGraph.FeatureKind.SYMBOLIC, "draft_width"),
+                ModelGraph.featureBinding(properties, 0));
+        assertEquals(loaded.artifact().program().portNames(), edited.program().portNames());
+        assertSnapshot(loaded.artifact().state(), edited.state());
+        var reopened = ModelFixtures.load(reconnected);
         assertTrue(reopened.readOnly().isEmpty(), reopened.readOnly());
-        var graph = reopened.definition();
-        assertEquals("out:0:identity-1", ModelGraph.input(graph, "relu-1", 0));
-        var activation = loaded.definition().children().get(1).layer().name();
-        assertEquals("out:0:relu-1", ModelGraph.input(graph, activation, 0));
-        assertEquals(new Point(86, 162), ModelGraph.position(graph, "layer/relu-1"));
+        assertTrue(use(reopened.definition(), "relu-1").isEmpty());
+        assertEquals(loaded.artifact().program().portNames(), reopened.artifact().program().portNames());
+    }
+
+    private static Point dragCatalogToBlankCanvas(JTree tree, ModelLayerCatalog layer, NetworkCanvas canvas) {
+        var path = catalogPath(tree, layer);
+        tree.scrollPathToVisible(path);
+        var bounds = tree.getPathBounds(path);
+        var visible = canvas.getVisibleRect();
+        var destination = new Point(visible.x + visible.width / 2, visible.y + visible.height / 2);
+        assertSame(canvas, canvas.getComponentAt(destination));
+        assertNull(canvas.catalogInletAt(destination));
+        mouse(tree, MouseEvent.MOUSE_PRESSED, new Point(bounds.x + bounds.width + 2, bounds.y + bounds.height / 2));
+        mouse(canvas, MouseEvent.MOUSE_DRAGGED, destination);
+        mouse(canvas, MouseEvent.MOUSE_RELEASED, destination);
+        return destination;
     }
 
     private static NetworkCanvas canvas(ModelEditor editor) {

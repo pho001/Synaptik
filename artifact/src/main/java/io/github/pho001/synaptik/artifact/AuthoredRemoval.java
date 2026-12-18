@@ -52,9 +52,21 @@ final class AuthoredRemoval {
                 .orElseThrow(() -> new IllegalArgumentException("Select a block directly in the model root"));
         var anchor = use.anchor().orElse(null);
         if (anchor == null || !anchor.region().isEmpty() || use.layer().kind().equals("Projection")
-                || use.layer().inputs().size() != 1 || use.layer().outputs().size() != 1) throw incompatible(use);
+                || use.layer().outputs().size() != 1) throw incompatible(use);
 
         var graph = source.graph();
+        var result = anchor.result();
+        var inputs = use.layer().inputs();
+        boolean fitsBypass = inputs.size() == 1 && inputs.getFirst().equals(graph.value(result).descriptor());
+        // Keep the established ownership-aware bypass for matching unary blocks, which can
+        // have a composite producer rather than a directly reconnectable root operand.
+        if (!fitsBypass && kind.equals("Wired") && !graph.outputs().contains(result)
+                && graph.nodes().stream().noneMatch(node -> node.inputs().contains(result))) {
+            var inlets = new ArrayList<ValueId>(use.layer().inputs().size());
+            for (int i = 0; i < use.layer().inputs().size(); i++) inlets.add(AuthoredDraft.inlet(source, id, i).value());
+            return prepare(source, use, anchor, true, inlets);
+        }
+        if (use.layer().inputs().size() != 1) throw incompatible(use);
         var ports = new AuthoredPorts(graph);
         var producer = ports.producer(anchor.result());
         if (producer == null) throw incompatible(use);
@@ -74,7 +86,6 @@ final class AuthoredRemoval {
                     && !logical.equals(List.of(inlet)) && !logical.equals(List.of(boundary)))
                 throw incompatible(use);
         } else throw incompatible(use);
-        var result = anchor.result();
         var descriptor = graph.value(inlet).descriptor();
         if (inlet.equals(result) || !descriptor.equals(graph.value(result).descriptor())
                 || !descriptor.equals(use.layer().inputs().getFirst())) throw incompatible(use);
@@ -129,6 +140,12 @@ final class AuthoredRemoval {
     }
 
     private static Plan prepare(Model.Source source, ModelStructure use, Anchor replacement, boolean automatic) {
+        return prepare(source, use, replacement, automatic, null);
+    }
+
+    private static Plan prepare(Model.Source source, ModelStructure use, Anchor replacement, boolean automatic,
+                                List<ValueId> unusedInlets) {
+        boolean discard = unusedInlets != null;
         Objects.requireNonNull(replacement, "replacement");
         if (AuthoredModelEdit.repeatPort(use))
             throw new IllegalArgumentException("Cannot remove a port from a Repeat output tuple");
@@ -146,7 +163,7 @@ final class AuthoredRemoval {
         var result = anchor.result();
         if (from.value() >= before.values().size())
             throw new IllegalArgumentException("Replacement value is outside the root graph region: " + from);
-        if (from.equals(result)) throw new IllegalArgumentException("Replacement would create a cycle at " + result);
+        if (!discard && from.equals(result)) throw new IllegalArgumentException("Replacement would create a cycle at " + result);
 
         var ports = new AuthoredPorts(before);
         var producer = ports.producer(result);
@@ -154,12 +171,12 @@ final class AuthoredRemoval {
         var declared = new HashSet<String>();
         collectState(use, declared);
         var following = following(before, result);
-        if (following.get(from.value())) throw new IllegalArgumentException("Replacement would create a cycle at " + result);
+        if (!discard && following.get(from.value())) throw new IllegalArgumentException("Replacement would create a cycle at " + result);
         if (!automatic) requireUnchangedUpdates(source.computation(), producer, following);
         if (!automatic && producer.outputs().size() != 1)
             throw new IllegalArgumentException("Cannot bypass one result of a multi-result graph boundary");
 
-        var inlets = automatic ? List.of(from) : ports.inputs(use);
+        var inlets = discard ? unusedInlets : automatic ? List.of(from) : ports.inputs(use);
         if (!automatic && !descriptors(before, inlets).equals(use.layer().inputs()))
             throw new IllegalArgumentException("Cannot verify the input boundary of " + use.layer().kind() + " use " + use.layer().name());
         var candidates = new BitSet();
@@ -171,7 +188,7 @@ final class AuthoredRemoval {
         var referenced = new HashSet<String>();
         Set<ModelStructure> ancestors = Collections.newSetFromMap(new IdentityHashMap<>());
         retainUses(source.structure(), use, before, producer.id(), result, needed, referenced, ancestors);
-        needed.set(from.value());
+        if (!discard) needed.set(from.value());
         var computation = source.computation();
         var publications = computation.graph().forwardOutputs();
         var removableUpdates = new BitSet();
@@ -216,7 +233,7 @@ final class AuthoredRemoval {
         var keptNodes = automatic
                 ? retainWithUpdates(computation, producer.id(), eligible, needed, result, from, removableUpdates)
                 : retainNodes(after, edit.node(producer.id()), eligible, needed, result, from);
-        if (automatic && keptNodes.intersects(owned))
+        if (automatic && (keptNodes.intersects(owned) || discard && needed.get(result.value())))
             throw new IllegalArgumentException(use.layer().name() + ": an internal result is still in use");
         boolean resultRetyped = !before.value(result).descriptor().equals(after.value(result).descriptor());
         var retyped = resultRetyped ? retypedUnknownEdges(source.structure(), before, ports, edit, following, keptNodes)
