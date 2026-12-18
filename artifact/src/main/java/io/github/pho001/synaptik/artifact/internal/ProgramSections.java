@@ -216,7 +216,7 @@ public final class ProgramSections {
             try {
                 modelSource = source.data().source(descriptions.authoredStructure().orElseThrow());
             } catch (IllegalArgumentException | NullPointerException failure) {
-                throw new IOException("Invalid authored source", failure);
+                throw new IOException("Invalid authored source: " + failure.getMessage(), failure);
             }
         }
         try {

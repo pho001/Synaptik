@@ -37,8 +37,9 @@ import io.github.pho001.synaptik.training.ParameterGroup;
 import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
-import java.io.IOException;
+import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.IOException;
 import java.lang.foreign.ValueLayout;
 import java.net.URLClassLoader;
 import java.nio.ByteBuffer;
@@ -593,8 +594,14 @@ class ModelArtifactTest {
         byte[] valid = Files.readAllBytes(path);
         var corruptions = new ArrayList<byte[]>();
         byte[] magic = valid.clone(); magic[0] ^= 1; corruptions.add(resign(magic, 0));
-        byte[] version = valid.clone(); ByteBuffer.wrap(version).putInt(8, 99); corruptions.add(resign(version, 0));
-        byte[] checksum = valid.clone(); checksum[checksum.length - 1] ^= 1; corruptions.add(checksum);
+        for (int version : new int[] {21, 99}) {
+            byte[] corrupt = valid.clone();
+            ByteBuffer.wrap(corrupt).putInt(8, version);
+            assertRejectedByReaders(path, resign(corrupt, 0), version == 21 ? "requires ArtifactMigration" : "Unsupported artifact version");
+        }
+        byte[] checksum = valid.clone();
+        checksum[checksum.length - 1] ^= 1;
+        assertRejectedByReaders(path, checksum, "Artifact checksum mismatch");
         byte[] payload = valid.clone(); payload[payload.length - 65] ^= 1; corruptions.add(payload);
         corruptions.add(Arrays.copyOf(valid, valid.length + 1));
         int checkpoint = checkpointOffset(valid);
@@ -602,10 +609,11 @@ class ModelArtifactTest {
                 checkpoint + 8, checkpoint + 16, valid.length - 65, valid.length - 33, valid.length - 1}) {
             corruptions.add(Arrays.copyOf(valid, length));
         }
-        for (byte[] corrupt : corruptions) {
-            Files.write(path, corrupt);
-            assertThrows(IOException.class, () -> Artifacts.load(path));
-        }
+        for (byte[] corrupt : corruptions) assertRejectedByReaders(path, corrupt, null);
+        // A stream can also end early despite its caller knowing the intended frame size.
+        byte[] incomplete = Arrays.copyOf(valid, valid.length - 1);
+        assertThrows(IOException.class,
+                () -> Artifacts.readFrom(new ByteArrayInputStream(incomplete), valid.length, ArtifactLimits.defaults()));
     }
 
     @Test void wholeChecksumCoversSemanticallyValidProgramMetadata() throws Exception {
@@ -627,8 +635,7 @@ class ModelArtifactTest {
         Artifacts.save(path, oneValue());
         byte[] corrupt = Files.readAllBytes(path);
         corrupt[corrupt.length - 65] ^= 1;
-        Files.write(path, resign(corrupt, 0));
-        assertThrows(IOException.class, () -> Artifacts.load(path));
+        assertRejectedByReaders(path, resign(corrupt, 0), "Checkpoint SHA-256 mismatch");
     }
 
     @Test void validatesWholeChecksumEvenWhenInnerChecksumIsRecomputed() throws Exception {
@@ -637,8 +644,22 @@ class ModelArtifactTest {
         byte[] corrupt = Files.readAllBytes(path);
         corrupt[corrupt.length - 65] ^= 1;
         resignCheckpoint(corrupt);
-        Files.write(path, corrupt);
-        assertThrows(IOException.class, () -> Artifacts.load(path));
+        assertRejectedByReaders(path, corrupt, "Artifact checksum mismatch");
+    }
+
+    @Test void identifiesTheCanonicalSlotWithAnIncompatibleRoleAndValidChecksums() throws Exception {
+        Path path = directory.resolve("snapshot-slot.model");
+        Artifacts.save(path, oneValue());
+        var entry = Artifacts.load(path).state().schema().entry("weight");
+        assertEquals(StateRole.PARAMETER, entry.role());
+        byte[] corrupt = Files.readAllBytes(path);
+        int nameStart = checkpointOffset(corrupt) + 8 + 3 * Integer.BYTES; // magic, version, count, name length
+        int roleOffset = nameStart + entry.name().length();
+        var wire = ByteBuffer.wrap(corrupt);
+        assertEquals(1, wire.getInt(roleOffset)); // SYNSTATE V1 PARAMETER
+        wire.putInt(roleOffset, 2); // SYNSTATE V1 BUFFER
+        resignCheckpoint(corrupt);
+        assertRejectedByReaders(path, resign(corrupt, 0), "State schema mismatch: weight");
     }
 
     @Test void rejectsIncompatibleNestedSchemaVersionAndHostileLengthsWithValidChecksums() throws Exception {
@@ -647,8 +668,9 @@ class ModelArtifactTest {
         byte[] valid = Files.readAllBytes(path);
         int state = checkpointOffset(valid);
         var corruptions = new ArrayList<byte[]>();
-        byte[] name = valid.clone(); name[state + 20] = 'W'; corruptions.add(name);
-        byte[] version = valid.clone(); ByteBuffer.wrap(version).putInt(state + 8, 99); corruptions.add(version);
+        byte[] version = valid.clone(); ByteBuffer.wrap(version).putInt(state + 8, 99);
+        resignCheckpoint(version);
+        assertRejectedByReaders(path, resign(version, 0), "Unsupported checkpoint version");
         byte[] role = valid.clone(); ByteBuffer.wrap(role).putInt(state + 26, 99); corruptions.add(role);
         for (int hostile : new int[] {-1, Integer.MAX_VALUE}) {
             for (int offset : new int[] {12, 16, 34}) {
@@ -668,7 +690,8 @@ class ModelArtifactTest {
         Path good = directory.resolve("good.model");
         ModelArtifact artifact = oneValue();
         Artifacts.save(good, artifact);
-        long size = Files.size(good);
+        byte[] encoded = Files.readAllBytes(good);
+        long size = encoded.length;
         ArtifactLimits defaults = ArtifactLimits.defaults();
         var denied = List.of(
                 limits(size - 1, defaults.maxObjects(), defaults.maxCollectionElements(), defaults.maxStringBytes(),
@@ -693,6 +716,8 @@ class ModelArtifactTest {
             assertThrows(IOException.class, () -> Artifacts.save(target, artifact, limit));
             assertArrayEquals(sentinel, Files.readAllBytes(target));
             assertThrows(IOException.class, () -> Artifacts.load(good, limit));
+            assertThrows(IOException.class, () -> Artifacts.open(good, limit));
+            assertThrows(IOException.class, () -> Artifacts.readFrom(new ByteArrayInputStream(encoded), size, limit));
             assertChildren(good, target);
         }
         ArtifactLimits exact = limits(size, defaults.maxObjects(), defaults.maxCollectionElements(), defaults.maxStringBytes(),
@@ -950,6 +975,18 @@ class ModelArtifactTest {
     private static ArtifactLimits limits(long file, int objects, int elements, int string, long strings,
                                          int depth, int rank, CheckpointLimits state) {
         return new ArtifactLimits(file, objects, elements, string, strings, depth, rank, state);
+    }
+
+    private static void assertRejectedByReaders(Path path, byte[] corrupt, String diagnostic) throws IOException {
+        Files.write(path, corrupt);
+        var loaded = assertThrows(IOException.class, () -> Artifacts.load(path));
+        var opened = assertThrows(IOException.class, () -> Artifacts.open(path));
+        var streamed = assertThrows(IOException.class, () -> Artifacts.readFrom(new ByteArrayInputStream(corrupt),
+                corrupt.length, ArtifactLimits.defaults()));
+        if (diagnostic != null) {
+            for (var failure : List.of(loaded, opened, streamed))
+                assertTrue(failure.getMessage().contains(diagnostic), failure::getMessage);
+        }
     }
 
     private static int checkpointOffset(byte[] wire) {

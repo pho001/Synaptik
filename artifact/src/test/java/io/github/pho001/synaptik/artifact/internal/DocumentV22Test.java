@@ -156,6 +156,41 @@ class DocumentV22Test {
         rejects(fixedWire.withPart(INFERENCE, baseline.parts().get(INFERENCE)).bytes(), "inference");
     }
 
+    @Test void rejectsGatherOutputAnchorPointingAtTheIndicesInput() throws Exception {
+        var data = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        var indices = new TensorDescriptor(DataType.INT64, Shape.of(1));
+        var model = Model.builder().inputExact(data).input("ids", indices)
+                .named("selected").gather("ids", 0).build();
+        var path = directory.resolve("gather.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var source = Artifacts.load(path).program().source().orElseThrow();
+        var ids = source.inputs().stream().filter(input -> input.name().equals("ids")).findFirst().orElseThrow();
+        var wrongResult = source.graph().inputs().get(ids.graphInputIndex());
+        var wire = Wire.parse(Files.readAllBytes(path));
+        var original = wire.parts().get(DESCRIPTIONS);
+        var descriptions = (ProgramSections.Descriptions) ProgramCodec.readPart(new ByteArrayInputStream(original),
+                ProgramSections.Descriptions.class, original.length, new ProgramCodec.Budget(LIMITS),
+                new ProgramCodec.Extents(), false);
+        var structure = descriptions.authoredStructure().orElseThrow();
+        var children = new ArrayList<>(structure.children());
+        var gather = children.getLast();
+        assertEquals("selected", gather.layer().name());
+        assertNotEquals(gather.layer().outputs().getFirst(), source.graph().value(wrongResult).descriptor());
+        var anchor = gather.anchor().orElseThrow();
+        children.set(children.size() - 1, new ModelStructure(gather.layer(), gather.children(), gather.attributes(),
+                gather.useId(), gather.stateUses(), Optional.of(new ModelStructure.Anchor(anchor.region(), wrongResult))));
+        var changed = new ModelStructure(structure.layer(), children, structure.attributes(), structure.useId(),
+                structure.stateUses(), structure.anchor());
+        var invalid = new ProgramSections.Descriptions(Optional.of(changed), descriptions.legacyStructure(),
+                descriptions.metadata(), descriptions.annotations(), descriptions.ports(), descriptions.declaredDimensions());
+        var encoded = new ByteArrayOutputStream();
+        ProgramCodec.writePart(encoded, invalid, ProgramSections.Descriptions.class, new ProgramCodec.Budget(LIMITS),
+                new ProgramCodec.Extents(), false, false, false);
+
+        // Only descriptions change: the admitted phase receipts and nested checkpoint stay intact.
+        rejects(wire.withPart(DESCRIPTIONS, encoded.toByteArray()).bytes(), "Invalid anchor at selected.output");
+    }
+
     @Test void validatesStatefulInterchangeSectionPresenceAndExtentWithoutAuthoredOrigins() throws Exception {
         var input = Tensor.input(DataType.FLOAT32, Shape.scalar());
         var schema = new StateSchema(List.of());
@@ -386,6 +421,8 @@ class DocumentV22Test {
         Files.write(path, bytes);
         var file = assertThrows(IOException.class, () -> Artifacts.load(path));
         assertTrue(file.getMessage().contains(phase), file::getMessage);
+        var opened = assertThrows(IOException.class, () -> Artifacts.open(path));
+        assertTrue(opened.getMessage().contains(phase), opened::getMessage);
     }
 
     private static Wire admitted(ModelArtifact artifact) throws Exception {

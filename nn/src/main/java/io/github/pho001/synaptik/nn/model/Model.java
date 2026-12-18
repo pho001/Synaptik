@@ -221,7 +221,7 @@ public final class Model {
                 }
                 if (anchor.result().value() >= region.values().size() || node.layer().outputs().size() != 1
                         || !region.value(anchor.result()).descriptor().equals(node.layer().outputs().getFirst()))
-                    throw new IllegalArgumentException("Invalid anchor at " + node.layer().name());
+                    throw new IllegalArgumentException("Invalid anchor at " + node.layer().name() + ".output");
             });
             for (var child : node.children()) validateUses(child, root, slots, useIds);
         }
