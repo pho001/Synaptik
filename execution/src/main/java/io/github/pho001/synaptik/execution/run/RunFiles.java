@@ -52,6 +52,11 @@ public final class RunFiles {
         return replace ? Artifacts.replace(path, opened.version(), artifact, policy) : Artifacts.save(path, artifact, policy);
     }
 
+    static void create(Path path, RunCheckpoint checkpoint) throws IOException {
+        var limits = RunCheckpointLimits.defaults();
+        Artifacts.replace(path, null, encode(atDestination(checkpoint, path), limits), artifactLimits(limits));
+    }
+
     static String publishArtifact(Path path, ModelArtifact artifact, RunCheckpoint.OpenedDocument opened) throws IOException {
         return isOpenedTarget(path, opened) ? Artifacts.replace(path, opened.version(), artifact) : Artifacts.save(path, artifact);
     }

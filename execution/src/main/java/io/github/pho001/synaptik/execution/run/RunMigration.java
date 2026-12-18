@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.execution.run;
 
+import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.ArtifactPaths;
@@ -51,6 +52,30 @@ public final class RunMigration {
                 checkpoint.metrics(), checkpoint.validationSource(), checkpoint.configuration(),
                 checkpoint.directory(), checkpoint.pendingBestSave(), checkpoint.opening(),
                 checkpoint.publishedBest(), checkpoint.bestDestinationVersion(), checkpoint.requiresDirectory());
+    }
+
+    /**
+     * Converts a historical model with a continuation to a separate current document. Admits the
+     * continuation against the original model and state before promoting any NN hierarchy, then
+     * retains the original directory when resolving and rebasing paths. Does not open data sources.
+     * @param source historical model containing a valid continuation
+     * @param destination new output that does not alias the run's data or other destinations
+     * @throws IOException if the run cannot be admitted, promoted, or saved
+     */
+    public static void migrateModel(Path source, Path destination) throws IOException {
+        rejectAlias("conversion destination", destination, "legacy run input", source);
+        var opened = ArtifactMigration.open(source, ArtifactLimits.defaults());
+        var checkpoint = RunFiles.decode(opened, source)
+                .orElseThrow(() -> new IOException("Historical model has no run continuation; use ArtifactMigration"));
+        var values = checkpoint.configuration();
+        var best = RunFiles.resolvePath(values, RunFiles.BEST_DESTINATION, source);
+        if (best == null) best = checkpoint.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).orElse(null);
+        var latest = RunFiles.resolvePath(values, "output.checkpoint", source);
+        validateDestinations(values, source, destination,
+                new Output(RunFiles.BEST_DESTINATION, best, best, false),
+                new Output("output.checkpoint", latest, latest, false));
+        // The saved pipeline may name additional files that are not known to the offline converter.
+        RunFiles.create(destination, promoteDefinition(checkpoint));
     }
 
     /** Reads an old run only when its saved metadata supports exact continuation. */

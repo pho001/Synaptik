@@ -43,6 +43,8 @@ Construction rejects inference-only models, mismatched schedule/accumulation pro
 
 Promotion is not a file-version conversion. It preserves any existing opening provenance, but `RunFiles.decode(artifact)` alone does not capture the original file version needed for conditional replacement or for copying a published best when no destination version is already recorded. Saved runtime optimization profiles are left unchanged and are reusable only if the normal profile compatibility checks still pass.
 
+`RunMigration.migrateModel(source,destination)` converts a historical `.synmodel` that contains a continuation. It checks the original binding before any model changes and keeps relative data paths valid when writing to a different directory. The destination must be new and must not alias the input, saved data or other configured outputs. The converter does not open pipeline manifests or replace existing files. Use `RunMigration.migrate` for the older `.synrun` envelope.
+
 ## BatchSourceState and acknowledged progress
 
 `BatchSourceState(kind,identity,epoch,position,payload)` contains:

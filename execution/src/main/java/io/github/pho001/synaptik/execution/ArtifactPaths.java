@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.execution;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.NotLinkException;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.HashSet;
@@ -73,13 +74,20 @@ public final class ArtifactPaths {
     private static Resolved resolve(Path path) throws IOException {
         Path current = path.toAbsolutePath();
         var suffix = new ArrayDeque<String>();
+        int followedLinks = 0;
         for (;;) {
             try {
                 return new Resolved(current.toRealPath(), String.join(current.getFileSystem().getSeparator(), suffix));
             } catch (NoSuchFileException missing) {
                 if (current.getParent() == null) throw missing;
-                suffix.addFirst(current.getFileName().toString());
-                current = current.getParent();
+                try {
+                    var link = Files.readSymbolicLink(current);
+                    if (++followedLinks > 40) throw new IOException("Cannot resolve symbolic-link chain: " + path);
+                    current = current.resolveSibling(link);
+                } catch (NoSuchFileException | NotLinkException absent) {
+                    suffix.addFirst(current.getFileName().toString());
+                    current = current.getParent();
+                }
             }
         }
     }

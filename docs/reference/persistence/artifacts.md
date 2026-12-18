@@ -91,7 +91,7 @@ Record accessors expose each frozen component. Constructors require scalar float
 | `load(path)` | Opens/closes file; default limits | Validated detached artifact after full EOF/checksum/admission |
 | `load(path,limits)` | Explicit resource policy | Same with custom ceilings |
 | `open(path[,limits])` | Reads artifact and token from the same file version | Validated V22 artifact and exact token for conditional save |
-| `replace(path,expectedVersion,artifact[,limits])` | Coordinated compare and swap of the entire file; `null` expects absence | Exact new version token, or conflict without publication |
+| `replace(path,expectedVersion,artifact[,limits])` | Coordinated compare and swap of the entire file; `null` expects absence and requires hard-link support | Exact new version token, or conflict without publication |
 | `writeTo(destination,artifact,limits)` | Borrows/flushes destination, does not close | One complete framed V22 block |
 | `readFrom(source,encodedBytes,limits)` | Borrows source, exact byte count including checksum; no probing past frame | One validated V22 block; enclosing EOF remains caller's responsibility |
 | `hasHeader(path)` | Opens/closes file; reads only magic | Boolean format hint, false for truncated magic; not validation |

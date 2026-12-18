@@ -17,6 +17,7 @@ import java.io.UncheckedIOException;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
@@ -112,8 +113,8 @@ public final class Artifacts {
 
     /**
      * Atomically publishes only if the existing complete document matches the supplied token, or
-     * only if the path does not exist when {@code expectedVersion} is null. A mismatch does not
-     * change the destination.
+     * only if the path does not exist when {@code expectedVersion} is null. Create-only publication
+     * requires hard-link support. A conflict does not change the destination.
      * @param path destination whose parent already exists
      * @param expectedVersion token from {@link #open(Path)} or {@link #versionToken(Path)}, or null to create
      * @param artifact complete replacement document
@@ -168,8 +169,15 @@ public final class Artifacts {
                 try (var lock = FileChannel.open(directory.resolve(WRITE_LOCK), StandardOpenOption.CREATE,
                         StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS); var ignored = lock.lock()) {
                     if (conditional && expectedVersion == null) {
-                        if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) throw changed(target);
-                        Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
+                        // A rename can replace a file published by a writer that does not take this lock.
+                        try {
+                            Files.createLink(target, temporary);
+                        } catch (FileAlreadyExistsException exists) {
+                            throw changed(target);
+                        } catch (UnsupportedOperationException unsupported) {
+                            throw new IOException("Atomic create-only artifact publication requires hard-link support", unsupported);
+                        }
+                        Files.delete(temporary);
                     } else {
                         if (conditional) {
                             String actual;

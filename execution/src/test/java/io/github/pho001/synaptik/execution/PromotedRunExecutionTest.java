@@ -56,7 +56,13 @@ class PromotedRunExecutionTest {
             var promoted = RunMigration.promoteDefinition(legacy);
             assertEquals(legacy.directory(), promoted.directory());
             assertEquals(legacy.opening(), promoted.opening());
-            RunFiles.save(destination, promoted);
+
+            var sourceAlias = assertThrows(IOException.class, () -> RunMigration.migrateModel(original, original));
+            assertTrue(sourceAlias.getMessage().contains("aliases legacy run input"), sourceAlias::getMessage);
+            var dataAlias = assertThrows(IOException.class, () -> RunMigration.migrateModel(original, data));
+            assertTrue(dataAlias.getMessage().contains("aliases training.data"), dataAlias::getMessage);
+            RunMigration.migrateModel(original, destination);
+            assertEquals(originalDocument.version(), Artifacts.versionToken(original));
             var reopened = RunFiles.decode(Artifacts.open(destination), destination).orElseThrow();
             assertEquals(destination.getParent().toRealPath(), reopened.directory().orElseThrow());
             assertTrue(reopened.model().program().structure().isEmpty());
@@ -85,6 +91,51 @@ class PromotedRunExecutionTest {
                     actual.model().program().training().orElseThrow().optimizer());
             assertStateEquals(expected.model().state(), actual.model().state());
         }
+    }
+
+    @Test void refusesToReplaceAReservedBestOutputWithoutAMonitor() throws IOException {
+        var source = directory.resolve("run-with-reserved-best-v22.synmodel");
+        // The same V22 run with policy.best-checkpoint=@/best.synmodel and no active monitor.
+        try (var fixture = getClass().getResourceAsStream("/legacy/linear-accumulation-reserved-best-v22.synmodel")) {
+            Files.copy(fixture, source);
+        }
+        var best = directory.resolve("best.synmodel");
+        try (var fixture = getClass().getResourceAsStream("/legacy/linear-accumulation-v22.synmodel")) {
+            Files.copy(fixture, best);
+        }
+        var before = Artifacts.versionToken(best);
+        var refusal = assertThrows(IOException.class, () -> RunMigration.migrateModel(source, best));
+        assertTrue(refusal.getMessage().contains("aliases policy.best-checkpoint"), refusal::getMessage);
+        assertEquals(before, Artifacts.versionToken(best));
+    }
+
+    @Test void refusesToCreateTheTargetOfAReservedDanglingLink() throws IOException {
+        var source = directory.resolve("run-with-reserved-best-v22.synmodel");
+        try (var fixture = getClass().getResourceAsStream("/legacy/linear-accumulation-reserved-best-v22.synmodel")) {
+            Files.copy(fixture, source);
+        }
+        var target = directory.resolve("converted.synmodel");
+        var best = Files.createSymbolicLink(directory.resolve("best.synmodel"), target.getFileName());
+
+        var refusal = assertThrows(IOException.class, () -> RunMigration.migrateModel(source, target));
+        assertTrue(refusal.getMessage().contains("aliases policy.best-checkpoint"), refusal::getMessage);
+        assertFalse(Files.exists(target));
+        assertEquals(target.getFileName(), Files.readSymbolicLink(best));
+    }
+
+    @Test void neverReplacesAnExistingPipelineSample() throws IOException {
+        var source = directory.resolve("run-with-pipeline-v22.synmodel");
+        // The V22 recipe references recipe/pipeline.json and its manifest.csv, not individual samples.
+        try (var fixture = getClass().getResourceAsStream("/legacy/linear-accumulation-pipeline-v22.synmodel")) {
+            Files.copy(fixture, source);
+        }
+
+        var recipe = Files.createDirectory(directory.resolve("recipe"));
+        Files.writeString(recipe.resolve("manifest.csv"), "sample.txt\t1\n");
+        var sample = Files.writeString(recipe.resolve("sample.txt"), "keep this training sample");
+        var refusal = assertThrows(IOException.class, () -> RunMigration.migrateModel(source, sample));
+        assertTrue(refusal.getMessage().contains("changed on disk"), refusal::getMessage);
+        assertEquals("keep this training sample", Files.readString(sample));
     }
 
     private static RunCheckpoint resumeOneBatch(DeviceRuntime runtime, Path data, RunCheckpoint checkpoint) throws IOException {
