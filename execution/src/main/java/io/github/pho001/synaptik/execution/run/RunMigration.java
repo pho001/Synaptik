@@ -21,7 +21,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 
-/** Explicit offline conversion from historical SYNAPRUN V1–V7 documents. */
+/** Explicit offline conversion of historical run documents and legacy model definitions. */
 public final class RunMigration {
     private static final long MAGIC = 0x53594e415052554eL;
     private static final int DIGEST_BYTES = 32;
@@ -29,6 +29,29 @@ public final class RunMigration {
     private static final int LAST_EMBEDDED_MODEL_VERSION = 21;
 
     private RunMigration() {}
+
+    /**
+     * Promotes the saved model's legacy NN hierarchy to a verified authored definition without
+     * changing its frozen phases, values, cursors, progress or publication provenance.
+     * Admit any attached run using {@link RunFiles} before promoting it; the next encode or save
+     * binds the admitted continuation to the promoted model. This method does not read or write files.
+     *
+     * @param checkpoint admitted checkpoint with a detached model
+     * @return the promoted checkpoint, or the same checkpoint if no legacy hierarchy is present
+     * @throws IOException if the checkpoint's model still has an attached run section or its legacy hierarchy cannot be promoted
+     */
+    public static RunCheckpoint promoteDefinition(RunCheckpoint checkpoint) throws IOException {
+        var model = Objects.requireNonNull(checkpoint, "checkpoint").model();
+        if (model.runSection().isPresent()) {
+            throw new IOException("Decode the attached run section before promoting the checkpoint definition");
+        }
+        var promoted = ArtifactMigration.promoteDefinition(model);
+        if (promoted == model) return checkpoint;
+        return new RunCheckpoint(promoted, checkpoint.options(), checkpoint.source(), checkpoint.progress(),
+                checkpoint.metrics(), checkpoint.validationSource(), checkpoint.configuration(),
+                checkpoint.directory(), checkpoint.pendingBestSave(), checkpoint.opening(),
+                checkpoint.publishedBest(), checkpoint.bestDestinationVersion(), checkpoint.requiresDirectory());
+    }
 
     /** Reads an old run only when its saved metadata supports exact continuation. */
     public static RunCheckpoint load(Path path) throws IOException {

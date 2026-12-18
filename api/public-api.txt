@@ -3735,6 +3735,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#withLossHi
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#load(java.nio.file.Path):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#load(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpointLimits):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#migrate(java.nio.file.Path,java.nio.file.Path):void public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#promoteDefinition(io.github.pho001.synaptik.execution.run.RunCheckpoint):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunOptions#accumulationSteps():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunOptions#accumulationSteps(int):io.github.pho001.synaptik.execution.run.RunOptions public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunOptions#epochs():long public

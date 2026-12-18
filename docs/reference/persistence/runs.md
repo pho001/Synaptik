@@ -39,6 +39,10 @@ Construction rejects inference-only models, mismatched schedule/accumulation pro
 
 **Historical:** `RunMigration` explicitly reads V1–V7 `.synrun` files. V1 lacks metric progress; V1/V2 lack monitor history; V1–V3 lack learning-rate/plateau metadata; V1–V4 default to one microbatch and no accumulation progress; V1–V5 lack launch configuration. Historical absence cannot recover callback code or a launch recipe that was never stored. See [format safety](formats.md) for atomicity/integrity limitations.
 
+**Legacy NN definitions:** To promote a resumable model, first admit the original continuation with `RunFiles.load(path)` or `RunFiles.decode(artifact)`, then pass the detached checkpoint to `RunMigration.promoteDefinition(checkpoint)`. It replaces a legacy hierarchy only if the authored definition reproduces the saved inference. Frozen phases, exact values, cursors, metrics, and publication state are unchanged. The operation does not open data sources or write files. `RunFiles.encode` or `RunFiles.save` binds the continuation to the promoted model rather than reusing the original run section.
+
+Promotion is not a file-version conversion. It preserves any existing opening provenance, but `RunFiles.decode(artifact)` alone does not capture the original file version needed for conditional replacement or for copying a published best when no destination version is already recorded. Saved runtime optimization profiles are left unchanged and are reusable only if the normal profile compatibility checks still pass.
+
 ## BatchSourceState and acknowledged progress
 
 `BatchSourceState(kind,identity,epoch,position,payload)` contains:
