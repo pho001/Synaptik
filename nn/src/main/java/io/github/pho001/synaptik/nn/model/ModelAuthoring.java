@@ -23,6 +23,7 @@ import io.github.pho001.synaptik.nn.internal.MergePlan;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
 import io.github.pho001.synaptik.nn.internal.ScanPlan;
 import io.github.pho001.synaptik.nn.internal.WhilePlan;
+import io.github.pho001.synaptik.nn.internal.WiredPlan;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.FunctionBody;
@@ -476,6 +477,48 @@ final class ModelAuthoring {
         return author.capture(model, inputs, exactPorts(inputs.size()), output, root, Set.of());
     }
 
+    static Model captureWired(Model model, WiredPlan plan) {
+        var author = new ModelAuthoring(model.stateInputs());
+        var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
+        var formals = new ArrayList<Tensor>(inputs.size());
+        var inlets = new ArrayList<Use>(inputs.size());
+        for (int i = 0; i < inputs.size(); i++) {
+            var inlet = author.scopePort(plan.name() + "/input/" + i, "ScopeInput", inputs.get(i));
+            inlets.add(inlet);
+            formals.add(inlet.result());
+        }
+        var hierarchy = model.structure();
+        var values = new ArrayList<List<Tensor>>(plan.blocks().size());
+        var uses = new ArrayList<Use>(plan.blocks().size() + inlets.size());
+        for (int i = 0; i < plan.blocks().size(); i++) {
+            var block = plan.blocks().get(i);
+            var child = block.model();
+            var data = plan.operands(block, formals, values);
+            var layer = hierarchy.children().get(i).layer();
+            var applied = author.childBlock(child, layer, data, data.getFirst(), plan.state().names(child),
+                    "", 0, child.outputDescriptors().size(), block::scope);
+            values.add(applied.outputs());
+            uses.add(applied.use());
+        }
+
+        // Keep the blocks first in the hierarchy. Their graph operands already go through the scoped inlets.
+        uses.addAll(inlets);
+        var outputs = plan.publications(formals, values);
+        Tensor anchor = null;
+        if (outputs.size() == 1) {
+            anchor = author.alias(outputs.getFirst());
+            outputs = List.of(anchor);
+        } else {
+            for (int i = 0; i < outputs.size(); i++) {
+                var publication = author.scopePort(plan.name() + "/publication/" + i, "ScopeOutput", outputs.get(i));
+                uses.add(publication);
+                outputs.set(i, publication.result());
+            }
+        }
+        var root = new Use(hierarchy.layer(), UUID.randomUUID(), anchor, List.of(), uses, hierarchy.attributes());
+        return author.capture(model, inputs, exactPorts(inputs.size()), outputs, root, Set.of());
+    }
+
     static Model captureRepeat(Model model, RepeatPlan plan) {
         var author = new ModelAuthoring(model.stateInputs());
         var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
@@ -738,7 +781,14 @@ final class ModelAuthoring {
 
     private AppliedBlock childBlock(Model child, LayerInfo layer, List<Tensor> data, Tensor prototypeActivation,
                                     Map<String, String> names, String prefix, int firstOutput, int endOutput) {
-        if (child.source().isPresent()) return embed(child, data, names, prefix, firstOutput, endOutput);
+        return childBlock(child, layer, data, prototypeActivation, names, prefix, firstOutput, endOutput,
+                UnaryOperator.identity());
+    }
+
+    private AppliedBlock childBlock(Model child, LayerInfo layer, List<Tensor> data, Tensor prototypeActivation,
+                                    Map<String, String> names, String prefix, int firstOutput, int endOutput,
+                                    UnaryOperator<ModelStructure> scope) {
+        if (child.source().isPresent()) return embed(child, data, names, prefix, firstOutput, endOutput, scope);
         if (!child.hasExplicitDefinition())
             throw new UnsupportedOperationException("Child does not provide an authored source: " + layer.name());
         try {
@@ -750,10 +800,10 @@ final class ModelAuthoring {
 
     /** Embeds an authored child's root values, retaining alias and mode boundaries. */
     private AppliedBlock embed(Model child, List<Tensor> data, Map<String, String> names, String prefix,
-                               int firstOutput, int endOutput) {
+                               int firstOutput, int endOutput, UnaryOperator<ModelStructure> scope) {
         var source = child.source().orElseThrow();
         Graph graph = source.graph();
-        var structure = source.structure();
+        var structure = scope.apply(source.structure().rebase(prefix, names));
         boolean scoped = source.computation().forwardOutputCount() == 1 && structure.anchor().isEmpty()
                 && structure.layer().kind().equals("Sequential");
         boolean trackInputs = scoped && containsEditableBoundary(structure);
@@ -764,7 +814,7 @@ final class ModelAuthoring {
             if (scopeInputs != null) {
                 value = alias(value);
                 var descriptor = List.of(value.descriptor());
-                scopeInputs.add(Use.leaf(new LayerInfo(prefix + structure.layer().name() + "/input/" + i,
+                scopeInputs.add(Use.leaf(new LayerInfo(structure.layer().name() + "/input/" + i,
                         "ScopeInput", descriptor, descriptor, List.of()), value, List.of()));
             }
             inputs[source.inputs().get(i).graphInputIndex()] = value;
@@ -804,7 +854,7 @@ final class ModelAuthoring {
             updates.put(names.get(entries.get(i).name()), updated);
         }
         var outputs = select(tensors, publications.subList(firstOutput, endOutput));
-        var use = importUses(structure.rebase(prefix, names), graph, tensors);
+        var use = importUses(structure, graph, tensors);
         if (scoped && (trackInputs || !endsAt(use, outputs.getFirst()))) {
             // Preserve the actual publication, which need not be the last declared operation.
             // Shape-changing uses need exact formals to distinguish an internal port from

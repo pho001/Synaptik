@@ -12,9 +12,11 @@ import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.internal.LayerBlockPlan;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
+import io.github.pho001.synaptik.nn.internal.PublicPortNames;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
 import io.github.pho001.synaptik.nn.internal.ScanPlan;
 import io.github.pho001.synaptik.nn.internal.WhilePlan;
+import io.github.pho001.synaptik.nn.internal.WiredPlan;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -129,7 +131,7 @@ public final class Model {
                     || outputNames.size() != computation.forwardOutputCount()
                     || new HashSet<>(outputNames).size() != outputNames.size())
                 throw new IllegalArgumentException("Invalid authored forward signature");
-            outputNames.forEach(StateEntry::validateName);
+            outputNames.forEach(PublicPortNames::validate);
             boolean[] occupied = new boolean[graph.inputs().size()];
             var inputNames = new HashSet<String>();
             var declaredInputs = new ArrayList<TensorDescriptor>(inputs.size());
@@ -312,7 +314,7 @@ public final class Model {
     public record DataInput(String name, int graphInputIndex, InputPolicy policy) {
         /** Validates the port name, position and input policy. */
         public DataInput {
-            StateEntry.validateName(name);
+            PublicPortNames.validate(name);
             if (graphInputIndex < 0) throw new IllegalArgumentException("Negative graph input index");
             Objects.requireNonNull(policy, "policy");
         }
@@ -374,10 +376,9 @@ public final class Model {
     private Model(PrecisionPolicy precision, List<TensorDescriptor> inputs, StateSchema schema,
                   Map<String, Tensor> stateInputs, Map<String, Initialization> initialization,
                   Definition definition) {
-        // A fork must retain its Java forwarding if any branch cannot be authored.
-        // Retrying the whole fork as an opaque callback would bypass its branch boundaries.
+        // Retrying a wiring plan as an opaque callback would bypass its child boundaries.
         this(precision, inputs, schema, stateInputs, initialization, definition, null, null,
-                null, false, null, null, !(definition instanceof MergePlan));
+                null, false, null, null, !(definition instanceof MergePlan || definition instanceof WiredPlan));
     }
 
     Model(PrecisionPolicy precision, List<TensorDescriptor> inputs, StateSchema schema,
@@ -678,6 +679,7 @@ public final class Model {
                         : inspected.scope.call(() -> ModelAuthoring.captureBlock(inspected, block));
             }
             case MergePlan merge -> captureFamily(merge.inspect(model), inspected -> ModelAuthoring.captureMerge(inspected, merge));
+            case WiredPlan wired -> captureFamily(wired.inspect(model), inspected -> ModelAuthoring.captureWired(inspected, wired));
             case RepeatPlan repeat -> captureFamily(repeat.inspect(model), inspected -> ModelAuthoring.captureRepeat(inspected, repeat));
             case ConditionalPlan branch -> captureFamily(branch.inspect(model), inspected -> ModelAuthoring.captureConditional(inspected, branch));
             case WhilePlan loop -> LegacyModelTrace.legacyWhile() ? loop.inspect(model)

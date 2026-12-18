@@ -93,12 +93,12 @@ final class RevisionLayers {
             case "sliceaxis" -> builder.sliceAxis(integer(a, "axis", -1), number(a, "start", 0),
                     number(a, "end"), number(a, "step", 1));
             case "pad" -> builder.pad(extents(a, "before"), extents(a, "after"),
-                    scalar(a.get("value"), node.layer().inputs().getFirst().dataType()));
+                    scalar(a.get("value"), declaredPort(node, true).dataType()));
             case "cast" -> builder.cast(type(a, "targetType", DataType.FLOAT32));
             case "select" -> builder.select(integer(a, "axis", -1), number(a, "index", 0));
-            case "gather" -> builder.gather(sides(node)[0], integer(a, "axis", -1));
-            case "gatherelements" -> builder.gatherElements(sides(node)[0], integer(a, "axis", -1));
-            case "gathernd" -> builder.gatherNd(sides(node)[0], integer(a, "batchDimensions", 0));
+            case "gather" -> builder.gather(requiredSide(node, 0, "indices"), integer(a, "axis", -1));
+            case "gatherelements" -> builder.gatherElements(requiredSide(node, 0, "indices"), integer(a, "axis", -1));
+            case "gathernd" -> builder.gatherNd(requiredSide(node, 0, "indices"), integer(a, "batchDimensions", 0));
             case "onehot" -> builder.oneHot(number(a, "depth"));
             case "argmax" -> builder.argMax(integer(a, "axis", -1), flag(a, "keepDimensions", false));
             case "argmin" -> builder.argMin(integer(a, "axis", -1), flag(a, "keepDimensions", false));
@@ -107,7 +107,7 @@ final class RevisionLayers {
             case "zeroslike" -> builder.zerosLike();
             case "oneslike" -> builder.onesLike();
             case "full" -> builder.full(targetShape(node, a.get("shape")),
-                    scalar(a.get("value"), type(a, "valueType", node.layer().outputs().getFirst().dataType())));
+                    scalar(a.get("value"), type(a, "valueType", declaredPort(node, false).dataType())));
             case "iota" -> builder.iota(targetShape(node, a.get("shape")), integer(a, "axis", -1), type(a, "type", DataType.INT64));
             case "lasttimestep" -> builder.lastTimeStep();
             case "finalhidden" -> builder.finalHidden();
@@ -127,15 +127,17 @@ final class RevisionLayers {
                             number(a, "groups", 1)), flag(a, "bias", true));
             case "convtranspose" -> {
                 var axes = new ArrayList<TransposedConvolution.Axis>();
-                int rank = node.layer().inputs().getFirst().shape().rank() - 2;
+                int rank = convolutionShape(node, true).rank() - 2;
                 for (int i = 0; i < rank; i++) {
                     String prefix = "axis." + i + ".";
                     axes.add(new TransposedConvolution.Axis(number(a, prefix + "stride"), number(a, prefix + "dilation"),
                             number(a, prefix + "before"), number(a, prefix + "after"), number(a, prefix + "outputPadding"),
                             number(a, prefix + "outputSize"), number(a, prefix + "kernel")));
                 }
+                var padding = a.get("padding");
+                if (padding == null) throw new IllegalArgumentException(node.layer().name() + " needs a padding mode");
                 builder.convTranspose(number(a, "outChannels"), new TransposedConvolution(axes,
-                        PoolPadding.valueOf(a.get("padding")), number(a, "groups"), flag(a, "bias", true)));
+                        PoolPadding.valueOf(padding), number(a, "groups"), flag(a, "bias", true)));
             }
             case "maxpool1d" -> builder.maxPool1d(new MaxPool1dAttrs(number(a, "kernelWidth"),
                     number(a, "strideWidth", 1), number(a, "paddingWidth", 0), number(a, "dilationWidth", 1),
@@ -190,7 +192,7 @@ final class RevisionLayers {
             case "selfattention" -> builder.selfAttention(integer(a, "heads", 1), o -> attention(o, a), sides(node));
             case "crossattention" -> {
                 String[] side = sides(node);
-                if (side.length < 2) throw new IllegalArgumentException("CrossAttention needs key and value inputs");
+                if (side.length < 2) throw new IllegalArgumentException(name + ": CrossAttention needs key and value inputs");
                 builder.crossAttention(integer(a, "heads", 1), side[0], side[1], o -> attention(o, a),
                         Arrays.copyOfRange(side, 2, side.length));
             }
@@ -203,8 +205,30 @@ final class RevisionLayers {
     private static String positionSide(ModelStructure node, boolean positions) {
         var attributes = node.attributes();
         boolean explicit = flag(attributes, "explicitPositions", false);
-        if (positions) return explicit ? sides(node)[0] : null;
-        return flag(attributes, "mask", flag(attributes, "paddingMask", false)) ? sides(node)[explicit ? 1 : 0] : null;
+        if (positions) return explicit ? requiredSide(node, 0, "positions") : null;
+        return flag(attributes, "mask", flag(attributes, "paddingMask", false))
+                ? requiredSide(node, explicit ? 1 : 0, "mask") : null;
+    }
+
+    private static TensorDescriptor declaredPort(ModelStructure node, boolean input) {
+        var ports = input ? node.layer().inputs() : node.layer().outputs();
+        if (ports.isEmpty())
+            throw new IllegalArgumentException(node.layer().name() + " needs a declared " + (input ? "input" : "output"));
+        return ports.getFirst();
+    }
+
+    private static Shape convolutionShape(ModelStructure node, boolean input) {
+        var shape = declaredPort(node, input).shape();
+        if (!shape.isRanked() || shape.rank() < 2)
+            throw new IllegalArgumentException(node.layer().name() + " needs a channel axis on its " + (input ? "input" : "output"));
+        return shape;
+    }
+
+    private static String requiredSide(ModelStructure node, int side, String role) {
+        var value = node.attributes().get("input/" + (side + 1));
+        if (value == null || value.isBlank())
+            throw new IllegalArgumentException(node.layer().name() + " needs a named " + role + " input");
+        return value;
     }
 
     static Model multiplePorts(ModelStructure node, String name, List<TensorDescriptor> inputs,
@@ -250,8 +274,11 @@ final class RevisionLayers {
             }
             case "SelfAttention" -> Attention.self(name, input,
                     attention(Attention.Options.defaults(heads, precision, initialization.seed()).initialization(initialization), a));
-            case "CrossAttention" -> Attention.cross(name, input, inputs.get(1), inputs.get(2),
-                    attention(Attention.Options.defaults(heads, precision, initialization.seed()).initialization(initialization), a));
+            case "CrossAttention" -> {
+                if (inputs.size() < 3) throw new IllegalArgumentException(name + ": CrossAttention needs key and value inputs");
+                yield Attention.cross(name, input, inputs.get(1), inputs.get(2),
+                        attention(Attention.Options.defaults(heads, precision, initialization.seed()).initialization(initialization), a));
+            }
             default -> throw new IllegalArgumentException("Unsupported attention block " + node.layer().kind());
         };
     }
@@ -320,13 +347,14 @@ final class RevisionLayers {
                 int end = record.indexOf("]], ");
                 if (end < 0) throw new IllegalArgumentException("Invalid legacy ConvTranspose axes");
                 String[] axes = record.substring("axes=[Axis[".length(), end).split("\\], Axis\\[", -1);
-                if (axes.length != node.layer().inputs().getFirst().shape().rank() - 2)
+                if (axes.length != convolutionShape(node, true).rank() - 2)
                     throw new IllegalArgumentException("Legacy ConvTranspose axis count does not match input rank");
                 for (int i = 0; i < axes.length; i++) readLegacyFields(result, "axis." + i + ".", axes[i]);
                 record = record.substring(end + "]], ".length());
                 // Older builders omitted outChannels from the transposed geometry.
-                var channels = node.layer().outputs().getFirst().shape().dimension(1);
-                result.put("outChannels", Long.toString(channels.staticSize().orElseThrow()));
+                var channels = convolutionShape(node, false).dimension(1);
+                result.put("outChannels", Long.toString(channels.staticSize().orElseThrow(
+                        () -> new IllegalArgumentException(node.layer().name() + " needs a static output channel count"))));
             }
             readLegacyFields(result, "", record);
         }

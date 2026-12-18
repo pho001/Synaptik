@@ -5,7 +5,9 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
+import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.LegacyModelTrace;
+import io.github.pho001.synaptik.nn.internal.WiredPlan;
 import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.control.Merging;
@@ -54,9 +56,15 @@ public final class RevisionModels {
     enum ActivationVersion { CURRENT, BEFORE_ELU_WIDENING, BEFORE_STRICT_NEGATIVE, BEFORE_SOFTPLUS_FIX }
 
     private final ActivationVersion activations;
+    private final boolean promoting;
 
     private RevisionModels(ActivationVersion activations) {
+        this(activations, false);
+    }
+
+    private RevisionModels(ActivationVersion activations, boolean promoting) {
         this.activations = activations;
+        this.promoting = promoting;
     }
 
     public static ModelStructure importDefinition(ModelArtifact source) {
@@ -105,6 +113,10 @@ public final class RevisionModels {
 
     public static Model build(ModelStructure definition) {
         return new RevisionModels(ActivationVersion.CURRENT).buildDefinition(definition);
+    }
+
+    static Model buildForPromotion(ModelStructure definition) {
+        return new RevisionModels(ActivationVersion.CURRENT, true).buildDefinition(definition);
     }
 
     public static boolean matchesInference(ModelStructure definition, StatefulGraph saved) {
@@ -172,6 +184,7 @@ public final class RevisionModels {
 
     private Model materialize(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
                               PrecisionPolicy precision, InitializationOptions inherited) {
+        if (inputs.isEmpty()) throw new IllegalArgumentException("Connect an input to " + node.layer().name());
         String name = local(node.layer().name(), prefix);
         String kind = node.layer().kind();
         var initialization = RevisionInitialization.options(node, inherited);
@@ -197,8 +210,10 @@ public final class RevisionModels {
             case "Scan" -> {
                 var scan = scanParts(node, precision, initialization);
                 int carries = scan.carryCount();
-                yield ControlFlow.scan(name, scan.body(), carries,
-                        inputs.subList(carries, Math.addExact(carries, scan.sequenceCount())),
+                int sequences = scan.sequenceCount();
+                if (carries < 0 || carries > inputs.size() || sequences < 1 || sequences > inputs.size() - carries)
+                    throw new IllegalArgumentException("Scan carry and sequence counts exceed the connected inputs at " + name);
+                yield ControlFlow.scan(name, scan.body(), carries, inputs.subList(carries, carries + sequences),
                         scan.sequenceAxis(), scan.reverse());
             }
             case "topK" -> Selection.topK(name, inputs.getFirst(), RevisionLayers.number(node.attributes(), "k"),
@@ -220,6 +235,18 @@ public final class RevisionModels {
                     RevisionLayers.multiplePorts(node, name, inputs, precision, initialization);
             default -> block(node, prefix, inputs, precision, initialization);
         };
+        if (promoting && result.source().isEmpty() && result.schema().entries().isEmpty() && node.children().isEmpty()
+                && switch (kind) {
+                    case "Add", "Subtract", "Multiply", "Divide", "Concat", "Stack", "Greater",
+                            "Clip", "Log", "Exp", "Expm1", "ScaleShift", "topKValues", "topKIndices" -> true;
+                    default -> false;
+                }) {
+            var inputPorts = new ArrayList<String>(inputs.size());
+            for (int i = 0; i < inputs.size(); i++) inputPorts.add("arg/" + i);
+            var prior = result;
+            result = new LayerState(precision).authoredModel(name, kind, node.attributes(), inputs,
+                    inputPorts, List.of("output"), prior::forward);
+        }
         return RevisionInitialization.preserve(result, node);
     }
 
@@ -389,7 +416,7 @@ public final class RevisionModels {
         };
     }
 
-    private record Repeat(int count, boolean shared) {}
+    record Repeat(int count, boolean shared) {}
 
     private static ModelStructure unwrapLoopProjection(ModelStructure node) {
         if (!node.layer().kind().equals("Projection") || node.children().isEmpty()) return node;
@@ -471,9 +498,13 @@ public final class RevisionModels {
         }
     }
 
-    private static Repeat repeatOptions(ModelStructure node) {
-        int count = RevisionLayers.integer(node.attributes(), "count", node.children().size());
-        boolean shared = switch (node.attributes().getOrDefault("sharing", "factory")) {
+    private Repeat repeatOptions(ModelStructure node) {
+        return repeatOptions(node, node.attributes(), promoting);
+    }
+
+    static Repeat repeatOptions(ModelStructure node, Map<String, String> attributes, boolean verifyFactoryBodies) {
+        int count = RevisionLayers.integer(attributes, "count", node.children().size());
+        boolean shared = switch (attributes.getOrDefault("sharing", "factory")) {
             case "shared" -> true;
             case "factory" -> false;
             default -> throw new IllegalArgumentException("Repeat sharing must be shared or factory");
@@ -482,6 +513,8 @@ public final class RevisionModels {
         if (count < minimum || count > MAX_REPEAT)
             throw new IllegalArgumentException("Repeat count must be between " + minimum + " and " + MAX_REPEAT);
         if (count > 0 && node.children().isEmpty()) throw new IllegalArgumentException("Repeat needs a body");
+        if (verifyFactoryBodies && !shared && count > node.children().size())
+            throw new IllegalArgumentException("Repeat " + node.layer().name() + " needs a declaration for each independent body");
         return new Repeat(count, shared);
     }
 
@@ -509,7 +542,6 @@ public final class RevisionModels {
 
     private Model block(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
                         PrecisionPolicy precision, InitializationOptions initialization) {
-        if (inputs.isEmpty()) throw new IllegalArgumentException("Connect an input to " + node.layer().name());
         var kind = node.layer().kind();
         String name = local(node.layer().name(), prefix);
         if (kind.equals("Merging") && inputs.size() > 1)
@@ -625,6 +657,7 @@ public final class RevisionModels {
         }
         List<Port> publications = ports(node.attributes(), "output/", node.layer().outputs().size());
         publications.forEach(port -> port.resolve(inputs, values));
+        if (promoting) return promoteWired(local(node.layer().name(), prefix), precision, inputs, blocks, publications);
         var schema = new StateSchema(new ArrayList<>(schemaEntries.values()));
         Model model = Model.define(precision, inputs, schema, stateInputs, initializers,
                 (actual, state, mode) -> runWired(blocks, publications, actual, state, mode));
@@ -633,6 +666,25 @@ public final class RevisionModels {
                 schema.entries().stream().map(StateEntry::name).toList());
         return model.withTrainableParameters(trainable).withInspection(children.stream().map(ModelStructure::layer).toList(),
                 new ModelStructure(root, children, node.attributes()));
+    }
+
+    private static Model promoteWired(String name, PrecisionPolicy precision, List<TensorDescriptor> inputs,
+                                      List<WiredBlock> blocks, List<Port> publications) {
+        var state = new LayerState(precision);
+        var positions = new HashMap<String, Integer>();
+        var declarations = new ArrayList<WiredPlan.Block>(blocks.size());
+        for (var block : blocks) {
+            state.add(block.model());
+            var operands = block.connections().stream().map(port -> promotePort(port, positions)).toList();
+            positions.put(block.name(), declarations.size());
+            declarations.add(new WiredPlan.Block(block.name(), block.model(), operands));
+        }
+        var outputs = publications.stream().map(port -> promotePort(port, positions)).toList();
+        return state.model(inputs, new WiredPlan(name, declarations, outputs, state));
+    }
+
+    private static WiredPlan.Port promotePort(Port legacy, Map<String, Integer> positions) {
+        return new WiredPlan.Port(legacy.block() == null ? -1 : positions.get(legacy.block()), legacy.index());
     }
 
     private static ForwardResult runWired(List<WiredBlock> blocks, List<Port> publications,

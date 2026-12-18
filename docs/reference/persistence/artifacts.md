@@ -97,6 +97,7 @@ Record accessors expose each frozen component. Constructors require scalar float
 | `hasHeader(path)` | Opens/closes file; reads only magic | Boolean format hint, false for truncated magic; not validation |
 | `programFingerprint(program)` | Frozen program only, no values | SHA-256 hex over versioned program encoding with stable map ordering, including graph/ABI metadata |
 | `ArtifactMigration.migrate(source,destination)` | Explicit V1–V21 conversion | Equivalent frozen phases and exact state in a current V22 document |
+| `ArtifactMigration.promoteDefinition(artifact)` | Opt-in promotion of an admitted legacy NN hierarchy | A verified authored definition with unchanged frozen phases, public ports and state. Refuses a hierarchy that cannot reproduce inference; a saved continuation must be handled by the runner. |
 
 Program fingerprints exclude tensor state and port names. When converting old run files, the migration path checks a reusable V2 profile against both the historical and current program identities. Current loading does not support V1 profiles. Identical fingerprints do not prove equal weights or trusted provenance. Header probes likewise do not prove a supported version, valid graph or intact checksum. Always load through full admission before using data.
 

@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.artifact;
 import io.github.pho001.synaptik.artifact.internal.ProgramCodec;
 import io.github.pho001.synaptik.artifact.internal.ProgramValidation;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.nn.internal.PublicPortNames;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -529,12 +530,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
         return IntStream.range(0, count).mapToObj(index -> prefix + index).toList();
     }
 
-    static void validatePortName(String name) {
-        Objects.requireNonNull(name, "name");
-        if (name.isBlank() || name.codePoints().anyMatch(Character::isISOControl)) {
-            throw new IllegalArgumentException("Port names must be nonblank and contain no control characters");
-        }
-    }
+    static void validatePortName(String name) { PublicPortNames.validate(name); }
 
     /**
      * A public inference input backed by a fixed-descriptor buffer when not supplied by the caller.

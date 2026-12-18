@@ -119,8 +119,16 @@ final class AuthoredHead {
         for (var child : tree.children()) {
             if (!collectScopePublications(child, use, publications)) continue;
             var anchor = tree.anchor().orElse(null);
-            if (tree.layer().kind().equals("Sequential") && anchor != null && anchor.region().isEmpty())
+            var kind = tree.layer().kind();
+            if ((kind.equals("Sequential") || kind.equals("Wired")) && anchor != null && anchor.region().isEmpty())
                 publications.add(anchor.result());
+            if (kind.equals("Wired")) {
+                for (var marker : tree.children()) {
+                    if (!marker.layer().kind().equals("ScopeOutput")) continue;
+                    marker.anchor().filter(output -> output.region().isEmpty())
+                            .ifPresent(output -> publications.add(output.result()));
+                }
+            }
             return true;
         }
         return false;
@@ -205,11 +213,18 @@ final class AuthoredHead {
             var child = tree.children().get(i);
             var revised = replaceUse(child, old, next, graph, null);
             if (revised == child) continue;
+            var children = new ArrayList<>(tree.children());
+            children.set(i, revised);
             var outputs = rootOutputs;
             var layer = tree.layer();
             var anchor = tree.anchor().orElse(null);
             if (outputs == null && anchor != null && anchor.region().isEmpty())
                 outputs = List.of(graph.value(anchor.result()).descriptor());
+            if (layer.kind().equals("Wired")) {
+                var publications = new ArrayList<TensorDescriptor>();
+                children.replaceAll(marker -> retypePublication(marker, graph, publications));
+                if (outputs == null && publications.size() == layer.outputs().size()) outputs = List.copyOf(publications);
+            }
             if (outputs == null) {
                 outputs = layer.outputs();
                 if (!child.layer().outputs().equals(revised.layer().outputs())) {
@@ -220,12 +235,23 @@ final class AuthoredHead {
                     outputs = revised.layer().outputs();
                 }
             }
-            var children = new ArrayList<>(tree.children());
-            children.set(i, revised);
             return new ModelStructure(withOutputs(layer, outputs), children, tree.attributes(), tree.useId(),
                     tree.stateUses(), tree.anchor());
         }
         return tree;
+    }
+
+    private static ModelStructure retypePublication(ModelStructure marker, Graph graph, List<TensorDescriptor> outputs) {
+        var port = marker.anchor().orElse(null);
+        var boundary = marker.layer();
+        if (!boundary.kind().equals("ScopeOutput") || port == null || !port.region().isEmpty()) return marker;
+        var descriptor = graph.value(port.result()).descriptor();
+        outputs.add(descriptor);
+        var descriptors = List.of(descriptor);
+        if (boundary.inputs().equals(descriptors) && boundary.outputs().equals(descriptors)) return marker;
+        var retyped = new LayerInfo(boundary.name(), boundary.kind(), descriptors, descriptors, boundary.stateNames());
+        return new ModelStructure(retyped, marker.children(), marker.attributes(), marker.useId(),
+                marker.stateUses(), marker.anchor());
     }
 
     private static LayerInfo withOutputs(LayerInfo layer, List<TensorDescriptor> outputs) {

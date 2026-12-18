@@ -1211,6 +1211,25 @@ class ModelEditorTest {
         });
     }
 
+    @Test void promotedWiredForecastShowsItsRealPublicationSource(@TempDir Path temp) throws Exception {
+        var archived = ArtifactMigration.load(Path.of("src/test/resources/legacy/gusty-forecast-v5.synmodel"));
+        var promoted = ArtifactMigration.promoteDefinition(archived);
+        var path = temp.resolve("authored-forecast.synmodel");
+        Artifacts.save(path, promoted);
+        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+        var source = opened.revision().authoredSource().orElseThrow();
+
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                var canvas = canvas(editor);
+                var tail = displayedUse(canvas, opened, source.structure(), "transform/28");
+                button(canvas, "Output").doClick(0);
+                assertTrue(labels(editor.connections).contains("← " + tail.name()), labels(editor.connections)::toString);
+            } finally { editor.close(); }
+        });
+    }
+
     @Test void authoredMixedPrecisionLinearShowsOnlyItsRealDataInlet(@TempDir Path temp) throws Exception {
         var model = Model.builder().input(DataType.FLOAT32, 2, 4).precision(PrecisionPolicy.MIXED_BFLOAT16)
                 .named("encoder").linear(4, false).named("head").linear(2).build();

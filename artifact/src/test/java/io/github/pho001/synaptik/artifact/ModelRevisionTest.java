@@ -2572,6 +2572,15 @@ class ModelRevisionTest {
         var reselected = new ModelStructure(projection.layer(), List.of(rewired, select), Map.of("outputIndex", "0"));
         var changedOutput = legacy.withDefinition(new ModelStructure(root.layer(), List.of(reselected), root.attributes()));
         assertSame(data.getFirst(), changedOutput.build(true).model().orElseThrow().forward(data).getFirst());
+
+        var promoted = directory.resolve("authored-projected-repeat.synmodel");
+        Artifacts.save(promoted, ArtifactMigration.promoteDefinition(Artifacts.load(path)));
+        var authored = ModelRevision.open(Artifacts.load(promoted));
+        var promotedPort = authored.authoredSource().orElseThrow().structure().children().getFirst();
+        assertSame(data.get(2), authored.build(true).model().orElseThrow().forward(data).getFirst());
+        Artifacts.save(promoted, authored.withOutputSelection(promotedPort.useId().orElseThrow(), 0).build(true).artifact());
+        var reopened = ModelRevision.open(Artifacts.load(promoted));
+        assertSame(data.getFirst(), reopened.build(true).model().orElseThrow().forward(data).getFirst());
     }
 
     @ParameterizedTest

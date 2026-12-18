@@ -107,6 +107,39 @@ class HistoricalModelMigrationExecutionTest {
     }
 
     @Test
+    void promotesGustysWiredSourceAndKeepsTheFrozenForecast() throws IOException {
+        var path = WORKBENCH.resolve("gusty-forecast-v5.synmodel");
+        var saved = ArtifactMigration.load(path);
+        var promoted = ArtifactMigration.promoteDefinition(saved);
+        var first = temp.resolve("promoted-gusty.synmodel");
+        Artifacts.save(first, promoted);
+
+        var reopened = Artifacts.load(first);
+        assertTrue(reopened.program().structure().isEmpty());
+        assertEquals(saved.program().inference(), reopened.program().inference());
+        var revision = ModelRevision.open(reopened);
+        var source = revision.authoredSource().orElseThrow();
+        var head = source.structure().children().stream()
+                .filter(use -> use.layer().name().equals("head/dense1")).findFirst().orElseThrow();
+        var second = temp.resolve("promoted-gusty-renamed.synmodel");
+        Artifacts.save(second, revision.withUseName(head.useId().orElseThrow(), "head/feature-mix").build(true).artifact());
+        var edited = Artifacts.load(second);
+        assertState(saved.state(), edited.state());
+        assertEquals(saved.program().inference(), edited.program().inference());
+        assertTrue(ModelRevision.open(edited).authoredSource().orElseThrow().structure().children().stream()
+                .anyMatch(use -> use.layer().name().equals("head/feature-mix") && use.useId().equals(head.useId())));
+
+        var inputs = List.of(pulse(Shape.of(4, 96, 56), 1, 1),
+                pulse(Shape.of(4, 96, 53), 2, -2), pulse(Shape.of(4, 1, 53), 3, 3));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var original = Execution.on(runtime).load(saved).compileInference();
+             var converted = Execution.on(runtime).load(edited).compileInference()) {
+            assertArrayEquals(original.run(inputs).getFirst().toFloatArray(),
+                    converted.run(inputs).getFirst().toFloatArray());
+        }
+    }
+
+    @Test
     void keepsV1ExecutableWithoutInventingAnEditableNnDefinition() throws IOException {
         var migrated = migrate(GOLDEN.resolve("model-v1.synmodel"), 1);
         var first = Artifacts.load(migrated);

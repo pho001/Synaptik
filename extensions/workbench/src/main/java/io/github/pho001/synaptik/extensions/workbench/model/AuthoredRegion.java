@@ -95,7 +95,8 @@ record AuthoredRegion(String title, List<RegionStep> path, Graph graph, List<Mod
 
     static boolean hiddenBoundary(ModelStructure use, AuthoredPorts ports) {
         var kind = use.layer().kind();
-        if (!kind.equals("Sequential") && !kind.equals("ScopeInput") && !kind.equals("ScopeOutput")) return false;
+        if (!kind.equals("Sequential") && !kind.equals("Wired") && !kind.equals("ScopeInput") && !kind.equals("ScopeOutput"))
+            return false;
         var producer = ports.producer(use.anchor().orElseThrow().result());
         return producer != null && producer.operation() instanceof GraphOperation.Alias;
     }

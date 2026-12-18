@@ -2481,6 +2481,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#toString():
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#load(java.nio.file.Path):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#migrate(java.nio.file.Path,java.nio.file.Path):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#profileProgramFingerprint(io.github.pho001.synaptik.artifact.ModelProgram):java.lang.String public static
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#promoteDefinition(io.github.pho001.synaptik.artifact.ModelArtifact):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#readFrom(java.io.InputStream,long,io.github.pho001.synaptik.artifact.ArtifactLimits):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#hasHeader(java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#load(java.nio.file.Path):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException

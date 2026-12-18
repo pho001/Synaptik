@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.artifact;
 
 import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
+import io.github.pho001.synaptik.artifact.internal.LegacySourcePromotion;
 import io.github.pho001.synaptik.artifact.internal.ProgramCodec;
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
@@ -52,6 +53,19 @@ public final class ArtifactMigration {
             // A destination that does not exist cannot alias the historical file.
         }
         Artifacts.save(destination, artifact);
+    }
+
+    /**
+     * Replaces a legacy inspection hierarchy with an authored definition only if its reconstructed
+     * computation reproduces the saved inference. Frozen phases, public ports and snapshot bytes
+     * are retained. A continuation must be handled separately by the runner before rebinding it
+     * to the new model identity. A program without a legacy hierarchy is returned unchanged.
+     * @param artifact admitted model, for example from {@link #load(Path)}
+     * @return the admitted model with the verified authored definition
+     * @throws IOException if the hierarchy cannot be promoted or a run is attached to it
+     */
+    public static ModelArtifact promoteDefinition(ModelArtifact artifact) throws IOException {
+        return LegacySourcePromotion.promote(Objects.requireNonNull(artifact, "artifact"));
     }
 
     /**

@@ -54,7 +54,7 @@ final class AuthoredAffineGeometry {
 
         var publications = source.computation().graph().forwardOutputs();
         var outputs = descriptors(edited, publications.subList(0, source.computation().forwardOutputCount()));
-        var remap = new StructureEdit(graph, edited, use, affine.result(), outFeatures, outputs, data,
+        var remap = new StructureEdit(graph, edited, use, affine.result(), outFeatures, source.inputs(), outputs, data,
                 recipes.getOrDefault(List.of(), Map.of()));
         var tree = remap.apply(source.structure(), new Window(publications, List.of()), true);
         var result = AuthoredHead.revised(source, edited, tree, entries, source.stateSlots());
@@ -170,18 +170,20 @@ final class AuthoredAffineGeometry {
         private final Graph after;
         private final ModelStructure resized;
         private final long width;
+        private final List<Model.DataInput> formals;
         private final List<TensorDescriptor> outputs;
         private final Map<ModelStructure, ValueId> data;
         private final Map<Graph, AuthoredPorts> ports = new IdentityHashMap<>();
         private final BitSet changedData = new BitSet();
 
         StructureEdit(Graph before, Graph after, ModelStructure resized, ValueId result, long width,
-                      List<TensorDescriptor> outputs, Map<ModelStructure, ValueId> data,
+                      List<Model.DataInput> formals, List<TensorDescriptor> outputs, Map<ModelStructure, ValueId> data,
                       Map<NodeId, GraphEdit.DescriptorRecipe> recipes) {
             this.before = before;
             this.after = after;
             this.resized = resized;
             this.width = width;
+            this.formals = formals;
             this.outputs = outputs;
             this.data = data;
             // Only follow changed data downstream from the resized result; private weight
@@ -205,7 +207,13 @@ final class AuthoredAffineGeometry {
             var in = layer.inputs();
             var out = layer.outputs();
             var anchor = use.anchor().orElse(null);
-            if (anchor != null) {
+            if (layer.kind().equals("Wired") && (anchor == null || anchor.region().isEmpty())) {
+                // A Wired result alias names a publication, not an incoming operand.
+                in = root ? formals.stream().map(input -> after.value(after.inputs().get(input.graphInputIndex())).descriptor()).toList()
+                        : wiredBoundary(use, window, in, true);
+                if (!root) out = anchor == null ? wiredBoundary(use, window, out, false)
+                        : List.of(after.value(anchor.result()).descriptor());
+            } else if (anchor != null) {
                 var original = before;
                 var revised = after;
                 if (!anchor.region().isEmpty()) {
@@ -342,6 +350,10 @@ final class AuthoredAffineGeometry {
         }
 
         private List<ValueId> entry(ModelStructure use) {
+            if (use.layer().kind().equals("Wired")) {
+                var inlets = wiredPorts(use, use.layer().inputs(), true);
+                if (!inlets.isEmpty()) return inlets;
+            }
             var anchor = use.anchor().orElse(null);
             if (anchor != null && anchor.region().isEmpty()) {
                 var in = inputs(before, use);
@@ -389,6 +401,30 @@ final class AuthoredAffineGeometry {
         private List<ValueId> inputs(Graph graph, ModelStructure use) {
             var operand = data.get(use);
             return operand == null ? ports.computeIfAbsent(graph, AuthoredPorts::new).inputs(use) : List.of(operand);
+        }
+
+        private List<TensorDescriptor> wiredBoundary(ModelStructure use, Window window,
+                                                      List<TensorDescriptor> declared, boolean input) {
+            var ids = wiredPorts(use, declared, input);
+            if (!ids.isEmpty()) return descriptors(after, ids);
+            requireUnchanged(use, window, declared, input ? "inputs" : "outputs");
+            return declared;
+        }
+
+        private List<ValueId> wiredPorts(ModelStructure use, List<TensorDescriptor> declared, boolean input) {
+            var markerKind = input ? "ScopeInput" : "ScopeOutput";
+            var ids = new ArrayList<ValueId>(declared.size());
+            for (var marker : use.children()) {
+                if (!marker.layer().kind().equals(markerKind)) continue;
+                var anchor = marker.anchor().orElse(null);
+                if (ids.size() == declared.size() || anchor == null || !anchor.region().isEmpty()) return List.of();
+                var alias = ports.computeIfAbsent(before, AuthoredPorts::new).producer(anchor.result());
+                if (alias == null || !(alias.operation() instanceof GraphOperation.Alias)) return List.of();
+                var id = input ? alias.inputs().getFirst() : anchor.result();
+                if (!before.value(id).descriptor().equals(declared.get(ids.size()))) return List.of();
+                ids.add(id);
+            }
+            return ids.size() == declared.size() ? ids : List.of();
         }
 
         private List<TensorDescriptor> unanchoredOutputs(ModelStructure use, Window window, List<ModelStructure> children) {

@@ -1,0 +1,313 @@
+package io.github.pho001.synaptik.artifact;
+
+import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.internal.LayerState;
+import io.github.pho001.synaptik.nn.internal.WiredPlan;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class LegacySourcePromotionTest {
+    @TempDir Path directory;
+
+    @Test void promotesShippedToneWithoutReplacingItsExecutionAndSupportsEditingAfterReopen() throws IOException {
+        var saved = archivedTone();
+        var promoted = ArtifactMigration.promoteDefinition(saved);
+        var first = directory.resolve("promoted.synmodel");
+        Artifacts.save(first, promoted);
+        var reopened = Artifacts.load(first);
+        assertTrue(reopened.program().structure().isEmpty());
+        assertEquals(saved.program().inference(), reopened.program().inference());
+        assertEquals(saved.program().inputNames(), reopened.program().inputNames());
+        assertEquals(saved.program().outputNames(), reopened.program().outputNames());
+        var revision = ModelRevision.open(reopened);
+        var source = revision.authoredSource().orElseThrow();
+        var activation = source.structure().children().stream()
+                .filter(use -> use.layer().kind().equalsIgnoreCase("tanh")).findFirst().orElseThrow();
+        var id = activation.useId().orElseThrow();
+        var second = directory.resolve("edited.synmodel");
+        Artifacts.save(second, revision.withUseName(id, "calibration").build(true).artifact());
+        var edited = Artifacts.load(second);
+        var editedSource = ModelRevision.open(edited).authoredSource().orElseThrow();
+        assertEquals("calibration", editedSource.structure().children().stream()
+                .filter(use -> use.useId().equals(Optional.of(id))).findFirst().orElseThrow().layer().name());
+        assertEquals(source.stateSlots(), editedSource.stateSlots());
+        assertEquals(saved.program().inference(), edited.program().inference());
+        assertEquals(saved.state().schema(), edited.state().schema());
+        for (var entry : saved.state().schema().entries())
+            assertEquals(-1L, saved.state().data(entry.name()).mismatch(edited.state().data(entry.name())), entry.name());
+    }
+
+    @Test void doesNotBlessAWellTypedHierarchyThatDoesNotMatchTheFrozenGraph() throws IOException {
+        var saved = archivedTone();
+        var program = saved.program();
+        var tree = program.structure().orElseThrow();
+        var children = new ArrayList<>(tree.children());
+        var tanh = children.get(1);
+        var layer = tanh.layer();
+        var falseLayer = new LayerInfo(layer.name(), "ReLU", layer.inputs(), layer.outputs(), layer.stateNames());
+        children.set(1, new ModelStructure(falseLayer, tanh.children(), tanh.attributes()));
+        var mislabeled = new ModelStructure(tree.layer(), children, tree.attributes());
+        var failure = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(withHierarchy(saved, mislabeled)));
+        assertTrue(failure.getMessage().contains("does not reproduce the saved inference"), failure::getMessage);
+    }
+
+    @Test void preservesPublicAliasesThatAreNotCanonicalStatePaths() throws IOException {
+        var saved = archivedTone();
+        var inputNames = List.of("/features");
+        var outputNames = List.of("scores/");
+        var renamed = new ModelArtifact(saved.program().withPortNames(inputNames, outputNames), saved.state());
+        var file = directory.resolve("promoted-aliased.synmodel");
+        Artifacts.save(file, ArtifactMigration.promoteDefinition(renamed));
+        var reopened = Artifacts.load(file);
+        assertEquals(inputNames, reopened.program().inputNames());
+        assertEquals(outputNames, reopened.program().outputNames());
+        var authored = ModelRevision.open(reopened).authoredSource().orElseThrow();
+        assertEquals(inputNames, authored.inputs().stream().map(Model.DataInput::name).toList());
+        assertEquals(outputNames, authored.outputNames());
+    }
+
+    @Test void reportsAnOutOfRangeLegacyLayerArgumentAsInvalidInput() throws IOException {
+        var saved = archivedTone();
+        var program = saved.program();
+        var layer = program.structure().orElseThrow().layer();
+        var invalid = new ModelStructure(new LayerInfo(layer.name(), "Repeat", layer.inputs(), layer.outputs(), layer.stateNames()),
+                List.of(), Map.of("count", "2147483648", "sharing", "shared"));
+        var refusal = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(withHierarchy(saved, invalid)));
+        assertInstanceOf(ArithmeticException.class, refusal.getCause());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void preservesAnEditableWiredLinearAtThePublicBoundary(int outputCount) throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2));
+        var child = Model.builder().inputExact(input).named("projection").linear(2).build();
+        var publications = Collections.nCopies(outputCount, new WiredPlan.Port(0, 0));
+        var wired = wired("model", input, child, "projection", publications);
+        var saved = ModelPreparation.inference(wired, wired.initialState());
+
+        var options = new LinkedHashMap<String, String>();
+        for (int i = 0; i < outputCount; i++) options.put("output/" + i, "out:0:projection");
+        var leaf = new ModelStructure(child.layers().getFirst(), List.of(),
+                Map.of("input/0", "in:0", "outFeatures", "2", "bias", "true"));
+        var tree = new ModelStructure(wired.structure().layer(), List.of(leaf), options);
+        var archived = new ModelArtifact(new ModelProgram(saved.program().inference(), Optional.empty(), Map.of(),
+                Optional.empty(), Optional.of(tree)), saved.state());
+        var revision = ModelRevision.open(ArtifactMigration.promoteDefinition(archived));
+        var head = revision.definition().children().getFirst();
+        assertEquals("Linear", head.layer().kind());
+        assertEquals("projection", head.layer().name());
+        var useId = head.useId().orElseThrow();
+        assertTrue(revision.isTerminalLinear(useId));
+        var outputs = Collections.nCopies(outputCount, new ValueType.Tensor(new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4))));
+        var edited = revision.withLinearHead(useId, 4, 17).build(true).artifact();
+        assertEquals(outputs, edited.program().outputTypes());
+
+        var path = directory.resolve("resized-wired.synmodel");
+        Artifacts.save(path, revision.withLinearWidth(useId, 4).build(true).artifact());
+        var reopened = Artifacts.load(path);
+        assertEquals(List.of(new ValueType.Tensor(input)), reopened.program().inputTypes());
+        assertEquals(outputs, reopened.program().outputTypes());
+        assertEquals(Optional.of(useId), reopened.program().source().orElseThrow().structure().children().getFirst().useId());
+    }
+
+    @Test void refusesADeclaredBlockWithoutAnInput() throws IOException {
+        var saved = archivedTone();
+        var program = saved.program();
+        var layer = program.structure().orElseThrow().layer();
+        var orphan = new ModelStructure(new LayerInfo("orphan", "Sequential", List.of(), layer.outputs(), List.of()),
+                List.of(), Map.of());
+        var wired = new ModelStructure(new LayerInfo(layer.name(), "Wired", layer.inputs(), layer.outputs(), layer.stateNames()),
+                List.of(orphan), Map.of("output/0", "out:0:orphan"));
+        var refusal = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(withHierarchy(saved, wired)));
+        assertTrue(refusal.getMessage().contains("Connect an input to orphan"), refusal::getMessage);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"CrossAttention", "Gather", "Pad", "ConvTranspose"})
+    void refusesAMissingRequiredOperandOrSettingWithTheLayerName(String kind) throws IOException {
+        var saved = archivedTone();
+        var layer = saved.program().structure().orElseThrow().layer();
+        var inputs = switch (kind) {
+            case "Pad" -> List.<TensorDescriptor>of();
+            case "ConvTranspose" -> List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 4)));
+            default -> layer.inputs();
+        };
+        var settings = switch (kind) {
+            case "ConvTranspose" -> Map.of("axis.0.stride", "1", "axis.0.dilation", "1", "axis.0.before", "0",
+                    "axis.0.after", "0", "axis.0.outputPadding", "0", "axis.0.outputSize", "4", "axis.0.kernel", "1",
+                    "outChannels", "2");
+            case "Pad" -> Map.of("before", "0,0", "after", "0,0");
+            default -> Map.<String, String>of();
+        };
+        var declaration = new ModelStructure(new LayerInfo("invalid-layer", kind, inputs,
+                layer.outputs(), List.of()), List.of(), settings);
+        var tree = kind.equals("CrossAttention") ? declaration : new ModelStructure(layer, List.of(declaration), Map.of());
+        var refusal = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(withHierarchy(saved, tree)));
+        assertTrue(refusal.getMessage().contains("invalid-layer"), refusal::getMessage);
+        String missing = switch (kind) {
+            case "Gather" -> "indices";
+            case "Pad" -> "declared input";
+            case "ConvTranspose" -> "padding mode";
+            default -> "key and value";
+        };
+        assertTrue(refusal.getMessage().contains(missing), refusal::getMessage);
+    }
+
+    @Test void refusesAnExponentialExpansionFromSeventeenSharedDeclarations() throws IOException {
+        var saved = archivedTone();
+        var layer = saved.program().structure().orElseThrow().layer();
+        var shared = new ModelStructure(layer, List.of(), Map.of());
+        for (int i = 1; i < 17; i++) shared = new ModelStructure(layer, List.of(shared, shared), Map.of());
+        var path = directory.resolve("shared-v22.synmodel");
+        Artifacts.save(path, withHierarchy(saved, shared));
+
+        var admitted = ArtifactMigration.load(path);
+        var failure = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(admitted));
+        assertTrue(failure.getMessage().contains("expanded layer limit"), failure::getMessage);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void refusesTheExpandedBodyOfNestedSharedRepeats(boolean recordConfiguration) throws IOException {
+        var saved = archivedTone();
+        var layer = saved.program().structure().orElseThrow().layer();
+        var repeat = new LayerInfo(layer.name(), "Repeat", layer.inputs(), layer.outputs(), layer.stateNames());
+        var attributes = recordConfiguration ? Map.of("configuration", "Repeat[count=300, sharing=shared]")
+                : Map.of("sharing", "shared", "count", "300");
+        var inner = new ModelStructure(repeat, List.of(new ModelStructure(layer, List.of(), Map.of())), attributes);
+        var outer = new ModelStructure(repeat, List.of(inner), attributes);
+
+        var refusal = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(withHierarchy(saved, outer)));
+        assertTrue(refusal.getMessage().contains("expanded layer limit"), refusal::getMessage);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void refusesMissingOutputChannelsInARecordedConvolution(boolean ranked) throws IOException {
+        var saved = archivedTone();
+        var layer = saved.program().structure().orElseThrow().layer();
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 4));
+        var output = new TensorDescriptor(DataType.FLOAT32, ranked ? Shape.of(4) : Shape.unranked());
+        var geometry = "TransposedConvolution[axes=[Axis[stride=1, dilation=1, before=0, after=0, "
+                + "outputPadding=0, outputSize=4, kernel=1]], padding=VALID, groups=1, bias=true]";
+        var child = new ModelStructure(new LayerInfo("invalid-convolution", "ConvTranspose", List.of(input),
+                List.of(output), List.of()), List.of(), Map.of("configuration", geometry));
+        var hierarchy = new ModelStructure(layer, List.of(child), Map.of());
+        var refusal = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(withHierarchy(saved, hierarchy)));
+        assertTrue(refusal.getMessage().contains("invalid-convolution needs a channel axis on its output"), refusal::getMessage);
+    }
+
+    @Test void returnsCheckedRefusalWhenAPublicAliasExceedsTheReceiptEncodingBudget() throws IOException {
+        var saved = archivedTone();
+        var defaults = ArtifactLimits.defaults();
+        int aliasBytes = defaults.maxStringBytes() + 1;
+        var wide = new ArtifactLimits(defaults.maxFileBytes(), defaults.maxObjects(), defaults.maxCollectionElements(),
+                aliasBytes, defaults.maxTotalStringBytes(), defaults.maxDepth(), defaults.maxRank(), defaults.stateLimits());
+        var named = new ModelArtifact(saved.program().withPortNames(List.of("x".repeat(aliasBytes)),
+                saved.program().outputNames()), saved.state());
+        var file = directory.resolve("large-alias-v22.synmodel");
+        try (var out = Files.newOutputStream(file)) {
+            Artifacts.writeTo(out, named, wide);
+        }
+        try (var in = Files.newInputStream(file)) {
+            var admitted = ArtifactMigration.readFrom(in, Files.size(file), wide);
+            var refusal = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(admitted));
+            assertTrue(refusal.getMessage().contains("string"), refusal::getMessage);
+        }
+    }
+
+    @Test void reportsAnOutOfBoundsAxisAsInvalidLegacyInput() throws IOException {
+        var saved = archivedTone();
+        var layer = saved.program().structure().orElseThrow().layer();
+        var select = new ModelStructure(new LayerInfo("invalid-select", "Select", layer.inputs(), layer.outputs(), List.of()),
+                List.of(), Map.of("axis", Integer.toString(layer.inputs().getFirst().shape().rank()), "index", "0"));
+        var hierarchy = new ModelStructure(layer, List.of(select), Map.of());
+
+        var refusal = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(withHierarchy(saved, hierarchy)));
+        assertInstanceOf(IndexOutOfBoundsException.class, refusal.getCause());
+    }
+
+    @Test void refusesScanCountsThatExceedTheRecordedInputs() throws IOException {
+        var saved = archivedTone();
+        var program = saved.program();
+        var layer = program.structure().orElseThrow().layer();
+        var identity = new ModelStructure(new LayerInfo(layer.name() + "/step/body", "Sequential", layer.inputs(),
+                layer.inputs(), List.of()), List.of(), Map.of("exactInput", "true"));
+        var scan = new ModelStructure(new LayerInfo(layer.name(), "Scan", layer.inputs(), layer.outputs(), List.of()),
+                List.of(identity), Map.of("carryCount", "0", "sequenceCount", "2"));
+        var refusal = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(withHierarchy(saved, scan)));
+        assertTrue(refusal.getMessage().contains("Scan carry and sequence counts"), refusal::getMessage);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {2, 3})
+    void resizesBothPortsOfANestedWiredBoundaryWhenOneIsPublished(int inputWidth) throws IOException {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, inputWidth));
+        var child = Model.builder().inputExact(input).named("projection").linear(2).build();
+        var inner = wired("inner", input, child, "projection", List.of(new WiredPlan.Port(0, 0), new WiredPlan.Port(0, 0)));
+        var outer = wired("outer", input, inner, "inner", List.of(new WiredPlan.Port(0, 1)));
+        var revision = ModelRevision.open(ModelPreparation.inference(outer, outer.initialState()));
+        var projection = revision.definition().children().getFirst().children().getFirst().useId().orElseThrow();
+
+        assertTrue(revision.isTerminalLinear(projection));
+        var edited = revision.withLinearHead(projection, 4, 17).build(true).artifact();
+        var output = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4));
+        assertEquals(List.of(new ValueType.Tensor(output)), edited.program().outputTypes());
+        assertEquals(List.of(output, output),
+                edited.program().source().orElseThrow().structure().children().getFirst().layer().outputs());
+
+        var path = directory.resolve("resized-nested-wired.synmodel");
+        Artifacts.save(path, revision.withLinearWidth(projection, 4).build(true).artifact());
+        var reopened = Artifacts.load(path);
+        var scope = reopened.program().source().orElseThrow().structure().children().getFirst();
+        assertEquals(List.of(input), scope.layer().inputs());
+        assertEquals(List.of(output, output), scope.layer().outputs());
+        assertEquals(List.of(new ValueType.Tensor(input)), reopened.program().inputTypes());
+        assertEquals(List.of(new ValueType.Tensor(output)), reopened.program().outputTypes());
+        assertEquals(Optional.of(projection), scope.children().getFirst().useId());
+    }
+
+    private static ModelArtifact withHierarchy(ModelArtifact saved, ModelStructure structure) {
+        var program = saved.program();
+        var modified = new ModelProgram(program.tensorInference(), program.training(), program.dimensions(),
+                program.evaluation(), Optional.of(structure), program.portNames(), program.metadata(),
+                program.inputDefaults(), program.annotations(), program.structuredInference(), program.statefulTraining());
+        return new ModelArtifact(modified, saved.state(), saved.storedValues());
+    }
+
+    private static Model wired(String name, TensorDescriptor input, Model child, String blockName,
+                               List<WiredPlan.Port> outputs) {
+        var state = new LayerState(PrecisionPolicy.FLOAT32);
+        state.add(child);
+        var block = new WiredPlan.Block(blockName, child, List.of(new WiredPlan.Port(-1, 0)));
+        return state.model(List.of(input), new WiredPlan(name, List.of(block), outputs, state));
+    }
+
+    private ModelArtifact archivedTone() throws IOException {
+        var path = directory.resolve("tone-v22.synmodel");
+        try (var fixture = getClass().getResourceAsStream("/legacy/tone-classifier-v22.synmodel")) {
+            assertNotNull(fixture);
+            Files.copy(fixture, path);
+        }
+        return ArtifactMigration.load(path);
+    }
+}
