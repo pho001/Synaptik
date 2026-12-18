@@ -10,6 +10,8 @@ import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
+import io.github.pho001.synaptik.nn.layers.control.Merging;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentOptions;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
@@ -506,6 +508,51 @@ class ModelSourceTest {
     }
 
     @Test
+    void inspectionFollowsSourceWhenInitializersAndOptimizerOrderChange() {
+        var matrix = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2));
+        var model = Model.builder().inputExact(matrix).named("projection").linear(2).build();
+        var original = model.source().orElseThrow();
+        var order = model.trainableParameters().reversed();
+        var revised = model.withInitialization("projection/weight", (entry, seed) -> {
+            throw new AssertionError("Inspection must not initialize a revised slot");
+        }, 42).withTrainableParameters(order);
+        var source = revised.source().orElseThrow();
+
+        assertSame(original.structure(), model.structure());
+        assertSame(source.structure(), revised.structure());
+        assertSame(source.structure(), revised.summary().structure());
+        assertNotEquals(use(original, "projection").attributes(), use(source, "projection").attributes());
+        assertEquals(order, source.trainableParameters());
+        assertEquals(model.layers(), revised.layers());
+        assertSame(original.computation(), source.computation());
+
+        var reopened = Model.fromSource(source, model.initialState());
+        assertSame(source.structure(), reopened.structure());
+        assertEquals(order, reopened.trainableParameters());
+        assertEquals(revised.layers(), reopened.layers());
+    }
+
+    @Test
+    void reopeningNativeMergeAndRepeatRetainsFlatSummarySemantics() {
+        var matrix = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 2));
+        var projection = Model.builder().inputExact(matrix).named("projection").linear(2).build();
+        var merged = Merging.add("sum", List.of(new Merging.Branch("left", projection),
+                new Merging.Branch("right", projection)));
+        var reopened = Model.fromSource(merged.source().orElseThrow(), merged.initialState());
+        assertEquals(List.of("sum/left/projection", "sum/right/projection", "sum/merge"),
+                reopened.layers().stream().map(LayerInfo::name).toList());
+        assertEquals(merged.layers(), reopened.layers());
+        assertEquals(List.of(6L, 0L, 0L),
+                reopened.summary().rows().stream().map(ModelSummary.Row::parameterCount).toList());
+
+        var repeated = ControlFlow.repeat("repeat", 2, merged);
+        var reopenedRepeat = Model.fromSource(repeated.source().orElseThrow(), repeated.initialState());
+        assertEquals(repeated.layers(), reopenedRepeat.layers());
+        assertEquals(List.of(reopenedRepeat.structure().layer()), reopenedRepeat.layers());
+        assertEquals(List.of(6L), reopenedRepeat.summary().rows().stream().map(ModelSummary.Row::parameterCount).toList());
+    }
+
+    @Test
     void anEarlierOpaqueReferenceDoesNotOwnAnImportedDropoutSlot() {
         var dropout = Model.builder().inputExact(VECTOR).seed(41).named("drop").dropout(0).build();
         var rng = dropout.stateInputs().get("drop/rng");
@@ -637,14 +684,15 @@ class ModelSourceTest {
     }
 
     @Test
-    void inspectionLabelsDoNotAffectOpaqueCapture() {
-        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), new StateSchema(List.of()), Map.of(),
-                (inputs, state, mode) -> ForwardResult.of(List.of(inputs.getFirst().neg())));
-        var labeled = new LayerInfo("labeled", "Negate", List.of(VECTOR), List.of(VECTOR), List.of());
-        var inspected = child.withInspection(List.of(labeled), new ModelStructure(labeled, List.of(), Map.of()));
-        var model = Model.builder().inputExact(VECTOR).then("custom", inspected).named("skip").identity().build();
+    void detachedDeclarationLabelsDoNotAffectOpaqueCapture() {
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), new StateSchema(List.of()), Map.of(), Map.of(),
+                (inputs, state, mode) -> ForwardResult.of(List.of(inputs.getFirst().neg())), boundary ->
+                        new ModelStructure(new LayerInfo("labeled", "Negate", boundary.inputs(), boundary.outputs(),
+                                boundary.stateNames()), List.of(), Map.of()));
+        var model = Model.builder().inputExact(VECTOR).then("custom", child).named("skip").identity().build();
         var source = model.source().orElseThrow();
         assertEquals("Opaque", use(source, "custom").layer().kind());
+        assertSame(source.structure(), model.structure());
         assertEquals(List.of(use(source, "custom").anchor().orElseThrow().result()), producer(source, "skip").inputs());
         var input = Tensor.input(VECTOR);
         var output = model.forward(input).provenance().orElseThrow().producer();

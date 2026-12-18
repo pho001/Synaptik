@@ -16,8 +16,15 @@ final class LayerDiagrams {
 
     static boolean terminal(ModelStructure block) {
         var layer = block.layer();
-        return (block.children().isEmpty() || block.attributes().containsKey("blockBoundary"))
+        return (block.attributes().containsKey("blockBoundary") || block.children().stream().allMatch(LayerDiagrams::boundaryPort))
                 && (StandardLayerDiagrams.supports(block) || supported(layer.kind(), layer.inputs(), layer.outputs()));
+    }
+
+    private static boolean boundaryPort(ModelStructure node) {
+        return switch (node.layer().kind()) {
+            case "ScopeInput", "ScopeOutput" -> true;
+            default -> false;
+        };
     }
 
     static boolean supports(ModelStructure block) {

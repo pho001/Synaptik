@@ -8,8 +8,10 @@ import io.github.pho001.synaptik.nn.initialization.StateInitializer;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.nn.model.ModelSummary;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -176,6 +178,40 @@ class MergingTest {
         assertNotEquals(sharedSlot.ownerId(), source.stateSlots().get(ownBias).ownerId());
         assertEquals(List.of(ownBias, shared), merged.parameters());
         assertEquals(List.of(ownBias), merged.trainableParameters());
+    }
+
+    @Test void opaqueSequentialLabelPreservesTheDeclaredMergeRowAndSharedStateAccounting() {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
+        var gain = Tensor.input(input);
+        var child = Model.define(PrecisionPolicy.FLOAT32, List.of(input),
+                new StateSchema(List.of(new StateEntry("gain", StateRole.PARAMETER, input))),
+                Map.of("gain", gain), Map.of("gain", new Model.Initialization(Initializers.ones(), 0)),
+                (values, state, mode) -> ForwardResult.of(values.getFirst().mul(state.get("gain"))),
+                boundary -> new ModelStructure(
+                        new LayerInfo("fused", "Sequential", boundary.inputs(), boundary.outputs(), boundary.stateNames()),
+                        List.of(new ModelStructure(new LayerInfo("detail", "Multiply",
+                                boundary.inputs(), boundary.outputs(), List.of()), List.of(), Map.of())), Map.of()));
+        var merged = Merging.add("sum", List.of(new Merging.Branch("first", child), new Merging.Branch("again", child)));
+        var reopened = Model.fromSource(merged.source().orElseThrow(), merged.initialState());
+
+        assertEquals(List.of("sum/first/fused", "sum/again/fused", "sum/merge"),
+                merged.layers().stream().map(LayerInfo::name).toList());
+        assertEquals(List.of("Sequential", "Sequential", "ADD"), merged.layers().stream().map(LayerInfo::kind).toList());
+        assertEquals(List.of("sum/first", "sum/again", "sum/merge"),
+                reopened.layers().stream().map(LayerInfo::name).toList());
+        assertEquals(List.of("Opaque", "Opaque", "ADD"), reopened.layers().stream().map(LayerInfo::kind).toList());
+
+        var shared = List.of("sum/first/gain");
+        for (var model : List.of(merged, reopened)) {
+            var summary = model.summary();
+            assertEquals(List.of(shared, shared, List.of()), model.layers().stream().map(LayerInfo::stateNames).toList());
+            assertEquals(List.of(2L, 0L, 0L), summary.rows().stream().map(ModelSummary.Row::parameterCount).toList());
+            assertEquals(List.of(8L, 0L, 0L), summary.rows().stream().map(ModelSummary.Row::parameterBytes).toList());
+            assertEquals(List.of(8L, 0L, 0L), summary.rows().stream().map(ModelSummary.Row::stateBytes).toList());
+            assertEquals(2, summary.parameterCount());
+            assertEquals(8, summary.parameterBytes());
+            assertEquals(8, summary.stateBytes());
+        }
     }
 
     @ParameterizedTest

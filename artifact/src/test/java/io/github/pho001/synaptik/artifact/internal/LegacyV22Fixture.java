@@ -2,11 +2,13 @@ package io.github.pho001.synaptik.artifact.internal;
 
 import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
-import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.StoredValue;
 import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -16,6 +18,7 @@ import java.nio.file.Path;
 import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -23,13 +26,10 @@ import java.util.Optional;
 public final class LegacyV22Fixture {
     private LegacyV22Fixture() {}
 
-    public static void save(Path path, Model model) throws IOException {
-        var captured = ModelPreparation.inference(model, model.initialState());
-        var program = captured.program();
-        if (program.source().isPresent()) throw new IllegalArgumentException("Expected a historical Java-only model");
-        var historical = new ModelProgram(program.inference(), program.training(), program.dimensions(),
-                program.evaluation(), Optional.of(model.structure()));
-        save(path, new ModelArtifact(historical, captured.state()));
+    public static ModelStructure historicalSequence(Model model, List<ModelStructure> children, Map<String, String> attributes) {
+        var boundary = new LayerInfo("model", "Sequential", model.inputDescriptors(), model.outputDescriptors(),
+                model.schema().entries().stream().map(StateEntry::name).toList());
+        return new ModelStructure(boundary, children, attributes);
     }
 
     public static void save(Path path, ModelArtifact artifact) throws IOException {

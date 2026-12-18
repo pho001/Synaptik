@@ -10,9 +10,9 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Immutable, ordered frontend hierarchy, not an inferred execution graph.
+ * Immutable, ordered description of named model uses, not a second execution graph.
  * In an authored source, supported uses refer to graph values through anchors.
- * Opaque custom definitions remain leaves; legacy attributes describe explicitly declared structure.
+ * A custom Java definition may supply a detached description without claiming executable edges.
  *
  * <p>Copies ordered children and descriptive attributes; no execution edges are inferred for custom leaves.</p>
  *
@@ -20,9 +20,9 @@ import java.util.UUID;
  * @param layer captured layer boundary metadata; inspection never invokes the symbolic definition
  * @param children ordered declared child inspection nodes; opaque custom definitions need not expose internal operation edges
  * @param attributes descriptive string configuration metadata, not inferred executable wiring or runtime values
- * @param useId stable identity of an authored use or organizational group, absent for legacy inspection
+ * @param useId stable identity of an authored use or organizational group, absent on a detached description
  * @param stateUses local authored roles mapped to canonical state slots
- * @param anchor authored result, absent for organizational groups and unmigrated uses
+ * @param anchor authored result, absent for organizational groups and detached descriptions
  */
 public record ModelStructure(LayerInfo layer, List<ModelStructure> children, Map<String, String> attributes,
                              Optional<UUID> useId, List<StateUse> stateUses, Optional<Anchor> anchor) {
@@ -43,7 +43,7 @@ public record ModelStructure(LayerInfo layer, List<ModelStructure> children, Map
     }
 
     /**
-     * Creates a legacy inspection node with no authored graph references.
+     * Creates a detached description with no authored graph references.
      * @param layer declared layer boundary
      * @param children ordered child inspection nodes
      * @param attributes descriptive configuration metadata

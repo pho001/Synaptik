@@ -717,6 +717,7 @@ public final class NotebookEditor implements WorkbenchDocument {
                     case Figure.FileOutput output -> output.title();
                     case PoleZero ignored -> "Pole–zero";
                     case Network ignored -> "Network";
+                    case Figure.AuthoredNetwork ignored -> "Network";
                     case Spectrogram ignored -> "Spectrogram";
                     case Heatmap ignored -> "Heatmap";
                     case Audio audio -> audio.title();

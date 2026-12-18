@@ -4724,7 +4724,6 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#hasReconnect
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#inputRole(io.github.pho001.synaptik.nn.model.ModelStructure,int):java.lang.String public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#inputs(io.github.pho001.synaptik.nn.model.ModelStructure):java.util.List<io.github.pho001.synaptik.graph.ir.ValueId> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPorts#producer(io.github.pho001.synaptik.graph.ir.ValueId):io.github.pho001.synaptik.graph.ir.GraphNode public
-APPLICATION METHOD io.github.pho001.synaptik.nn.model.AuthoredPositions#capture(io.github.pho001.synaptik.nn.model.Model,boolean,boolean,io.github.pho001.synaptik.nn.initialization.InitializationOptions):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.BranchBuilder#add():io.github.pho001.synaptik.nn.model.ModelBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.BranchBuilder#branch(java.lang.String,io.github.pho001.synaptik.nn.model.Model):io.github.pho001.synaptik.nn.model.BranchBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.BranchBuilder#branch(java.lang.String,java.util.function.Consumer<io.github.pho001.synaptik.nn.model.ModelBuilder>):io.github.pho001.synaptik.nn.model.BranchBuilder public
@@ -4753,6 +4752,7 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#builder():io.github.
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#define(io.github.pho001.synaptik.nn.PrecisionPolicy,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.nn.model.Model.Definition):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#define(io.github.pho001.synaptik.nn.PrecisionPolicy,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.nn.model.Model.Definition):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#define(io.github.pho001.synaptik.nn.PrecisionPolicy,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,io.github.pho001.synaptik.nn.model.Model.Initialization>,io.github.pho001.synaptik.nn.model.Model.Definition):io.github.pho001.synaptik.nn.model.Model public static
+APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#define(io.github.pho001.synaptik.nn.PrecisionPolicy,java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,io.github.pho001.synaptik.nn.model.Model.Initialization>,io.github.pho001.synaptik.nn.model.Model.Definition,java.util.function.Function<io.github.pho001.synaptik.nn.model.LayerInfo,io.github.pho001.synaptik.nn.model.ModelStructure>):io.github.pho001.synaptik.nn.model.Model public static
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#forward(io.github.pho001.synaptik.tensor.Tensor):io.github.pho001.synaptik.tensor.Tensor public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#forward(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.nn.model.ForwardMode):io.github.pho001.synaptik.nn.model.ForwardResult public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#forward(java.util.List<io.github.pho001.synaptik.tensor.Tensor>):java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
@@ -4777,7 +4777,6 @@ APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#summary():io.github.
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#then(java.util.function.UnaryOperator<io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.nn.model.Model public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#trainableParameters():java.util.List<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#withInitialization(java.lang.String,io.github.pho001.synaptik.nn.initialization.StateInitializer,long):io.github.pho001.synaptik.nn.model.Model public
-APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#withInspection(java.util.List<io.github.pho001.synaptik.nn.model.LayerInfo>,io.github.pho001.synaptik.nn.model.ModelStructure):io.github.pho001.synaptik.nn.model.Model public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model#withTrainableParameters(java.util.List<java.lang.String>):io.github.pho001.synaptik.nn.model.Model public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.DataInput#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.nn.model.Model.DataInput#graphInputIndex():int public
@@ -8719,7 +8718,6 @@ APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.TransformerEnco
 APPLICATION TYPE io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization final public enum extends java.lang.Enum<io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization>
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.AuthoredLinear final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.AuthoredPorts final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.nn.model.AuthoredPositions final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.BranchBuilder final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.ForwardMode final public enum extends java.lang.Enum<io.github.pho001.synaptik.nn.model.ForwardMode>
 APPLICATION TYPE io.github.pho001.synaptik.nn.model.ForwardResult final public record extends java.lang.Record

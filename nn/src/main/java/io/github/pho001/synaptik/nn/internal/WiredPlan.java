@@ -16,7 +16,7 @@ import java.util.Objects;
 
 /** An ordered fan-in declaration shared by Java forwarding and authored capture. */
 public record WiredPlan(String name, List<WiredPlan.Block> blocks, List<WiredPlan.Port> outputs, LayerState state)
-        implements Model.Definition {
+        implements DeclaredPlan {
     /** A root input (-1) or an output of a preceding zero-based block. */
     public record Port(int blockIndex, int outputIndex) {
         public Port {
@@ -132,13 +132,20 @@ public record WiredPlan(String name, List<WiredPlan.Block> blocks, List<WiredPla
         return new ForwardResult(publications(inputs, values), updates);
     }
 
-    public Model inspect(Model model) {
+    @Override public ModelStructure declaration(LayerInfo boundary) {
         var children = blocks.stream()
                 .map(block -> block.scope(block.model().structure().rebase("", state.names(block.model()))))
                 .toList();
-        var root = new LayerInfo(name, "Wired", model.inputDescriptors(), model.outputDescriptors(),
-                model.schema().entries().stream().map(StateEntry::name).toList());
-        return model.withInspection(children.stream().map(ModelStructure::layer).toList(),
-                new ModelStructure(root, children, Map.of()));
+        var root = new LayerInfo(name, "Wired", boundary.inputs(), boundary.outputs(), boundary.stateNames());
+        return new ModelStructure(root, children, Map.of());
+    }
+
+    @Override public ModelStructure fallbackDeclaration(ModelStructure boundary, Presentation presentation) {
+        var children = new ArrayList<ModelStructure>(blocks.size());
+        for (int i = 0; i < blocks.size(); i++) {
+            // Resolve the scoped root using its real anchors before projecting a Java-only view.
+            children.add(presentation.describe(blocks.get(i).model(), boundary.children().get(i)));
+        }
+        return new ModelStructure(boundary.layer(), children, boundary.attributes());
     }
 }

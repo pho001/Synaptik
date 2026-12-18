@@ -2,9 +2,8 @@ package io.github.pho001.synaptik.nn.layers.transformer;
 
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
-import io.github.pho001.synaptik.nn.internal.LayerBlockPlan;
 import io.github.pho001.synaptik.nn.internal.LayerState;
-import io.github.pho001.synaptik.nn.model.AuthoredPositions;
+import io.github.pho001.synaptik.nn.internal.PositionPlan;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -73,7 +72,9 @@ public final class Positions {
                 Objects.requireNonNull(options.weights().forFans(channels, maxLength), "position initializer"), options.seed());
         Shape bt = Shape.ofDimensions(input.shape().dimension(0), input.shape().dimension(1));
         List<TensorDescriptor> inputs = signature(input, bt, explicitPositions, paddingMask);
-        var model = layer.model(inputs, (actual, state, mode) -> {
+        return layer.model(inputs, new PositionPlan(name, "LearnedPositions", Map.of(
+                "maxLength", Long.toString(maxLength), "explicitPositions", Boolean.toString(explicitPositions),
+                "mask", Boolean.toString(paddingMask)), explicitPositions, paddingMask, options, (actual, state, mode) -> {
             Tensor x = layer.prepare(actual.getFirst());
             Tensor positions = explicitPositions ? actual.get(1) : Tensor.iota(bt, 1, DataType.INT64);
             Tensor valid = paddingMask ? actual.getLast() : null;
@@ -85,10 +86,7 @@ public final class Positions {
             Tensor output = x.add(embedding);
             if (valid != null) output = Tensor.where(valid.expandDims(-1), output, zero(output));
             return ForwardResult.of(output);
-        });
-        var declared = LayerBlockPlan.inspect(model, name, "LearnedPositions", Map.of("maxLength", Long.toString(maxLength),
-                "explicitPositions", Boolean.toString(explicitPositions), "mask", Boolean.toString(paddingMask)));
-        return AuthoredPositions.capture(declared, explicitPositions, paddingMask, options);
+        }));
     }
 
     /**
@@ -126,7 +124,9 @@ public final class Positions {
         requireFloating(input, 4);
         LayerState layer = new LayerState(Objects.requireNonNull(policy, "policy"));
         Shape bt = Shape.ofDimensions(input.shape().dimension(0), input.shape().dimension(2));
-        var model = layer.model(signature(input, bt, explicitPositions, paddingMask), (actual, state, mode) -> {
+        return layer.model(signature(input, bt, explicitPositions, paddingMask), new PositionPlan(name, "RotaryPositions",
+                Map.of("base", Double.toString(base), "explicitPositions", Boolean.toString(explicitPositions),
+                        "mask", Boolean.toString(paddingMask)), explicitPositions, paddingMask, null, (actual, state, mode) -> {
             Tensor x = layer.prepare(actual.getFirst());
             Tensor positions = explicitPositions ? actual.get(1) : Tensor.iota(bt, 1, DataType.INT64);
             Tensor valid = paddingMask ? actual.getLast() : null;
@@ -138,10 +138,7 @@ public final class Positions {
             Tensor output = TransformerOps.rotary(x, positions, base);
             if (valid != null) output = Tensor.where(mask, output, zero(output));
             return ForwardResult.of(output);
-        });
-        var declared = LayerBlockPlan.inspect(model, name, "RotaryPositions", Map.of("base", Double.toString(base),
-                "explicitPositions", Boolean.toString(explicitPositions), "mask", Boolean.toString(paddingMask)));
-        return AuthoredPositions.capture(declared, explicitPositions, paddingMask, null);
+        }));
     }
 
     private static List<TensorDescriptor> signature(TensorDescriptor input, Shape bt,

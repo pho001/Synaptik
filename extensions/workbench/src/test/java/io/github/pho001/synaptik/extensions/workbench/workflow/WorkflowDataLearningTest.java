@@ -30,6 +30,7 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.layers.TensorBlocks;
+import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
@@ -255,8 +256,20 @@ class WorkflowDataLearningTest {
                 Map.of("width", "8", "heads", "2", "layers", "1", "feedForward", "16"));
         graph.connect(corpus.id(), "table", batches.id(), 0);
         graph.connect(batches.id(), "train", builder.id(), 0);
+        var diagram = graph.add(WorkflowCatalog.MODEL_DIAGRAM, 0, 0);
+        graph.connect(builder.id(), "model", diagram.id(), 0);
         var initialized = evaluateWithoutDevice(graph, temp, Map.of());
-        assertNull(initialized.get(builder.id()).error());
+        for (var block : List.of(builder, diagram)) {
+            var result = initialized.get(block.id());
+            assertNull(result.error());
+            var authored = assertInstanceOf(Figure.AuthoredNetwork.class, result.figures().getFirst()).source();
+            var valid = authored.inputs().stream().filter(port -> port.name().equals("valid")).findFirst().orElseThrow();
+            var mask = authored.graph().inputs().get(valid.graphInputIndex());
+            var decoder = authored.structure().children().stream().filter(use -> use.layer().name().equals("decoder1"))
+                    .findFirst().orElseThrow();
+            assertEquals(mask, new AuthoredPorts(authored.graph()).inputs(decoder).getLast());
+        }
+        graph.remove(diagram.id());
         Artifacts.save(temp.resolve("characters.synmodel"), WorkflowModels.model(initialized.get(builder.id()).value()).model());
         graph.remove(builder.id());
         var model = graph.add(WorkflowCatalog.LOAD_MODEL, 0, 0).withFile("characters.synmodel");
@@ -368,8 +381,10 @@ class WorkflowDataLearningTest {
             var outputs = WorkflowRun.evaluate(graph.snapshot(), temp, Map.of(input.id(), result.get("testBatch").atOutput("features")));
             outputs.forEach((id, node) -> assertNull(node.error(), () -> id + ": " + node.error()));
             assertArrayEquals(predictions.toFloatArray(), WorkflowModels.tensor(outputs.get(infer.id()).value()).toFloatArray(), 1e-5f);
-            var diagram = assertInstanceOf(Figure.Network.class, outputs.get(load.id()).figures().getFirst());
-            assertTrue(ModelFixtures.hasDiagramNodes(diagram.structure()));
+            var figure = outputs.get(load.id()).figures().getFirst();
+            var structure = path.equals(nativeModel) ? assertInstanceOf(Figure.AuthoredNetwork.class, figure).source().structure()
+                    : assertInstanceOf(Figure.Network.class, figure).structure();
+            assertTrue(ModelFixtures.hasDiagramNodes(structure));
         }
     }
 
@@ -1474,7 +1489,7 @@ class WorkflowDataLearningTest {
         assertEquals(Shape.of(1, 3, 32, 32), WorkflowModels.tensor(result.get("prepare").output("value2")).descriptor().shape());
         assertEquals(Shape.of(1, 32, 32, 3), WorkflowModels.tensor(result.get("inspect").value()).descriptor().shape());
         assertEquals(Shape.of(1, 3), WorkflowModels.tensor(result.get("infer").value()).descriptor().shape());
-        assertInstanceOf(Figure.Network.class, result.get("diagram").figures().getFirst());
+        assertInstanceOf(Figure.AuthoredNetwork.class, result.get("diagram").figures().getFirst());
         var detections = (Figure.ValuesTable) result.get("nms").figures().getFirst();
         assertEquals(List.of("1", "3"), detections.rows().stream().map(row -> row.get(1)).toList());
         var image = temp.resolve("annotated.png");

@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.nn.model;
 
+import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
@@ -12,8 +13,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -41,26 +45,32 @@ class ModelStructureTest {
     }
 
     @Test
-    void inspectionAndConfigurationCopiesNeverExecuteDefinitionsOrInitializers() {
-        Fixture fixture = fixture();
+    void constructionAndInspectionNeverRepeatInferenceOrInitializeState() {
+        var declarations = new AtomicInteger();
+        Fixture fixture = fixture(boundary -> {
+            declarations.incrementAndGet();
+            assertEquals(layer("model", "Custom", List.of("weight")), boundary);
+            var labeled = new LayerInfo("fused", "CustomBlock", boundary.inputs(), boundary.outputs(), boundary.stateNames());
+            return new ModelStructure(labeled, List.of(new ModelStructure(boundary, List.of(), Map.of())),
+                    Map.of("description", "identity computation"));
+        });
         Model original = fixture.model();
+        ModelStructure tree = original.structure();
         fixture.forbidForward().set(true);
-        LayerInfo boundary = layer("repeat", "Repeat", List.of("weight"));
-        ModelStructure tree = new ModelStructure(boundary, List.of(original.structure()), Map.of("count", "3"));
-        Model inspected = original.withInspection(List.of(boundary), tree);
-        Model configured = inspected.withInitialization("weight", (entry, seed) -> {
+        Model configured = original.withInitialization("weight", (entry, seed) -> {
             throw new AssertionError("Inspection must not initialize state");
         }, 23).withTrainableParameters(List.of());
         assertEquals(1, fixture.calls().get());
-        assertSame(tree, inspected.structure());
+        assertEquals(1, declarations.get());
+        assertEquals("fused", original.layers().getFirst().name());
+        assertTrue(original.source().isEmpty());
         assertSame(tree, configured.structure());
         assertSame(original.schema(), configured.schema());
         assertSame(original.stateInputs(), configured.stateInputs());
         assertSame(original.stateInputs().get("weight"), configured.stateInputs().get("weight"));
         assertSame(original.precision(), configured.precision());
-        assertSame(original.initializations().get("weight"), inspected.initializations().get("weight"));
+        assertEquals(17, original.initializations().get("weight").seed());
         assertEquals(23, configured.initializations().get("weight").seed());
-        assertEquals(List.of("weight"), inspected.trainableParameters());
         assertTrue(configured.trainableParameters().isEmpty());
         assertEquals(List.of("weight"), original.trainableParameters());
         assertSame(tree, configured.summary().structure());
@@ -74,30 +84,26 @@ class ModelStructureTest {
     }
 
     @Test
-    void structureAndFlatRowsSnapshotCallerCollections() {
-        Fixture fixture = fixture();
-        LayerInfo boundary = layer("scope", "Repeat", List.of("weight"));
-        var children = new ArrayList<>(List.of(fixture.model().structure()));
-        var attributes = new LinkedHashMap<>(Map.of("count", "2"));
-        ModelStructure tree = new ModelStructure(boundary, children, attributes);
-        var rows = new ArrayList<>(List.of(boundary));
-        fixture.forbidForward().set(true);
-        Model inspected = fixture.model().withInspection(rows, tree);
+    void customDeclarationSnapshotsCallerCollections() {
+        LayerInfo boundary = layer("scope", "CustomBlock", List.of("weight"));
+        var child = new ModelStructure(layer("detail", "Custom", List.of("weight")), List.of(), Map.of());
+        var children = new ArrayList<>(List.of(child));
+        var attributes = new LinkedHashMap<>(Map.of("description", "original"));
+        var model = fixture(ignored -> new ModelStructure(boundary, children, attributes)).model();
         children.clear();
-        attributes.put("count", "99");
-        rows.clear();
-        assertEquals(List.of(fixture.model().structure()), tree.children());
-        assertEquals(Map.of("count", "2"), tree.attributes());
-        assertEquals(List.of(boundary), inspected.layers());
+        attributes.put("description", "replacement");
+        var tree = model.structure();
+        assertEquals(List.of(child), tree.children());
+        assertEquals(Map.of("description", "original"), tree.attributes());
+        assertEquals(List.of(boundary), model.layers());
         assertThrows(UnsupportedOperationException.class, () -> tree.children().clear());
         assertThrows(UnsupportedOperationException.class, () -> tree.attributes().clear());
-        assertThrows(UnsupportedOperationException.class, () -> inspected.layers().clear());
+        assertThrows(UnsupportedOperationException.class, () -> model.layers().clear());
         assertThrows(NullPointerException.class, () -> new ModelStructure(null, List.of(), Map.of()));
     }
 
     @Test
-    void rebasingRecursesAndSharedUsesKeepOneCanonicalStateCount() {
-        Fixture fixture = fixture();
+    void rebasingRecursesAndCustomSummaryCountsCanonicalStateOnce() {
         ModelStructure first = new ModelStructure(layer("first", "Custom", List.of("firstWeight")),
                 List.of(new ModelStructure(layer("first/detail", "Custom", List.of("firstWeight")),
                         List.of(), Map.of("source", "firstWeight"))), Map.of());
@@ -116,14 +122,10 @@ class ModelStructureTest {
         assertEquals(Map.of("source", "firstWeight"), detail.attributes());
         assertEquals(Map.of("sharing", "shared"), rebound.attributes());
         assertEquals(List.of("firstWeight"), original.children().getFirst().layer().stateNames());
-        fixture.forbidForward().set(true);
-        Model inspected = fixture.model().withInspection(rebound.children().stream()
-                .map(ModelStructure::layer).toList(), rebound);
-        assertSame(fixture.model().stateInputs().get("weight"), inspected.stateInputs().get("weight"));
-        ModelSummary summary = inspected.summary();
+        ModelSummary summary = fixture(ignored -> rebound).model().summary();
         assertEquals(2, summary.parameterCount());
         assertEquals(8, summary.stateBytes());
-        assertEquals(List.of(2L, 0L), summary.rows().stream().map(ModelSummary.Row::parameterCount).toList());
+        assertEquals(List.of(2L), summary.rows().stream().map(ModelSummary.Row::parameterCount).toList());
         assertThrows(IllegalArgumentException.class, () -> original.rebase("scope/", Map.of("firstWeight", "weight")));
         ModelStructure missingInChild = new ModelStructure(layer("outer", "Custom", List.of()),
                 List.of(first), Map.of());
@@ -131,43 +133,40 @@ class ModelStructureTest {
     }
 
     @Test
-    void inspectionRejectsUnknownStateReferencesAndMismatchedRootBoundariesWithoutForward() {
-        Fixture fixture = fixture();
-        Model model = fixture.model();
-        fixture.forbidForward().set(true);
-        LayerInfo valid = layer("scope", "Repeat", List.of("weight"));
-        LayerInfo unknown = layer("unknown", "Custom", List.of("missing"));
-        ModelStructure validTree = new ModelStructure(valid, List.of(), Map.of());
-        assertThrows(IllegalArgumentException.class, () -> model.withInspection(List.of(unknown), validTree));
-        assertThrows(IllegalArgumentException.class, () -> model.withInspection(List.of(valid),
-                new ModelStructure(unknown, List.of(), Map.of())));
-        assertThrows(IllegalArgumentException.class, () -> model.withInspection(List.of(valid),
-                new ModelStructure(valid, List.of(new ModelStructure(unknown, List.of(), Map.of())), Map.of())));
+    void declarationsRejectUnknownStateMismatchedRootBoundariesAndAuthoredAnchors() {
+        LayerInfo valid = layer("scope", "Custom", List.of("weight"));
+        var unknown = new ModelStructure(layer("unknown", "Custom", List.of("missing")), List.of(), Map.of());
+        assertThrows(IllegalArgumentException.class, () -> fixture(ignored -> unknown));
+        assertThrows(IllegalArgumentException.class, () -> fixture(ignored ->
+                new ModelStructure(valid, List.of(unknown), Map.of())));
+        var anchored = new ModelStructure(valid, List.of(), Map.of(), Optional.of(UUID.randomUUID()), List.of(),
+                Optional.of(new ModelStructure.Anchor(List.of(), new ValueId(0))));
+        assertThrows(IllegalArgumentException.class, () -> fixture(ignored ->
+                new ModelStructure(valid, List.of(anchored), Map.of())));
         TensorDescriptor other = new TensorDescriptor(DataType.FLOAT64, Shape.of(2));
         for (LayerInfo invalid : List.of(
                 new LayerInfo("badInput", "Custom", List.of(other), List.of(VECTOR), List.of()),
                 new LayerInfo("badOutput", "Custom", List.of(VECTOR), List.of(other), List.of()),
                 new LayerInfo("badArity", "Custom", List.of(VECTOR, VECTOR), List.of(VECTOR), List.of()))) {
-            assertThrows(IllegalArgumentException.class, () -> model.withInspection(List.of(valid),
+            assertThrows(IllegalArgumentException.class, () -> fixture(ignored ->
                     new ModelStructure(invalid, List.of(), Map.of())));
         }
-        assertEquals(1, fixture.calls().get());
     }
 
     @Test
     void transformsPreserveNestedScopesConfigurationAndCompatibleFlatRows() {
-        Fixture fixture = fixture();
+        LayerInfo boundary = layer("fused", "Sequential", List.of("weight"));
+        Fixture fixture = fixture(inferred -> new ModelStructure(boundary,
+                List.of(new ModelStructure(inferred, List.of(), Map.of())), Map.of("description", "identity")));
         Model original = fixture.model().withTrainableParameters(List.of());
-        LayerInfo boundary = layer("loop", "While", List.of("weight"));
-        ModelStructure tree = new ModelStructure(boundary, List.of(original.structure()), Map.of("carryCount", "1"));
-        Model inspected = original.withInspection(List.of(boundary), tree);
-        Model transformed = inspected.then(value -> value.reshape(1, 2));
+        ModelStructure tree = original.structure();
+        Model transformed = original.then(value -> value.reshape(1, 2));
         assertEquals("Sequential", transformed.structure().layer().kind());
         assertSame(tree, transformed.structure().children().getFirst());
-        assertEquals(Map.of("carryCount", "1"), transformed.structure().children().getFirst().attributes());
+        assertEquals(Map.of("description", "identity"), transformed.structure().children().getFirst().attributes());
         ModelStructure transform = transformed.structure().children().getLast();
         assertEquals("Transform", transform.layer().kind());
-        assertEquals(inspected.outputDescriptors(), transform.layer().inputs());
+        assertEquals(original.outputDescriptors(), transform.layer().inputs());
         assertEquals(transformed.outputDescriptors(), transform.layer().outputs());
         assertEquals(transformed.outputDescriptors(), transformed.structure().layer().outputs());
         assertEquals(List.of(boundary, transform.layer()), transformed.layers());
@@ -178,22 +177,11 @@ class ModelStructureTest {
         assertEquals(original.precision(), transformed.precision());
         Model twice = transformed.then(Tensor::relu);
         assertSame(tree, twice.structure().children().getFirst());
-        assertEquals(List.of("While", "Transform", "Transform"), twice.structure().children().stream()
+        assertEquals(List.of("Sequential", "Transform", "Transform"), twice.structure().children().stream()
                 .map(child -> child.layer().kind()).toList());
         assertEquals(2, twice.summary().parameterCount());
         assertEquals(List.of(2L, 0L, 0L), twice.summary().rows().stream()
                 .map(ModelSummary.Row::parameterCount).toList());
-    }
-
-    @Test
-    void transformsUseActualBoundaryEvenWhenInspectionHasNoFlatRows() {
-        Fixture fixture = fixture();
-        Model model = fixture.model();
-        Model transformed = model.withInspection(List.of(), model.structure()).then(value -> value.reshape(1, 2));
-        assertEquals(1, transformed.layers().size());
-        assertEquals(model.outputDescriptors(), transformed.layers().getFirst().inputs());
-        assertSame(model.structure(), transformed.structure().children().getFirst());
-        assertEquals(2, transformed.summary().parameterCount());
     }
 
     @Test
@@ -219,18 +207,26 @@ class ModelStructureTest {
     }
 
     private static Fixture fixture() {
+        return fixture(null);
+    }
+
+    private static Fixture fixture(Function<LayerInfo, ModelStructure> declaration) {
         var calls = new AtomicInteger();
         var forbidForward = new AtomicBoolean();
         Tensor weight = Tensor.input(VECTOR);
         var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, VECTOR)));
-        Model model = Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), schema, Map.of("weight", weight),
-                Map.of("weight", new Model.Initialization((entry, seed) -> {
-                    throw new AssertionError("Inspection must not initialize state");
-                }, 17)), (inputs, state, mode) -> {
-                    if (forbidForward.get()) throw new AssertionError("Inspection must not invoke definition");
-                    calls.incrementAndGet();
-                    return ForwardResult.of(inputs);
-                });
+        var bindings = Map.of("weight", weight);
+        var initializations = Map.of("weight", new Model.Initialization((entry, seed) -> {
+            throw new AssertionError("Inspection must not initialize state");
+        }, 17));
+        Model.Definition definition = (inputs, state, mode) -> {
+            if (forbidForward.get()) throw new AssertionError("Inspection must not invoke definition");
+            calls.incrementAndGet();
+            return ForwardResult.of(inputs);
+        };
+        Model model = declaration == null
+                ? Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), schema, bindings, initializations, definition)
+                : Model.define(PrecisionPolicy.FLOAT32, List.of(VECTOR), schema, bindings, initializations, definition, declaration);
         return new Fixture(model, calls, forbidForward);
     }
 

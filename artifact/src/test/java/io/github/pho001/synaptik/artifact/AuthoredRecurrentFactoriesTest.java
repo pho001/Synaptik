@@ -9,6 +9,7 @@ import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -21,7 +22,6 @@ import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -86,10 +86,12 @@ class AuthoredRecurrentFactoriesTest {
         bytes[0] ^= 1;
         var learned = original.initialState(Map.of(slot, bytes));
         var captured = ModelPreparation.inference(original, learned);
-        var root = original.structure();
-        var attributes = new HashMap<>(root.attributes());
-        attributes.remove("precision");
-        var detached = new ModelStructure(root.layer(), root.children(), attributes);
+        var boundary = new LayerInfo(cell ? "cell" : "stack", cell ? "RNNCell" : "BidirectionalLSTM",
+                original.inputDescriptors(), original.outputDescriptors(), original.parameters());
+        var attributes = cell
+                ? Map.of("hiddenSize", "2", "initialState", "INPUT", "bias", "true", "direction", "FORWARD")
+                : Map.of("hiddenSize", "2", "initialState", "INPUT", "bias", "true", "lengthAware", "true");
+        var detached = new ModelStructure(boundary, List.of(), attributes);
         var graph = captured.program().inference();
         var historical = new ModelProgram(graph, Optional.empty(), Map.of(), Optional.empty(), Optional.of(detached));
         var path = temp.resolve("recurrent-v22.synmodel");

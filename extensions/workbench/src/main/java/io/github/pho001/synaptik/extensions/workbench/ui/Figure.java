@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.extensions.workbench.ui;
 
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.signal.Zpk;
 import java.io.IOException;
@@ -48,6 +49,12 @@ public sealed interface Figure {
     @FunctionalInterface interface FileWriter { void write(java.nio.file.Path target) throws java.io.IOException; }
     record FileOutput(String title, String fileName, FileWriter writer) implements Figure {}
     record Network(ModelStructure structure) implements Figure {}
+    record AuthoredNetwork(Model.Source source) implements Figure {}
+
+    static Figure model(Model model) {
+        var source = model.source();
+        return source.isPresent() ? new AuthoredNetwork(source.orElseThrow()) : new Network(model.structure());
+    }
     record PoleZero(String title, List<Zpk.Root> zeros, List<Zpk.Root> poles, boolean discrete) implements Figure {}
     record Spectrogram(String title, double firstTimeMs, double timeStepMs, double frequencyStepHz,
                        int frequencyBins, double[] levelsDb, String levelLabel, double minDb, double maxDb) implements Figure {

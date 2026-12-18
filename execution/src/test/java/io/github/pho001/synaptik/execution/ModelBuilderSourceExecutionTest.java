@@ -215,8 +215,8 @@ class ModelBuilderSourceExecutionTest {
         var weight = Tensor.input(descriptor);
         var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, descriptor)));
         var initial = StateSnapshot.of(schema, Map.of("weight", value.toByteArray()));
-        var model = Model.define(PrecisionPolicy.FLOAT32, List.of(descriptor), schema, Map.of("weight", weight), initial,
-                (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().mul(state.get("weight"))));
+        Model.Definition multiply = (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().mul(state.get("weight")));
+        var model = Model.define(PrecisionPolicy.FLOAT32, List.of(descriptor), schema, Map.of("weight", weight), initial, multiply);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
             var execution = Execution.on(runtime);
             var inferenceFile = directory.resolve("raw-inference.synmodel");
@@ -240,10 +240,13 @@ class ModelBuilderSourceExecutionTest {
                 assertArrayEquals(new float[]{2}, training.run(List.of(value, value)).toFloatArray());
             }
             // A caller can deliberately omit the weight from the displayed inspection row.
-            var hidden = new LayerInfo("model", "Custom", List.of(descriptor), List.of(descriptor), List.of());
-            var declaration = new ModelStructure(hidden, List.of(), Map.of());
+            var presented = Model.define(model.precision(), model.inputDescriptors(), schema, model.stateInputs(),
+                    model.initializations(), multiply, boundary -> {
+                        var hidden = new LayerInfo(boundary.name(), boundary.kind(), boundary.inputs(), boundary.outputs(), List.of());
+                        return new ModelStructure(hidden, List.of(), Map.of());
+                    });
             var described = directory.resolve("explicit-inspection.synmodel");
-            try (var inference = execution.inference(model.withInspection(List.of(hidden), declaration)).compile()) {
+            try (var inference = execution.inference(presented).compile()) {
                 inference.save(described);
             }
             var restored = Artifacts.load(described);

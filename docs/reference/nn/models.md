@@ -94,9 +94,11 @@ An inherited branch activation is not another external input-preparation boundar
 
 <ApiExample file="NeuralExamples.java" region="inspection" />
 
-`layers()` returns flat `LayerInfo` rows: name, kind, input/output descriptors and referenced canonical state names. `structure()` returns an explicit ordered `ModelStructure(layer,children,attributes)` hierarchy. `rebase(prefix,stateNames)` prefixes layer names verbatim and requires mappings for every state reference; include a slash in the prefix when needed. Attributes are descriptive strings, not executable wiring. Opaque custom definitions stay leaves.
+`layers()` returns flat `LayerInfo` rows: name, kind, input/output descriptors and referenced canonical state names. `structure()` returns the ordered `ModelStructure(layer,children,attributes)` hierarchy from the authored source when one is available. `rebase(prefix,stateNames)` prefixes layer names verbatim and requires mappings for every state reference; include a slash in the prefix when needed. Descriptive attributes do not define wiring.
 
-`withInspection(flatLayers,structure)` changes metadata only; the root boundary and every state reference are validated. `summary()` / `ModelSummary.from(model)` never execute the definition. `rows()` attributes a shared state's count/bytes to the first row mentioning it. `parameterCount()` and `parameterBytes()` count all unique parameters, including frozen ones; `stateBytes()` includes buffers/RNG too. Totals include schema entries not assigned to a flat row. `toString()` prints this captured metadata, not measured device memory or compiler workspace.
+For an opaque Java computation, the `Model.define` overload with a final `Function<LayerInfo, ModelStructure>` lets you name or describe the boundary when you define it. The function receives the inferred `Custom` layer exactly once; there is no extra forward or initialization call. Match the root's input and output descriptors and refer only to declared state names, including in child descriptions. The model still has one flat row for this opaque boundary. Describing internal parts does not claim graph anchors or make them editable.
+
+`summary()` / `ModelSummary.from(model)` never execute the definition. `rows()` attributes a shared state's count/bytes to the first row mentioning it. `parameterCount()` and `parameterBytes()` count all unique parameters, including frozen ones; `stateBytes()` includes buffers/RNG too. Totals include schema entries not assigned to a flat row. `toString()` prints this captured metadata, not measured device memory or compiler workspace.
 
 ### Authored source
 

@@ -5,7 +5,6 @@ import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
-import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.tensor.Tensor;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -14,7 +13,7 @@ import java.util.Map;
 
 /** A checked positive repeat declaration shared by Java forward and authored capture. */
 public record RepeatPlan(String name, List<Model> blocks, String sharing, LayerState state)
-        implements Model.Definition {
+        implements DeclaredPlan {
     @Override public ForwardResult apply(List<Tensor> inputs, Map<String, Tensor> bindings, ForwardMode mode) {
         List<Tensor> values = inputs;
         var updates = new LinkedHashMap<String, Tensor>();
@@ -27,15 +26,21 @@ public record RepeatPlan(String name, List<Model> blocks, String sharing, LayerS
         return new ForwardResult(values, updates);
     }
 
-    public Model inspect(Model model) {
+    @Override public ModelStructure declaration(LayerInfo boundary) {
+        var layer = new LayerInfo(name, "Repeat", boundary.inputs(), boundary.outputs(), boundary.stateNames());
+        return new ModelStructure(layer, List.of(), Map.of("count", Integer.toString(blocks.size()), "sharing", sharing));
+    }
+
+    public String iterationPrefix(int index) {
+        return name + "/" + index + "/";
+    }
+
+    @Override public ModelStructure fallbackDeclaration(ModelStructure boundary, Presentation presentation) {
         var children = new ArrayList<ModelStructure>(blocks.size());
         for (int i = 0; i < blocks.size(); i++) {
             Model block = blocks.get(i);
-            children.add(block.structure().rebase(name + "/" + i + "/", state.names(block)));
+            children.add(presentation.describe(block).rebase(iterationPrefix(i), state.names(block)));
         }
-        var boundary = new LayerInfo(name, "Repeat", model.inputDescriptors(), model.outputDescriptors(),
-                model.schema().entries().stream().map(StateEntry::name).toList());
-        return model.withInspection(List.of(boundary), new ModelStructure(boundary, children,
-                Map.of("count", Integer.toString(blocks.size()), "sharing", sharing)));
+        return new ModelStructure(boundary.layer(), children, boundary.attributes());
     }
 }

@@ -48,6 +48,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import static io.github.pho001.synaptik.artifact.internal.LegacyV22Fixture.historicalSequence;
 import static org.junit.jupiter.api.Assertions.*;
 
 class LegacySourcePromotionTest {
@@ -121,16 +122,11 @@ class LegacySourcePromotionTest {
                 .named("embedding").embedding(3, 2).named("head").linear(1).build();
         var trained = direct.initialState(Map.of("embedding/weight", new byte[6 * Float.BYTES]));
         var captured = ModelPreparation.inference(direct, trained);
-        var root = direct.structure();
-        var rootAttributes = new LinkedHashMap<>(root.attributes());
-        rootAttributes.put("initialization.seed", "42");
-        rootAttributes.put("initialization.weights", "kaiming-uniform");
-        rootAttributes.put("initialization.biases", "uniform 0.125 0.75");
-        var embedding = root.children().getFirst();
-        var embeddingAttributes = new LinkedHashMap<>(embedding.attributes());
-        embeddingAttributes.put("initialization.weights", "normal 0.25 " + spread);
-        var declaration = new ModelStructure(root.layer(), List.of(new ModelStructure(embedding.layer(),
-                embedding.children(), embeddingAttributes), root.children().getLast()), rootAttributes);
+        var embedding = new ModelStructure(direct.layers().getFirst(), List.of(), Map.of(
+                "vocabularySize", "3", "embeddingSize", "2", "initialization.weights", "normal 0.25 " + spread));
+        var head = new ModelStructure(direct.layers().getLast(), List.of(), Map.of("outFeatures", "1"));
+        var declaration = historicalSequence(direct, List.of(embedding, head), Map.of("precision", "FLOAT32",
+                "initialization.seed", "42", "initialization.weights", "kaiming-uniform", "initialization.biases", "uniform 0.125 0.75"));
         var historical = directory.resolve("initialized-v22.synmodel");
         LegacyV22Fixture.save(historical, withHierarchy(captured, declaration));
         var expected = direct.initialState();
@@ -168,15 +164,10 @@ class LegacySourcePromotionTest {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         var model = Model.builder().inputExact(input).seed(59).weights((fanIn, fanOut) -> Initializers.constant(.5))
                 .weights("projection", Initializers.glorotNormal()).named("projection").linear(4, false).build();
-        var root = model.structure();
-        var projection = root.children().getFirst();
-        var options = new LinkedHashMap<>(projection.attributes());
-        options.put("initialization.weights", "glorot-normal");
-        var attributes = new LinkedHashMap<>(root.attributes());
-        attributes.put("initialization.seed", "59");
-        attributes.put("initialization.weights", "constant 0.5");
-        var legacy = new ModelStructure(root.layer(), List.of(new ModelStructure(projection.layer(), projection.children(),
-                options)), attributes);
+        var projection = new ModelStructure(model.layers().getFirst(), List.of(),
+                Map.of("outFeatures", "4", "bias", "false", "initialization.weights", "glorot-normal"));
+        var legacy = historicalSequence(model, List.of(projection), Map.of("exactInput", "true",
+                "initialization.seed", "59", "initialization.weights", "constant 0.5"));
         var original = model.initialState();
         var prior = directory.resolve("glorot-v22.synmodel");
         LegacyV22Fixture.save(prior, withHierarchy(ModelPreparation.inference(model, original), legacy));
@@ -226,16 +217,11 @@ class LegacySourcePromotionTest {
         var bias = "projection/bias";
         var trained = model.initialState(Map.of(weight, new byte[6 * Float.BYTES],
                 bias, ByteBuffer.allocate(2 * Float.BYTES).order(ByteOrder.nativeOrder()).putFloat(7).putFloat(-2).array()));
-        var root = model.structure();
-        var projection = root.children().getFirst();
-        var options = new LinkedHashMap<>(projection.attributes());
-        options.put("initialization.weights", "constant -0.25");
-        options.put("initialization.biases", "ones");
-        var attributes = new LinkedHashMap<>(root.attributes());
-        attributes.put("initialization.seed", "17");
+        var projection = new ModelStructure(model.layers().getFirst(), List.of(),
+                Map.of("outFeatures", "2", "initialization.weights", "constant -0.25", "initialization.biases", "ones"));
+        var attributes = new LinkedHashMap<>(Map.of("exactInput", "true", "initialization.seed", "17"));
         if (rootBias) attributes.put("initialization.biases", "constant 0.5");
-        var legacy = new ModelStructure(root.layer(), List.of(new ModelStructure(projection.layer(), projection.children(),
-                options)), attributes);
+        var legacy = historicalSequence(model, List.of(projection), attributes);
         var historical = directory.resolve("overrides-v22.synmodel");
         LegacyV22Fixture.save(historical, withHierarchy(ModelPreparation.inference(model, trained), legacy));
         var migrated = directory.resolve("overrides-v23.synmodel");
@@ -276,15 +262,10 @@ class LegacySourcePromotionTest {
                 .biases("inner", Initializers.uniform(-.75, -.25)).named("inner").linear(2).build();
         var learnedBias = ByteBuffer.allocate(2 * Float.BYTES).order(ByteOrder.nativeOrder()).putFloat(7).putFloat(7).array();
         var trained = model.initialState(Map.of("inner/weight", new byte[6 * Float.BYTES], "inner/bias", learnedBias));
-        var root = model.structure();
-        var layer = root.children().getFirst();
-        var local = new LinkedHashMap<>(layer.attributes());
-        local.put("initialization.biases", "uniform -0.75 -0.25");
-        var options = new LinkedHashMap<>(root.attributes());
-        options.put("initialization.seed", "43");
-        options.put("initialization.weights", "constant 0.5");
-        options.put("initialization.biases", "uniform 0.125 0.75");
-        var legacy = new ModelStructure(root.layer(), List.of(new ModelStructure(layer.layer(), layer.children(), local)), options);
+        var layer = new ModelStructure(model.layers().getFirst(), List.of(),
+                Map.of("outFeatures", "2", "initialization.biases", "uniform -0.75 -0.25"));
+        var legacy = historicalSequence(model, List.of(layer), Map.of("exactInput", "true", "initialization.seed", "43",
+                "initialization.weights", "constant 0.5", "initialization.biases", "uniform 0.125 0.75"));
         var historical = directory.resolve("block-v22.synmodel");
         LegacyV22Fixture.save(historical, withHierarchy(ModelPreparation.inference(model, trained), legacy));
         var migrated = directory.resolve("block-v23.synmodel");
@@ -343,9 +324,8 @@ class LegacySourcePromotionTest {
         float offset = omitOffset ? 0f : -3f;
         var layer = new LayerInfo("forecast", "ScaleShift", List.of(input), List.of(input), List.of());
         var declaration = new ModelStructure(layer, List.of(), omitOffset ? Map.of("scale", "2") : Map.of("offset", "-3"));
-        var legacy = scaleShift(input, scale, offset).withInspection(List.of(layer), declaration);
-        var saved = ModelPreparation.inference(legacy, legacy.initialState());
-        assertEquals(declaration, legacy.structure());
+        var model = scaleShift(input, scale, offset);
+        var saved = ModelPreparation.inference(model, model.initialState());
         assertTrue(saved.program().structure().isEmpty());
         assertTrue(saved.program().source().isEmpty());
         var capturedPath = directory.resolve("raw-scale-shift.synmodel");
@@ -435,7 +415,8 @@ class LegacySourcePromotionTest {
         var snapshot = StateSnapshot.read(trained.state().schema(), (entry, output) ->
                 output.write(entry.name().equals(momentumSlot) ? momentum
                         : trained.state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE)));
-        var old = withHierarchy(new ModelArtifact(trained.program(), snapshot), raw.structure());
+        var placeholder = new LayerInfo("model", "Custom", List.of(scalar), List.of(scalar), List.of("weight"));
+        var old = withHierarchy(new ModelArtifact(trained.program(), snapshot), new ModelStructure(placeholder, List.of(), Map.of()));
         var source = directory.resolve("opaque-training-v22.synmodel");
         var target = directory.resolve("captured-training.synmodel");
         LegacyV22Fixture.save(source, old);

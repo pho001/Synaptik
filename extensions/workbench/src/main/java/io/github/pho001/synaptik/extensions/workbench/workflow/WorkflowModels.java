@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelFile;
+import io.github.pho001.synaptik.extensions.workbench.ui.Figure.AuthoredNetwork;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.FileOutput;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Network;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.ValuesTable;
@@ -238,9 +239,10 @@ final class WorkflowModels {
     private static List<Figure> describe(Model model) {
         var program = model.model().program();
         var figures = new ArrayList<Figure>();
-        var structure = model.structure() != null ? model.structure()
-                : program.source().map(io.github.pho001.synaptik.nn.model.Model.Source::structure).orElse(null);
-        if (structure != null) figures.add(new Network(structure));
+        var source = program.source();
+        var structure = model.structure();
+        if (source.isPresent()) figures.add(new AuthoredNetwork(source.orElseThrow()));
+        else if (structure != null) figures.add(new Network(structure));
         var inputNames = program.inputNames();
         var outputNames = program.outputNames();
         var inputTypes = program.inputTypes();
@@ -251,7 +253,7 @@ final class WorkflowModels {
         overrides.forEach((name, type) -> rows.add(List.of("Optional input", name, type.toString())));
         for (int i = 0; i < outputNames.size(); i++) rows.add(List.of("Output", outputNames.get(i), outputTypes.get(i).toString()));
         figures.add(new ValuesTable("Model signature", List.of("Direction", "Name", "Type and shape"), rows));
-        if (structure == null && program.tensorInference().isPresent()) {
+        if (source.isEmpty() && structure == null && program.tensorInference().isPresent()) {
             var stored = program.inference();
             var graph = stored.graph().graph();
             if (graph.nodes().size() <= 120 && graph.inputs().size() <= 120) {

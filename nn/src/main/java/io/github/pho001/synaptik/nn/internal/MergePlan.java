@@ -6,7 +6,6 @@ import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
-import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.tensor.Tensor;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -15,7 +14,7 @@ import java.util.Map;
 
 /** A checked fork declaration shared by the Java forward and authored capture. */
 public record MergePlan(String name, Operation operation, int axis, List<Merging.Branch> branches, LayerState state)
-        implements Model.Definition {
+        implements DeclaredPlan {
     public enum Operation { CONCAT, STACK, ADD, MULTIPLY }
 
     @Override public ForwardResult apply(List<Tensor> inputs, Map<String, Tensor> values, ForwardMode mode) {
@@ -26,34 +25,40 @@ public record MergePlan(String name, Operation operation, int axis, List<Merging
         return new ForwardResult(List.of(combine(outputs)), updates);
     }
 
-    public Model inspect(Model model) {
-        var rows = new ArrayList<LayerInfo>();
-        var children = new ArrayList<ModelStructure>();
+    @Override public ModelStructure declaration(LayerInfo boundary) {
+        var children = new ArrayList<ModelStructure>(branches.size() + 1);
         for (int i = 0; i < branches.size(); i++) {
             var branch = branches.get(i);
             Model child = branch.model();
             String scope = name + "/" + branch.name();
             Map<String, String> canonical = state.names(child);
-            ModelStructure rebased = child.structure().rebase(scope + "/", canonical);
-            LayerInfo boundary = new LayerInfo(scope, "Branch", child.inputDescriptors(), child.outputDescriptors(),
+            LayerInfo inlet = new LayerInfo(scope, "Branch", child.inputDescriptors(), child.outputDescriptors(),
                     child.schema().entries().stream().map(entry -> canonical.get(entry.name())).toList());
-            children.add(new ModelStructure(boundary, List.of(rebased),
+            children.add(new ModelStructure(inlet, List.of(),
                     Map.of("name", branch.name(), "order", Integer.toString(i))));
-            for (LayerInfo row : child.layers())
-                rows.add(new LayerInfo(scope + "/" + row.name(), row.kind(), row.inputs(), row.outputs(),
-                        row.stateNames().stream().map(canonical::get).toList()));
         }
         Map<String, String> attributes = operation == Operation.CONCAT || operation == Operation.STACK
                 ? Map.of("operation", operation.name(), "axis", Integer.toString(axis))
                 : Map.of("operation", operation.name());
         LayerInfo merge = new LayerInfo(name + "/merge", operation.name(),
                 branches.stream().map(branch -> branch.model().outputDescriptor()).toList(),
-                model.outputDescriptors(), List.of());
-        rows.add(merge);
+                boundary.outputs(), List.of());
         children.add(new ModelStructure(merge, List.of(), attributes));
-        LayerInfo boundary = new LayerInfo(name, "Merging", model.inputDescriptors(), model.outputDescriptors(),
-                model.schema().entries().stream().map(StateEntry::name).toList());
-        return model.withInspection(rows, new ModelStructure(boundary, children, attributes));
+        var root = new LayerInfo(name, "Merging", boundary.inputs(), boundary.outputs(), boundary.stateNames());
+        return new ModelStructure(root, children, attributes);
+    }
+
+    @Override public ModelStructure fallbackDeclaration(ModelStructure boundary, Presentation presentation) {
+        var children = new ArrayList<ModelStructure>(boundary.children().size());
+        for (int i = 0; i < branches.size(); i++) {
+            var inlet = boundary.children().get(i);
+            var child = branches.get(i).model();
+            children.add(new ModelStructure(inlet.layer(),
+                    List.of(presentation.describe(child).rebase(inlet.layer().name() + "/", state.names(child))),
+                    inlet.attributes()));
+        }
+        children.add(boundary.children().getLast());
+        return new ModelStructure(boundary.layer(), children, boundary.attributes());
     }
 
     public Tensor combine(Tensor[] outputs) {

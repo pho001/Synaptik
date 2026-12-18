@@ -82,7 +82,7 @@ Reusable factories support multi-input children. For `(a+b)*(a-b)`, both branche
 
 ## State identity, initialization and freezing
 
-A child state named `gain` under branch `first` of composite `added` is initially scoped as `added/first/gain`. State sharing is based on the **original tensor-leaf identity**, not model-object identity, shape, name or equal initialized bytes. A second use of the same model, a different inspection/frozen-selection view of that model, or a model binding that same original leaf under another local name resolves to the first canonical declaration. Unrelated same-shaped leaves remain distinct.
+A child state named `gain` under branch `first` of composite `added` is initially scoped as `added/first/gain`. State sharing is based on the **original tensor-leaf identity**, not model-object identity, shape, name or equal initialized bytes. A second use of the same model, a different frozen-parameter selection, or a model binding that same original leaf under another local name resolves to the first canonical declaration. Unrelated same-shaped leaves remain distinct.
 
 The resulting schema, `stateInputs()`, initializers and inspection references use canonical names; no alias state entries or payload copies are created. Incompatible roles/descriptors or conflicting cold recipes for the same canonical identity are rejected, not resolved by silently choosing one. Initializers remain cold until the caller invokes initialization. A shared entry is initialized once per explicit composite initialization, not once per branch use.
 

@@ -102,7 +102,7 @@ final class RevisionModels {
         String name = local(node.layer().name(), prefix);
         String kind = node.layer().kind();
         var initialization = RevisionInitialization.options(node, inherited);
-        Model result = switch (kind) {
+        return switch (kind) {
             case "Sequential" -> sequence(node, prefix, inputs, precision, initialization);
             case "Wired" -> wired(node, prefix, inputs, precision, initialization);
             case "Repeat" -> {
@@ -132,7 +132,8 @@ final class RevisionModels {
             }
             case "topK" -> Selection.topK(name, inputs.getFirst(), RevisionLayers.number(node.attributes(), "k"),
                     RevisionLayers.integer(node.attributes(), "axis", -1), precision);
-            case "Projection" -> unwrapLoopProjection(node) == node ? unary(topKProjection(node), name, inputs, precision)
+            case "Projection" -> unwrapLoopProjection(node) == node
+                    ? unary(topKProjection(node), name, inputs, precision, false)
                     : block(node, prefix, inputs, precision, initialization);
             case "TransformerEncoder", "TransformerDecoder", "SelfAttention", "CrossAttention" -> {
                 Model model = RevisionLayers.attentionBlock(node, name, inputs, precision, initialization);
@@ -142,26 +143,14 @@ final class RevisionModels {
             }
             case "Concat", "Expm1", "ScaleShift" -> primitive(node, name, inputs, precision);
             case "Add", "Subtract", "Multiply", "Divide", "Stack", "Greater" -> merge(node, name, inputs, precision);
-            case "Clip", "Log", "Exp", "topKValues", "topKIndices" -> unary(node, name, inputs, precision);
+            case "Clip", "Log", "Exp", "topKValues", "topKIndices" ->
+                    unary(node, name, inputs, precision, node.children().isEmpty());
             case "gather", "gatherElements", "gatherNd" -> gather(node, name, inputs, precision);
             case "LearnedPositions", "RotaryPositions", "RNNCell", "GRUCell", "LSTMCell",
                     "BidirectionalRNN", "BidirectionalGRU", "BidirectionalLSTM" ->
                     RevisionLayers.multiplePorts(node, name, inputs, precision, initialization);
             default -> block(node, prefix, inputs, precision, initialization);
         };
-        if (result.source().isEmpty() && result.schema().entries().isEmpty() && node.children().isEmpty()
-                && switch (kind) {
-                    case "Add", "Subtract", "Multiply", "Divide", "Stack", "Greater",
-                            "Clip", "Log", "Exp", "topKValues", "topKIndices" -> true;
-                    default -> false;
-                }) {
-            var inputPorts = new ArrayList<String>(inputs.size());
-            for (int i = 0; i < inputs.size(); i++) inputPorts.add("arg/" + i);
-            var prior = result;
-            result = new LayerState(precision).authoredModel(name, kind, node.attributes(), inputs,
-                    inputPorts, List.of("output"), prior::forward);
-        }
-        return result;
     }
 
     private static void requireChildren(ModelStructure node, int count) {
@@ -204,10 +193,11 @@ final class RevisionModels {
         return Model.define(precision, inputs, schema, Map.of(), Map.of(), plan);
     }
 
-    private static Model unary(ModelStructure node, String name, List<TensorDescriptor> inputs, PrecisionPolicy precision) {
+    private static Model unary(ModelStructure node, String name, List<TensorDescriptor> inputs,
+                               PrecisionPolicy precision, boolean authored) {
         if (inputs.size() != 1) throw new IllegalArgumentException(name + " needs one connected input");
         var options = node.attributes();
-        var model = Model.define(precision, inputs, new StateSchema(List.of()), Map.of(), (values, state, mode) -> {
+        return statelessOperation(node, name, inputs, precision, authored, (values, state, mode) -> {
             var value = values.getFirst();
             var type = value.descriptor().dataType();
             return ForwardResult.of(switch (node.layer().kind()) {
@@ -227,8 +217,6 @@ final class RevisionModels {
                 default -> throw new IllegalArgumentException("Unknown unary operation");
             });
         });
-        var info = new LayerInfo(name, node.layer().kind(), inputs, model.outputDescriptors(), List.of());
-        return model.withInspection(List.of(info), new ModelStructure(info, List.of(), options));
     }
 
     private static Model sequence(ModelStructure node, String prefix, List<TensorDescriptor> inputs,
@@ -492,8 +480,7 @@ final class RevisionModels {
         Model model = builder.build();
         if (!model.inputDescriptors().equals(inputs))
             throw new IllegalArgumentException(node.layer().name() + " needs inputs " + model.inputDescriptors());
-        var layer = model.structure().children().getFirst();
-        return model.withInspection(model.layers(), layer);
+        return model;
     }
 
     private static ModelBuilder configuredBuilder(TensorDescriptor input, PrecisionPolicy precision,
@@ -509,7 +496,7 @@ final class RevisionModels {
             throw new IllegalArgumentException(name + " needs exactly two connected inputs");
         if (inputs.size() < 2) throw new IllegalArgumentException(name + " needs at least two connected inputs");
         int axis = RevisionLayers.integer(node.attributes(), "axis", -1);
-        Model model = Model.define(precision, inputs, new StateSchema(List.of()), Map.of(),
+        return statelessOperation(node, name, inputs, precision, node.children().isEmpty(),
                 (values, state, mode) -> ForwardResult.of(switch (node.layer().kind()) {
                     case "Add" -> values.stream().reduce(Tensor::add).orElseThrow();
                     case "Subtract" -> values.getFirst().sub(values.getLast());
@@ -519,8 +506,21 @@ final class RevisionModels {
                     case "Stack" -> Tensor.stack(axis, values.toArray(Tensor[]::new));
                     default -> throw new IllegalArgumentException("Unknown merge");
                 }));
-        var info = new LayerInfo(name, node.layer().kind(), inputs, model.outputDescriptors(), List.of());
-        return model.withInspection(List.of(info), new ModelStructure(info, List.of(), node.attributes()));
+    }
+
+    private static Model statelessOperation(ModelStructure node, String name, List<TensorDescriptor> inputs,
+                                             PrecisionPolicy precision, boolean authored, Model.Definition definition) {
+        String kind = node.layer().kind();
+        if (authored) {
+            var inputPorts = new ArrayList<String>(inputs.size());
+            for (int i = 0; i < inputs.size(); i++) inputPorts.add("arg/" + i);
+            return new LayerState(precision).authoredModel(name, kind, node.attributes(), inputs,
+                    inputPorts, List.of("output"), definition);
+        }
+        // An older projection or a non-leaf declaration did not qualify as an authored block.
+        return Model.define(precision, inputs, new StateSchema(List.of()), Map.of(), Map.of(), definition,
+                boundary -> new ModelStructure(new LayerInfo(name, kind, boundary.inputs(), boundary.outputs(), List.of()),
+                        List.of(), node.attributes()));
     }
 
     private static Model gather(ModelStructure node, String name, List<TensorDescriptor> inputs, PrecisionPolicy precision) {
@@ -530,9 +530,7 @@ final class RevisionModels {
         String indices = attributes.computeIfAbsent("input/1", ignored -> "indices");
         var builder = Model.builder().inputExact(inputs.getFirst()).input(indices, inputs.get(1)).precision(precision);
         RevisionLayers.append(builder, new ModelStructure(node.layer(), List.of(), attributes), name);
-        var model = builder.build();
-        var layer = new ModelStructure(model.layers().getFirst(), List.of(), node.attributes());
-        return model.withInspection(model.layers(), layer);
+        return builder.build();
     }
 
     private record Port(String block, int index) {

@@ -5,7 +5,7 @@ import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.data.text.TextReadLimits;
 import io.github.pho001.synaptik.data.text.TextReaders;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Network;
+import io.github.pho001.synaptik.extensions.workbench.ui.Figure;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.ValuesTable;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRun.Context;
 import io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowRun.Node;
@@ -129,6 +129,6 @@ final class WorkflowTextData {
         var artifact = ModelPreparation.inference(definition, definition.initialState());
         var model = new WorkflowValue.Model(WorkflowText.bindVocabulary(artifact, batches.vocabulary().tokens()),
                 definition, definition.structure());
-        return new Node(model, null, List.of(new Network(definition.structure())), null);
+        return new Node(model, null, List.of(Figure.model(definition)), null);
     }
 }

@@ -103,6 +103,13 @@ final class NetworkLayout {
         return layout.finish(Map.copyOf(authored.valuesByPort), Map.copyOf(authored.portsByHiddenAlias));
     }
 
+    static Result compute(AuthoredRegion.View view, Direction direction) {
+        var layout = new NetworkLayout(direction, Set.of(), Map.of(), true);
+        var authored = layout.new Authored(view.region, Set.of(), null, -1, view.ports);
+        authored.build(view);
+        return layout.finish(Map.copyOf(authored.valuesByPort), Map.copyOf(authored.portsByHiddenAlias));
+    }
+
     private Result finish(Map<ElkPort, ValueId> authoredOutlets, Map<ValueId, ElkPort> portsByHiddenAlias) {
         new RecursiveGraphLayoutEngine().layout(graph, new BasicProgressMonitor() {
             @Override public boolean isCanceled() { return Thread.currentThread().isInterrupted(); }
@@ -138,16 +145,34 @@ final class NetworkLayout {
         }
 
         void build() {
-            if (!region.inputs().isEmpty()) {
-                var input = node("Input", descriptors(region.inputs()), true);
-                for (int i = 0; i < region.inputs().size(); i++) {
-                    var value = region.inputs().get(i);
+            build(null);
+        }
+
+        void build(AuthoredRegion.View view) {
+            var inputs = view == null ? region.inputs() : view.inputValues();
+            var outputs = view == null || view.parent == null ? region.outputs() : List.copyOf(view.outputs);
+            var uses = view == null ? region.uses() : view.uses;
+            if (view != null) scopeAliases.addAll(view.aliases);
+            boolean namedBoundary = view != null && view.parent == null;
+            if (!inputs.isEmpty()) {
+                var input = node("Input", descriptors(inputs), true, view == null ? List.of() : view.inputNames());
+                for (int i = 0; i < inputs.size(); i++) {
+                    var value = inputs.get(i);
                     outlets[value.value()] = register(input, i, value);
                 }
             }
-            var pending = new ArrayList<Operands>(focus == null ? region.uses().size() : 1);
+            var pending = new ArrayList<Operands>(focus == null ? uses.size() : 1);
             var focusResult = focus == null ? null : focus.anchor().orElseThrow().result();
-            for (var use : region.uses()) {
+            for (var use : uses) {
+                var child = view == null ? null : view.children.get(use);
+                if (child != null) {
+                    var operands = child.parentOperands();
+                    var block = block(use, descriptors(operands), descriptors(List.copyOf(child.outputs)), 0);
+                    pending.add(new Operands(block, null, operands, 0));
+                    int index = 0;
+                    for (var result : child.outputs) registerProducer(block, index++, result);
+                    continue;
+                }
                 var value = use.anchor().orElseThrow().result();
                 if (region.isHidden(use, ports)) {
                     scopeAliases.add(value);
@@ -161,27 +186,32 @@ final class NetworkLayout {
                     continue;
                 }
                 var producer = ports.producer(value);
-                var operands = region.operands(use, ports);
-                var inputs = operands.isEmpty() ? use.layer().inputs() : descriptors(operands);
+                var operands = view == null ? region.operands(use, ports) : view.operands(use);
+                var inlets = operands.isEmpty() ? use.layer().inputs() : descriptors(operands);
                 if (focusedOperand >= 0) {
-                    inputs = List.of(inputs.get(focusedOperand));
+                    inlets = List.of(inlets.get(focusedOperand));
                     if (!operands.isEmpty()) operands = List.of(operands.get(focusedOperand));
                 }
-                var block = block(use, inputs, Math.max(0, focusedOperand));
+                var block = block(use, inlets, Math.max(0, focusedOperand));
                 pending.add(new Operands(block, use.useId().orElseThrow(), operands, Math.max(0, focusedOperand)));
-                var outlet = register(block, 0, value);
-                if (producer != null && !sharedAnchors.contains(value)) {
-                    if (outlets[value.value()] == null) outlets[value.value()] = outlet;
-                    else {
-                        // A shared value does not select one of several named uses.
-                        sharedAnchors.add(value);
-                        outlets[value.value()] = null;
-                    }
-                }
+                if (producer == null) register(block, 0, value);
+                else registerProducer(block, 0, value);
             }
-            var output = region.outputs().isEmpty() ? null : node("Output", descriptors(region.outputs()), false);
+            var output = outputs.isEmpty() ? null
+                    : node("Output", descriptors(outputs), false, namedBoundary ? region.outputNames() : List.of());
             for (var target : pending) connect(target.node(), target.use(), target.values(), target.firstOperand());
-            if (output != null) connect(output, null, region.outputs(), 0);
+            if (output != null) connect(output, null, outputs, 0);
+        }
+
+        private void registerProducer(Node block, int index, ValueId value) {
+            var outlet = register(block, index, value);
+            if (sharedAnchors.contains(value)) return;
+            if (outlets[value.value()] == null) outlets[value.value()] = outlet;
+            else {
+                // A shared value does not select one of several named uses.
+                sharedAnchors.add(value);
+                outlets[value.value()] = null;
+            }
         }
 
         private void connect(Node target, UUID use, List<ValueId> values, int firstOperand) {
@@ -189,8 +219,15 @@ final class NetworkLayout {
                 var from = outlet(values.get(port));
                 if (use != null && !disconnected.isEmpty()
                         && disconnected.contains(new AuthoredRegion.Inlet(use, port + firstOperand))) continue;
-                link(from.node(), from.index(), target, port, "");
+                link(from.node(), from.index(), target, port, boundaryCaption(from, target, port));
             }
+        }
+
+        private String boundaryCaption(Outlet source, Node target, int index) {
+            var from = source.node().boundaryName(source.index());
+            var to = target.boundaryName(index);
+            if (from == null) return to == null ? "" : to;
+            return to == null || from.equals(to) ? from : from + " → " + to;
         }
 
         private Outlet register(Node node, int index, ValueId value) {
@@ -358,7 +395,11 @@ final class NetworkLayout {
     }
 
     private Node node(String title, List<TensorDescriptor> values, boolean source) {
-        return add(title, "", source ? List.of() : values, source ? values : List.of(), null);
+        return node(title, values, source, List.of());
+    }
+
+    private Node node(String title, List<TensorDescriptor> values, boolean source, List<String> names) {
+        return add(title, "", source ? List.of() : values, source ? values : List.of(), null, 0, names);
     }
 
     private Node block(ModelStructure structure) {
@@ -366,6 +407,11 @@ final class NetworkLayout {
     }
 
     private Node block(ModelStructure structure, List<TensorDescriptor> inputs, int firstOperand) {
+        return block(structure, inputs, structure.layer().outputs(), firstOperand);
+    }
+
+    private Node block(ModelStructure structure, List<TensorDescriptor> inputs, List<TensorDescriptor> outputs,
+                       int firstOperand) {
         var layer = structure.layer();
         String name = layer.name();
         if (name.endsWith("/model")) name = name.substring(0, name.length() - "/model".length());
@@ -383,7 +429,7 @@ final class NetworkLayout {
             default -> layer.kind();
         };
         if (layer.kind().equals("ResidualAdd") || title.equals("merge")) title = kind;
-        return add(title, kind, inputs, layer.outputs(), structure, firstOperand);
+        return add(title, kind, inputs, outputs, structure, firstOperand);
     }
 
     private Node add(String title, String kind, List<TensorDescriptor> inputs, List<TensorDescriptor> outputs,
@@ -393,6 +439,11 @@ final class NetworkLayout {
 
     private Node add(String title, String kind, List<TensorDescriptor> inputs, List<TensorDescriptor> outputs,
                      ModelStructure structure, int firstOperand) {
+        return add(title, kind, inputs, outputs, structure, firstOperand, List.of());
+    }
+
+    private Node add(String title, String kind, List<TensorDescriptor> inputs, List<TensorDescriptor> outputs,
+                     ModelStructure structure, int firstOperand, List<String> boundaryNames) {
         var style = ModelLayerCatalog.styleOf(structure);
         if (style != NetworkBlockStyle.INITIALIZER && operationNodes++ >= 256)
             throw new ScopeLimit("This scope exceeds 256 nodes.");
@@ -425,7 +476,8 @@ final class NetworkLayout {
             if (orderedPorts) port.setProperty(CoreOptions.PORT_INDEX, outSide == PortSide.SOUTH
                     ? inputs.size() + outputs.size() - i - 1 : i);
         }
-        var node = new Node(geometry, title, kind, inputs, outputs, structure, parameters(structure), style, contents, firstOperand);
+        var node = new Node(geometry, title, kind, inputs, outputs, structure, parameters(structure), style, contents, firstOperand,
+                boundaryNames);
         nodes.add(node);
         return node;
     }
@@ -536,10 +588,13 @@ final class NetworkLayout {
 
     record Node(ElkNode geometry, String title, String kind, List<TensorDescriptor> inputs,
                 List<TensorDescriptor> outputs, ModelStructure structure, String displayParameters,
-                NetworkBlockStyle style, Result contents, int firstOperand) {
+                NetworkBlockStyle style, Result contents, int firstOperand, List<String> boundaryNames) {
         ElkPort output(int index) { return geometry.getPorts().get(inputs.size() + index); }
         String name() { return structure == null ? title : structure.attributes().getOrDefault("onnxInitializer", structure.layer().name()); }
+        String boundaryName(int index) { return boundaryNames.isEmpty() ? null : boundaryNames.get(index); }
         String portName(boolean output, int index) {
+            var boundary = boundaryName(index);
+            if (boundary != null) return boundary;
             if (!output) index += firstOperand;
             String role = structure == null ? null : structure.attributes().get("outputRole");
             if (output && index == 0 && role != null) return role;

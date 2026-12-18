@@ -49,6 +49,7 @@ import javax.swing.JPopupMenu;
 import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.ToolTipManager;
 import org.eclipse.elk.core.options.CoreOptions;
 import org.eclipse.elk.core.options.Direction;
 import org.eclipse.elk.graph.ElkEdge;
@@ -63,6 +64,7 @@ final class NetworkCanvas extends GraphCanvas {
     private final List<NodeButton> blocks = new ArrayList<>();
     private final List<PortButton> ports = new ArrayList<>();
     private final Map<ElkPort, Port> byGeometry = new IdentityHashMap<>();
+    private List<Port> labeledBoundaryPorts;
     private final Map<String, Point> positions = new LinkedHashMap<>();
     private Editing editing;
     private ModelStructure sourceScope;
@@ -138,6 +140,7 @@ final class NetworkCanvas extends GraphCanvas {
             for (int i = 0; i < node.inputs().size(); i++) addPort(new Port(node, false, i));
             for (int i = 0; i < node.outputs().size(); i++) addPort(new Port(node, true, i));
         }
+        if (labeledBoundaryPorts != null) ToolTipManager.sharedInstance().registerComponent(this);
         if (editing != null) enableEditing(editing, inspect, null, positions);
         else resizeCanvas();
     }
@@ -182,6 +185,31 @@ final class NetworkCanvas extends GraphCanvas {
 
     private void addPort(Port port) {
         byGeometry.put(port.geometry(), port);
+        if (!port.node().boundaryNames().isEmpty()) {
+            if (labeledBoundaryPorts == null) labeledBoundaryPorts = new ArrayList<>();
+            labeledBoundaryPorts.add(port);
+        }
+    }
+
+    @Override public String getToolTipText(MouseEvent event) {
+        var label = boundaryToolTip(event.getPoint());
+        return label == null ? super.getToolTipText(event) : label;
+    }
+
+    private String boundaryToolTip(Point point) {
+        if (labeledBoundaryPorts == null || editing != null) return null;
+        Port nearest = null;
+        double limit = PORT_RADIUS * PORT_RADIUS;
+        for (var port : labeledBoundaryPorts) {
+            double distance = anchor(port).distanceSq(point);
+            if (distance >= limit) continue;
+            nearest = port;
+            limit = distance;
+        }
+        if (nearest == null) return null;
+        var node = nearest.node();
+        return node.title() + " · " + node.portName(nearest.output(), nearest.index())
+                + " · " + nearest.descriptor().dataType() + " " + nearest.descriptor().shape();
     }
 
     void showLayerDetails(boolean show) {
@@ -811,6 +839,9 @@ final class NetworkCanvas extends GraphCanvas {
             if (node.structure() != null) {
                 updateAccessibleDescription();
                 setToolTipText(description() + " · " + node.name());
+            } else if (!node.boundaryNames().isEmpty()) {
+                getAccessibleContext().setAccessibleDescription(String.join(", ", node.boundaryNames()));
+                ToolTipManager.sharedInstance().registerComponent(this);
             }
             if (groups != null && node.style() == NetworkBlockStyle.GROUP && !node.structure().children().isEmpty()) {
                 boolean expanded = node.contents() != null;
@@ -848,6 +879,12 @@ final class NetworkCanvas extends GraphCanvas {
                 inspect.accept(!groupable(node) || groupSelection.contains(node) ? node
                         : groupSelection.stream().findFirst().orElse(null));
             });
+        }
+
+        @Override public String getToolTipText(MouseEvent event) {
+            var label = node.boundaryNames().isEmpty() ? null : boundaryToolTip(
+                    SwingUtilities.convertPoint(this, event.getPoint(), NetworkCanvas.this));
+            return label == null ? super.getToolTipText(event) : label;
         }
 
         private void selectBlock() {

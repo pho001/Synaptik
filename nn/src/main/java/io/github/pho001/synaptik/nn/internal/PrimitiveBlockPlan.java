@@ -2,7 +2,8 @@ package io.github.pho001.synaptik.nn.internal;
 
 import io.github.pho001.synaptik.nn.model.ForwardMode;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
-import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorProducer;
 import io.github.pho001.synaptik.tensor.operation.Operation;
@@ -11,7 +12,7 @@ import java.util.Map;
 
 /** A stateless, single-output primitive followed by optional unary primitives. */
 public record PrimitiveBlockPlan(String name, String kind, Map<String, String> options,
-                                 List<Operation> operations) implements Model.Definition {
+                                 List<Operation> operations) implements DeclaredPlan {
     public PrimitiveBlockPlan {
         options = Map.copyOf(options);
         operations = List.copyOf(operations);
@@ -29,8 +30,8 @@ public record PrimitiveBlockPlan(String name, String kind, Map<String, String> o
         return ForwardResult.of(operands.getFirst());
     }
 
-    public Model inspect(Model model) {
-        if (!model.schema().entries().isEmpty()) throw new IllegalArgumentException("Primitive blocks are stateless");
-        return LayerBlockPlan.inspect(model, name, kind, options);
+    @Override public ModelStructure declaration(LayerInfo boundary) {
+        if (!boundary.stateNames().isEmpty()) throw new IllegalArgumentException("Primitive blocks are stateless");
+        return LayerBlockPlan.declaration(boundary, name, kind, options);
     }
 }

@@ -16,10 +16,12 @@ import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.internal.ActivationStep;
 import io.github.pho001.synaptik.nn.internal.NormalizationState;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
+import io.github.pho001.synaptik.nn.internal.DeclaredPlan;
 import io.github.pho001.synaptik.nn.internal.InitializerAttributes;
 import io.github.pho001.synaptik.nn.internal.LayerBlockPlan;
 import io.github.pho001.synaptik.nn.internal.LayerState;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
+import io.github.pho001.synaptik.nn.internal.PositionPlan;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
 import io.github.pho001.synaptik.nn.internal.ScanPlan;
 import io.github.pho001.synaptik.nn.internal.WhilePlan;
@@ -149,7 +151,6 @@ final class ModelAuthoring {
         Tensor output = operation.apply(inlet == null ? input : inlet.result());
         var attributes = new LinkedHashMap<String, String>();
         attributes.put("activationPrecision", precision.name());
-        attributes.put("input/0", "previous");
         if (activation.option() != null) attributes.put(activation.option(), option);
         return new Applied(output, new Use(layer, UUID.randomUUID(), output, List.of(),
                 inlet == null ? List.of() : List.of(inlet), attributes));
@@ -163,7 +164,6 @@ final class ModelAuthoring {
         var output = data ? rebindUnary(inlet, prototypeInput, prototypeOutput) : prototypeOutput;
         var attributes = new LinkedHashMap<>(options);
         attributes.put("transformPrecision", precision.name());
-        if (data) attributes.put("input/0", "previous");
         var ports = hasReference ? layer
                 : new LayerInfo(layer.name(), layer.kind(), List.of(), layer.outputs(), layer.stateNames());
         return new Applied(output, new Use(ports, UUID.randomUUID(), output, List.of(),
@@ -200,7 +200,6 @@ final class ModelAuthoring {
         var output = alias(operation.apply(inlet.result()));
         var attributes = new LinkedHashMap<>(options);
         attributes.put("reductionPrecision", precision.name());
-        attributes.put("input/0", "previous");
         return new Applied(output, new Use(layer, UUID.randomUUID(), output, List.of(), List.of(inlet), attributes));
     }
 
@@ -300,18 +299,19 @@ final class ModelAuthoring {
                 result, uses);
     }
 
-    static Model capturePositions(Model model, List<String> names, Map<String, String> recipes) {
+    static Model capturePositions(Model model, PositionPlan plan) {
         var author = new ModelAuthoring(model.stateInputs());
         var declaration = model.structure();
         var layer = declaration.layer();
         var attributes = new LinkedHashMap<>(declaration.attributes());
-        attributes.putAll(recipes);
+        if (plan.initialization() != null)
+            attributes.putAll(AuthoredLinear.positionRecipes(plan.name(), plan.initialization()));
         attributes.put("positionPrecision", model.precision().name());
         var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
         var ports = new ArrayList<Model.DataInput>(inputs.size());
         var markers = new ArrayList<Use>(inputs.size());
         for (int i = 0; i < inputs.size(); i++) {
-            ports.add(new Model.DataInput(names.get(i), i, Model.InputPolicy.EXACT));
+            ports.add(new Model.DataInput(plan.inputs().get(i), i, Model.InputPolicy.EXACT));
             markers.add(author.scopePort(layer.name() + "/input/" + i, "ScopeInput", inputs.get(i)));
         }
         var actuals = markers.stream().map(Use::result).toList();
@@ -341,8 +341,9 @@ final class ModelAuthoring {
 
     static Model captureBlock(Model model, LayerBlockPlan plan) {
         var author = new ModelAuthoring(model.stateInputs());
-        var layer = model.structure().layer();
-        var attributes = new LinkedHashMap<>(plan.options());
+        var declaration = model.structure();
+        var layer = declaration.layer();
+        var attributes = new LinkedHashMap<>(declaration.attributes());
         attributes.put("blockBoundary", "true");
         var inherited = new LinkedHashMap<String, Model.StateSlot>();
         plan.state().authoredChildren().forEach((child, mapped) -> child.source().ifPresent(source -> {
@@ -433,8 +434,11 @@ final class ModelAuthoring {
         return values.subList(0, count);
     }
 
-    static Model captureEmptyRepeat(Model model, String name) {
+    static Model captureEmptyRepeat(Model model) {
         var author = new ModelAuthoring(model.stateInputs());
+        var declaration = model.structure();
+        var layer = declaration.layer();
+        var name = layer.name();
         var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
         var outputs = new ArrayList<Tensor>(inputs.size());
         var inlets = new ArrayList<Model.DataInput>(inputs.size());
@@ -448,10 +452,8 @@ final class ModelAuthoring {
             inlets.add(new Model.DataInput(i == 0 ? "input" : "input/" + i, i, Model.InputPolicy.EXACT));
             outputs.add(result);
         }
-        var layer = new LayerInfo(name, "Repeat", model.inputDescriptors(), model.outputDescriptors(), List.of());
-        var attributes = Map.of("count", "0", "sharing", "shared");
-        var old = model.withInspection(List.of(layer), new ModelStructure(layer, List.of(), attributes));
-        return author.capture(old, inputs, inlets, outputs, new Use(layer, UUID.randomUUID(), null, List.of(), children, attributes), Set.of());
+        var root = new Use(layer, UUID.randomUUID(), null, List.of(), children, declaration.attributes());
+        return author.capture(model, inputs, inlets, outputs, root, Set.of());
     }
 
     static Model captureMerge(Model model, MergePlan plan) {
@@ -540,15 +542,16 @@ final class ModelAuthoring {
     static Model captureRepeat(Model model, RepeatPlan plan) {
         var author = new ModelAuthoring(model.stateInputs());
         var inputs = model.inputDescriptors().stream().map(Tensor::input).toList();
-        var hierarchy = model.structure();
+        var declaration = model.structure();
         var blocks = plan.blocks();
         var uses = new ArrayList<Use>(blocks.size());
         var values = inputs;
         for (int i = 0; i < blocks.size(); i++) {
             var block = blocks.get(i);
-            var layer = hierarchy.children().get(i).layer();
-            var applied = author.childBlock(block, layer, values, values.getFirst(), plan.state().names(block),
-                    plan.name() + "/" + i + "/", 0, values.size());
+            var prefix = plan.iterationPrefix(i);
+            var names = plan.state().names(block);
+            var layer = DeclaredPlan.scopedLayer(block.structure().layer(), prefix, names);
+            var applied = author.childBlock(block, layer, values, values.getFirst(), names, prefix, 0, values.size());
             values = applied.outputs();
             uses.add(applied.use().identified());
         }
@@ -558,7 +561,7 @@ final class ModelAuthoring {
             // Keep the original inference usable; RepeatPlan will reject the training write.
             throw new UnsupportedOperationException(invalidTraining.getMessage(), invalidTraining);
         }
-        var root = new Use(hierarchy.layer(), UUID.randomUUID(), null, List.of(), uses, hierarchy.attributes());
+        var root = new Use(declaration.layer(), UUID.randomUUID(), null, List.of(), uses, declaration.attributes());
         return author.capture(model, inputs, exactPorts(inputs.size()), values, root, Set.of());
     }
 

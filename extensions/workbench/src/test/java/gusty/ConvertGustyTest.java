@@ -205,9 +205,14 @@ class ConvertGustyTest {
                 .named("head/forecast");
         var head = (expandsBatchAxis ? headBuilder.expandDims(0) : headBuilder.reshape(1, 1, 3)).build();
         var children = new ArrayList<ModelStructure>();
-        for (String branch : List.of("station", "nwpHistory", "nwpOutlook"))
-            children.add(Model.builder().input(feature).named(branch + "/input").identity().build().structure().children().getFirst());
-        children.addAll(head.structure().children());
+        for (String branch : List.of("station", "nwpHistory", "nwpOutlook")) {
+            var port = List.of(feature);
+            var identity = new LayerInfo(branch + "/input", "identity", port, port, List.of());
+            children.add(new ModelStructure(identity, List.of(), Map.of()));
+        }
+        children.add(new ModelStructure(head.layers().getFirst(), List.of(), Map.of("outFeatures", "3", "bias", "true")));
+        children.add(new ModelStructure(head.layers().getLast(), List.of(), expandsBatchAxis
+                ? Map.of("axis", "0") : Map.of("shape", "Shape[1, 1, 3]")));
         var model = Model.define(head.precision(), inputs, head.schema(), head.stateInputs(), head.initializations(),
                 (values, state, mode) -> {
                     var joined = Tensor.concat(1, values.toArray(Tensor[]::new));

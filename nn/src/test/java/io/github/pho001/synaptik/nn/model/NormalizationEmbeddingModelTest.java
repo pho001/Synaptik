@@ -8,6 +8,8 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.NeuralOperation;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
@@ -46,6 +48,44 @@ class NormalizationEmbeddingModelTest {
         assertInitialValue(state, "layer/bias", StateRole.PARAMETER, domain, -2);
         assertInitialValue(state, "rms/scale", StateRole.PARAMETER, domain, 1);
         assertEquals(List.of("rms/scale"), model.layers().getLast().stateNames());
+    }
+
+    @Test
+    void batchNormWithOneObservationUsesRunningStateOnlyInInference() {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 4).named("norm").batchNorm(1).build();
+        var activation = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
+        var channels = new TensorDescriptor(DataType.FLOAT32, Shape.of(4));
+        assertEquals(activation, model.inputDescriptor());
+        assertEquals(activation, model.outputDescriptor());
+        assertTrue(model.source().isEmpty());
+
+        var initialized = model.initialState();
+        assertInitialValue(initialized, "norm/scale", StateRole.PARAMETER, channels.shape(), 1);
+        assertInitialValue(initialized, "norm/bias", StateRole.PARAMETER, channels.shape(), 0);
+        assertInitialValue(initialized, "norm/runningMean", StateRole.BUFFER, channels.shape(), 0);
+        assertInitialValue(initialized, "norm/runningVariance", StateRole.BUFFER, channels.shape(), 1);
+
+        var input = Tensor.input(activation);
+        var scale = Tensor.input(channels);
+        var bias = Tensor.input(channels);
+        var mean = Tensor.input(channels);
+        var variance = Tensor.input(channels);
+        var state = Map.of("norm/scale", scale, "norm/bias", bias, "norm/runningMean", mean, "norm/runningVariance", variance);
+        var inference = model.forward(List.of(input), state, ForwardMode.INFERENCE);
+        assertEquals(activation, inference.output().descriptor());
+        assertTrue(inference.updates().isEmpty());
+        var producer = inference.output().provenance().orElseThrow().producer();
+        assertEquals(new NeuralOperation.BatchNormInference(1, ScalarValue.float32(1e-5f)), producer.operation());
+        assertEquals(List.of(input, scale, bias, mean, variance), producer.inputs());
+        var exception = assertThrows(IllegalArgumentException.class,
+                () -> model.forward(List.of(input), state, ForwardMode.TRAINING));
+        assertTrue(exception.getMessage().contains("batchNormTraining reduction domain count 1 must be at least 2"));
+
+        var spatial = Model.builder().input(DataType.FLOAT32, 1, 4, 2).named("norm").batchNorm(1).build();
+        assertTrue(spatial.source().orElseThrow().modeInputIndex().isPresent());
+        var training = spatial.forward(Tensor.input(spatial.inputDescriptor()), ForwardMode.TRAINING);
+        assertEquals(spatial.inputDescriptor(), training.output().descriptor());
+        assertEquals(Set.of("norm/runningMean", "norm/runningVariance"), training.updates().keySet());
     }
 
     private static void assertInitialValue(StateSnapshot state, String name, StateRole role, Shape shape, float expected) {

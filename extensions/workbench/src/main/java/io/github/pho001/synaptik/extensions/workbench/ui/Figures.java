@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.extensions.workbench.ui;
 
 import io.github.pho001.synaptik.extensions.workbench.model.NetworkDiagram;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Audio;
+import io.github.pho001.synaptik.extensions.workbench.ui.Figure.AuthoredNetwork;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.FrequencyInput;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Heatmap;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Network;
@@ -83,6 +84,7 @@ public final class Figures {
             case Figure.FileOutput file -> FileFigures.exportButton(file, ready);
             case PoleZero poleZero -> poleZeroChart(poleZero);
             case Network network -> new NetworkDiagram(network.structure());
+            case AuthoredNetwork network -> NetworkDiagram.authored(network.source());
             case Audio audio -> new AudioPlayer(audio);
             case WavInput input -> new WavPicker(input, ready, apply);
             case FrequencyInput input -> frequencyPicker(input,

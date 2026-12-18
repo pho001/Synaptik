@@ -71,11 +71,12 @@ import java.util.function.BiFunction;
 import java.util.function.BinaryOperator;
 import java.util.function.Function;
 import java.util.function.IntFunction;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 /**
- * Mutable, caller-coordinated recipe builder; each build snapshots all recipes/configuration.
- * Precision and seed are global: their last values apply even to earlier appended recipes.
+ * Mutable, caller-coordinated model builder; each build snapshots the queued steps and configuration.
+ * Precision and seed are global: their last values apply even to earlier appended steps.
  * Build declares fresh automatic state leaves but allocates no state data and creates no backend.
  * Automatic names are {@code layers/<step>/weight}, {@code .../bias}, or recurrent
  * {@code .../inputWeight}, {@code .../hiddenWeight}. Every appended step counts, including transforms.
@@ -90,7 +91,7 @@ import java.util.function.UnaryOperator;
  */
 public final class ModelBuilder {
     private static final long STEP_SEED = 0x9E3779B97F4A7C15L;
-    private final List<Recipe> recipes = new ArrayList<>();
+    private final List<Command> commands = new ArrayList<>();
     private TensorDescriptor input;
     private final Map<String, TensorDescriptor> auxiliaryInputs = new LinkedHashMap<>();
     private PrecisionPolicy precision;
@@ -100,7 +101,7 @@ public final class ModelBuilder {
     private Initializer biases = Initializers.zeros();
     private final Map<String, WeightInitializer> layerWeights = new LinkedHashMap<>();
     private final Map<String, Initializer> layerBiases = new LinkedHashMap<>();
-    private final Set<String> recipeNames = new HashSet<>();
+    private final Set<String> stepNames = new HashSet<>();
     private String pendingName;
     private boolean exactInput;
     private BranchBuilder openFork;
@@ -298,13 +299,11 @@ public final class ModelBuilder {
         positive(vocabularySize, "vocabularySize");
         positive(embeddingSize, "embeddingSize");
         return append((context, value, index) -> {
-            context.attributes.put("vocabularySize", Long.toString(vocabularySize));
-            context.attributes.put("embeddingSize", Long.toString(embeddingSize));
             var options = context.options(index, false);
             Tensor weight = context.parameter(context.name(index) + "/weight", Shape.of(vocabularySize, embeddingSize),
                     Objects.requireNonNull(options.weights().forFans(embeddingSize, vocabularySize), "weight initializer"),
                     options.seed());
-            var attributes = new LinkedHashMap<>(context.attributes);
+            var attributes = embeddingDimensions(vocabularySize, embeddingSize);
             attributes.putAll(AuthoredLinear.recipes(options, false));
             return bindParameters(context, weight, null, attributes, true, true, (ids, table, ignored) -> table.embedding(ids));
         }, "Embedding");
@@ -320,11 +319,17 @@ public final class ModelBuilder {
     public ModelBuilder embedding(Tensor weight) {
         validateLeaf(weight, 2, "weight");
         return append((context, value, index) -> {
-            context.attributes.put("vocabularySize", Long.toString(extent(weight, 0)));
-            context.attributes.put("embeddingSize", Long.toString(extent(weight, 1)));
             context.supplied(context.name(index) + "/weight", weight);
-            return bindParameters(context, weight, null, context.attributes, false, true, (ids, table, ignored) -> table.embedding(ids));
+            return bindParameters(context, weight, null, embeddingDimensions(extent(weight, 0), extent(weight, 1)),
+                    false, true, (ids, table, ignored) -> table.embedding(ids));
         }, "Embedding");
+    }
+
+    private static Map<String, String> embeddingDimensions(long vocabularySize, long embeddingSize) {
+        var attributes = new LinkedHashMap<String, String>();
+        attributes.put("vocabularySize", Long.toString(vocabularySize));
+        attributes.put("embeddingSize", Long.toString(embeddingSize));
+        return attributes;
     }
 
     /**
@@ -347,8 +352,6 @@ public final class ModelBuilder {
     public ModelBuilder linear(long outFeatures, boolean bias) {
         positive(outFeatures, "outFeatures");
         return append((context, value, index) -> {
-            context.attributes.put("outFeatures", Long.toString(outFeatures));
-            context.attributes.put("bias", Boolean.toString(bias));
             int rank = value.descriptor().shape().rank();
             if (rank < 1) throw new IllegalArgumentException("linear requires rank at least one");
             long inFeatures = extent(value, rank - 1);
@@ -393,8 +396,6 @@ public final class ModelBuilder {
             }
         }
         return append((context, value, index) -> {
-            context.attributes.put("outFeatures", Long.toString(extent(weight, 0)));
-            context.attributes.put("bias", Boolean.toString(bias != null));
             context.supplied(context.name(index) + "/weight", weight);
             if (bias != null) context.supplied(context.name(index) + "/bias", bias);
             return bindParameters(context, weight, bias, Map.of(), false, false, ModelBuilder::affine);
@@ -430,7 +431,13 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder
      */
     public ModelBuilder identity() {
-        return transform("identity", UnaryOperator.identity(), Map.of("input/0", "previous"));
+        return append((context, value, index) -> {
+            context.declare((author, input, layer, prototype) -> {
+                var output = author.alias(input);
+                return new ModelAuthoring.Applied(output, ModelAuthoring.Use.leaf(layer, output, List.of()));
+            });
+            return (previous, inputs, mode, updates) -> new Result(previous.value(), null);
+        }, "identity");
     }
 
     /**
@@ -654,14 +661,13 @@ public final class ModelBuilder {
      */
     public ModelBuilder cast(DataType targetType) {
         Objects.requireNonNull(targetType, "targetType");
-        var attributes = Map.of("targetType", targetType.name(), "input/0", "previous");
+        var attributes = Map.of("targetType", targetType.name());
         return append((context, value, index) -> {
-            context.attributes.putAll(attributes);
-            context.authoredStep = (author, input, layer, prototype) -> {
+            context.declare((author, input, layer, prototype) -> {
                 var output = input.cast(targetType);
                 return new ModelAuthoring.Applied(output,
                         new ModelAuthoring.Use(layer, UUID.randomUUID(), output, List.of(), List.of(), attributes));
-            };
+            });
             return unary(input -> input.cast(targetType));
         }, "cast");
     }
@@ -1022,19 +1028,15 @@ public final class ModelBuilder {
                                 BinaryOperator<Tensor> operation) {
         StateEntry.validateName(Objects.requireNonNull(indicesInput, "input name"));
         return append((context, value, index) -> {
-            int port = context.namedInput(indicesInput);
-            context.attributes.putAll(attributes);
-            context.attributes.put("input/0", "previous");
-            context.attributes.put("input/1", indicesInput);
-            context.authoredStep = (author, previous, layer, prototypeOutput) -> {
-                // Inference may have passed through the very same tensor as the named indices.
-                // Keep the activation and named port separate even when those prototypes alias.
-                Tensor output = operation.apply(previous, context.runtimeInputs.get(port));
+            SideInput indices = context.sideInput(context.namedInput(indicesInput));
+            context.declare((author, previous, layer, prototypeOutput) -> {
+                // Keep the activation and named port separate even when their prototypes alias.
+                Tensor output = operation.apply(previous, indices.prototype());
                 return new ModelAuthoring.Applied(output,
                         new ModelAuthoring.Use(layer, UUID.randomUUID(), output, List.of(), List.of(), attributes));
-            };
-            return (previous, lengths, inputs, mode, updates) ->
-                    new Result(operation.apply(previous.value(), inputs.get(port)), null);
+            });
+            return (previous, inputs, mode, updates) ->
+                    new Result(operation.apply(previous.value(), indices.read(inputs)), null);
         }, kind);
     }
 
@@ -1164,14 +1166,17 @@ public final class ModelBuilder {
             throw new IllegalArgumentException("dropout probability must be finite and in [0, 1)");
         }
         return append((context, value, index) -> {
-            context.attributes.put("probability", Double.toString(probability));
             String rngName = context.name(index) + "/rng";
             long rngSeed = context.stepSeed(index);
             Tensor rng = context.state(rngName, StateRole.RNG, DataType.INT64, Shape.of(2), Initializers.rng(), rngSeed);
             GraphRngState stream = GraphRngState.fromTensor(rng);
-            context.authoredStep = (author, previous, layer, prototypeOutput) ->
-                    author.dropout(previous, layer, rngName, probability, rngSeed);
-            return (previous, lengths, inputs, mode, updates) -> {
+            if (value.descriptor().dataType().isFloating()) {
+                context.declare((author, previous, layer, prototypeOutput) ->
+                        author.dropout(previous, layer, rngName, probability, rngSeed));
+            } else {
+                context.hasInferenceOnlyStep = true;
+            }
+            return (previous, inputs, mode, updates) -> {
                 if (mode == ForwardMode.INFERENCE) return new Result(previous.value(), null);
                 var result = previous.value().dropout(probability, stream);
                 updates.put(rngName, result.nextState().tensor());
@@ -1209,9 +1214,6 @@ public final class ModelBuilder {
             Shape shape = value.descriptor().shape();
             if (shape.rank() < 2) throw new IllegalArgumentException("batchNorm requires rank at least two");
             int axis = shape.normalizeAxis(channelAxis);
-            context.attributes.put("channelAxis", Integer.toString(axis));
-            context.attributes.put("momentum", Double.toString(momentum));
-            context.attributes.put("epsilon", Double.toString(epsilon));
             Shape channels = Shape.of(extent(value, axis));
             String prefix = context.name(index);
             long seed = context.stepSeed(index);
@@ -1219,11 +1221,17 @@ public final class ModelBuilder {
             var affine = NormalizationState.parameters(prefix, channels, bias, seed, context::parameter);
             var running = NormalizationState.runningStatistics(prefix, channels, seed, context::buffer);
             var options = new NormalizationState.BatchOptions(axis, momentum, epsilon);
-            var attributes = normalizationOptions(context, prefix, seed, true, bias);
-            var precision = context.policy;
-            context.authoredStep = (author, previous, layer, prototypeOutput) ->
-                    author.batchNorm(layer, previous, prefix, attributes, precision, options);
-            return (previous, lengths, inputs, mode, updates) -> {
+            if (batchNormInferenceOnly(shape, axis)) {
+                context.hasInferenceOnlyStep = true;
+            } else {
+                var attributes = normalizationOptions(prefix, seed, true, bias, Map.of(
+                        "channelAxis", Integer.toString(axis), "momentum", Double.toString(momentum),
+                        "epsilon", Double.toString(epsilon)));
+                var precision = context.policy;
+                context.declare((author, previous, layer, prototypeOutput) ->
+                        author.batchNorm(layer, previous, prefix, attributes, precision, options));
+            }
+            return (previous, inputs, mode, updates) -> {
                 var operands = List.of(previous.value(), affine.scale(), affine.bias(),
                         updates.getOrDefault(running.meanName(), running.mean()), updates.getOrDefault(running.varianceName(), running.variance()));
                 boolean training = mode == ForwardMode.TRAINING;
@@ -1287,19 +1295,17 @@ public final class ModelBuilder {
                         : "InstanceNorm requires batch, channel and at least one spatial axis");
             }
             long channels = extent(value, 1);
-            if (grouped) {
-                if (channels % groups != 0) {
-                    throw new IllegalArgumentException("Channel count must be divisible by groups");
-                }
-                context.attributes.put("groups", Long.toString(groups));
+            if (grouped && channels % groups != 0) {
+                throw new IllegalArgumentException("Channel count must be divisible by groups");
             }
-            context.attributes.put("channelAxis", "1");
-            context.attributes.put("epsilon", Double.toString(epsilon));
             var prefix = context.name(index);
             long seed = context.stepSeed(index);
             var biasInitializer = context.bias(index);
             var affine = NormalizationState.parameters(prefix, Shape.of(channels), biasInitializer, seed, context::parameter);
-            return bindNormalization(context, prefix, affine, normalizationOptions(context, prefix, seed, false, biasInitializer),
+            var attributes = normalizationOptions(prefix, seed, false, biasInitializer, grouped
+                    ? Map.of("channelAxis", "1", "epsilon", Double.toString(epsilon), "groups", Long.toString(groups))
+                    : Map.of("channelAxis", "1", "epsilon", Double.toString(epsilon)));
+            return bindNormalization(context, prefix, affine, attributes,
                     (input, scale, bias) -> NormalizationState.channel(input, scale, bias, groups, stabilizer));
         }, kind);
     }
@@ -1374,13 +1380,13 @@ public final class ModelBuilder {
             throw new IllegalArgumentException("epsilon must be finite and positive");
         }
         return append((context, value, index) -> {
-            context.attributes.put("normalizedShape", normalizedShape.toString());
-            context.attributes.put("epsilon", Double.toString(epsilon));
             var prefix = context.name(index);
             long seed = context.stepSeed(index);
             var biasInitializer = rms ? null : context.bias(index);
             var affine = NormalizationState.parameters(prefix, normalizedShape, biasInitializer, seed, context::parameter);
-            return bindNormalization(context, prefix, affine, normalizationOptions(context, prefix, seed, false, biasInitializer),
+            var attributes = normalizationOptions(prefix, seed, false, biasInitializer,
+                    Map.of("normalizedShape", normalizedShape.toString(), "epsilon", Double.toString(epsilon)));
+            return bindNormalization(context, prefix, affine, attributes,
                     (input, scale, bias) -> NormalizationState.trailing(input, scale, bias, normalizedShape, epsilon));
         }, rms ? "RMSNorm" : "LayerNorm");
     }
@@ -1395,7 +1401,8 @@ public final class ModelBuilder {
     public ModelBuilder then(UnaryOperator<Tensor> transform) {
         Objects.requireNonNull(transform, "transform");
         return append((context, value, index) -> {
-            context.authoredStep = (author, previous, layer, prototypeOutput) -> {
+            context.hasJavaCallbacks = true;
+            context.declare((author, previous, layer, prototypeOutput) -> {
                 author.retainClosed(List.of(value), List.of(prototypeOutput));
                 Tensor formal = Tensor.input(value.descriptor());
                 var formals = List.of(formal);
@@ -1405,7 +1412,7 @@ public final class ModelBuilder {
                 Tensor output = author.alias(
                         TensorExpressions.substitute(List.of(trial), Map.of(formal, previous)).getFirst());
                 return new ModelAuthoring.Applied(output, author.opaque(layer, output, Map.of()));
-            };
+            });
             return unary(transform);
         }, "Transform");
     }
@@ -1414,10 +1421,8 @@ public final class ModelBuilder {
         var operation = activation.bind(option);
         return append((context, value, index) -> {
             var precision = context.policy;
-            context.attributes.put("input/0", "previous");
-            if (activation.option() != null) context.attributes.put(activation.option(), option);
-            context.authoredStep = (author, input, layer, prototype) ->
-                    author.activation(layer, input, activation, option, precision, operation);
+            context.declare((author, input, layer, prototype) ->
+                    author.activation(layer, input, activation, option, precision, operation));
             return unary(operation);
         }, activation.kind());
     }
@@ -1427,10 +1432,8 @@ public final class ModelBuilder {
         var attributes = reduction.attributes();
         return append((context, value, index) -> {
             var precision = context.policy;
-            context.attributes.putAll(attributes);
-            context.attributes.put("input/0", "previous");
-            context.authoredStep = (author, input, layer, prototype) ->
-                    author.axisReduction(layer, input, attributes, precision, operation);
+            context.declare((author, input, layer, prototype) ->
+                    author.axisReduction(layer, input, attributes, precision, operation));
             return unary(operation);
         }, reduction.kind());
     }
@@ -1439,10 +1442,9 @@ public final class ModelBuilder {
         String role = indices ? "indices" : "values";
         var options = Map.of("k", Long.toString(k), "axis", Integer.toString(axis));
         return append((context, value, index) -> {
-            context.attributes.putAll(options);
-            context.attributes.put("input/0", "previous");
-            context.authoredStep = (author, input, layer, prototype) ->
-                    author.topKProjection(layer, input, value, prototype, options, context.policy, role, indices ? 1 : 0);
+            var precision = context.policy;
+            context.declare((author, input, layer, prototype) ->
+                    author.topKProjection(layer, input, value, prototype, options, precision, role, indices ? 1 : 0));
             return unary(input -> {
                 var ports = input.topK(k, axis);
                 return indices ? ports.indices() : ports.values();
@@ -1454,10 +1456,8 @@ public final class ModelBuilder {
                                           boolean hasReference) {
         return append((context, value, index) -> {
             var precision = context.policy;
-            context.attributes.putAll(options);
-            context.attributes.put("input/0", "previous");
-            context.authoredStep = (author, input, layer, prototype) ->
-                    author.transform(layer, input, value, prototype, options, precision, hasReference);
+            context.declare((author, input, layer, prototype) ->
+                    author.transform(layer, input, value, prototype, options, precision, hasReference));
             return unary(operation);
         }, kind);
     }
@@ -1481,22 +1481,9 @@ public final class ModelBuilder {
     private ModelBuilder authoredPooling(String kind, Map<String, String> attributes, UnaryOperator<Tensor> operation) {
         return append((context, prototype, index) -> {
             var precision = context.policy;
-            context.attributes.putAll(attributes);
-            context.authoredStep = (author, input, layer, output) ->
-                    author.pooling(layer, input, prototype, output, attributes, precision);
+            context.declare((author, input, layer, output) ->
+                    author.pooling(layer, input, prototype, output, attributes, precision));
             return unary(operation);
-        }, kind);
-    }
-
-    private ModelBuilder transform(String kind, UnaryOperator<Tensor> transform) {
-        return transform(kind, transform, Map.of());
-    }
-
-    private ModelBuilder transform(String kind, UnaryOperator<Tensor> transform, Map<String, String> attributes) {
-        Objects.requireNonNull(transform, "transform");
-        return append((context, value, index) -> {
-            context.attributes.putAll(attributes);
-            return unary(transform);
         }, kind);
     }
 
@@ -1512,7 +1499,7 @@ public final class ModelBuilder {
         requireClosedFork();
         StateEntry.validateName(Objects.requireNonNull(name, "name"));
         if (pendingName != null) throw new IllegalStateException("Use the fork name instead of a pending step name");
-        if (recipeNames.contains(name)) throw new IllegalArgumentException("Duplicate layer name: " + name);
+        if (stepNames.contains(name)) throw new IllegalArgumentException("Duplicate layer name: " + name);
         openFork = new BranchBuilder(this, name);
         return openFork;
     }
@@ -1755,7 +1742,7 @@ public final class ModelBuilder {
      */
     public ModelBuilder repeat(String name, int count, boolean shareWeights,
                                BiFunction<List<TensorDescriptor>, Integer, Model> factory, String... auxiliaryInputs) {
-        return repeatRecipe(name, count, shareWeights, factory, -1, auxiliaryInputs);
+        return appendRepeat(name, count, shareWeights, factory, -1, auxiliaryInputs);
     }
 
     /**
@@ -1774,10 +1761,10 @@ public final class ModelBuilder {
                                BiFunction<List<TensorDescriptor>, Integer, Model> factory, int outputIndex,
                                String... auxiliaryInputs) {
         if (outputIndex < 0) throw new IllegalArgumentException("Output index must be nonnegative");
-        return repeatRecipe(name, count, shareWeights, factory, outputIndex, auxiliaryInputs);
+        return appendRepeat(name, count, shareWeights, factory, outputIndex, auxiliaryInputs);
     }
 
-    private ModelBuilder repeatRecipe(String name, int count, boolean shareWeights,
+    private ModelBuilder appendRepeat(String name, int count, boolean shareWeights,
                                       BiFunction<List<TensorDescriptor>, Integer, Model> factory,
                                       int outputIndex, String[] auxiliaryInputs) {
         Objects.requireNonNull(factory, "factory");
@@ -1864,7 +1851,7 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder for subsequent configuration
      */
     public ModelBuilder scan(String name, Model step, String... invariants) {
-        return scanRecipe(name, step, 0, 1, 0, false, -1, inputNames(invariants));
+        return appendScan(name, step, 0, 1, 0, false, -1, inputNames(invariants));
     }
 
     /**
@@ -1887,11 +1874,11 @@ public final class ModelBuilder {
     public ModelBuilder scan(String name, Model step, int carryCount, int sequenceCount,
                              int sequenceAxis, boolean reverse, int outputIndex, String... auxiliaryInputs) {
         if (outputIndex < 0) throw new IllegalArgumentException("Output index must be nonnegative");
-        return scanRecipe(name, step, carryCount, sequenceCount, sequenceAxis, reverse,
+        return appendScan(name, step, carryCount, sequenceCount, sequenceAxis, reverse,
                 outputIndex, inputNames(auxiliaryInputs));
     }
 
-    private ModelBuilder scanRecipe(String name, Model step, int carryCount, int sequenceCount,
+    private ModelBuilder appendScan(String name, Model step, int carryCount, int sequenceCount,
                                     int sequenceAxis, boolean reverse, int outputIndex, String[] references) {
         Objects.requireNonNull(step, "step");
         if (carryCount < 0 || sequenceCount <= 0 || carryCount > step.inputDescriptors().size() - sequenceCount)
@@ -1962,67 +1949,48 @@ public final class ModelBuilder {
             throw new IllegalArgumentException("Block auxiliary input count mismatch: " + context.name(index));
         if (context.policy != child.precision() || !value.descriptor().equals(child.inputDescriptors().getFirst()))
             throw new IllegalArgumentException("Block input/precision mismatch: " + context.name(index));
-        int[] sideInputs = new int[references.length];
         for (int side = 0; side < references.length; side++) {
-            int runtimeIndex = context.namedInput(references[side]);
-            if (!child.inputDescriptors().get(side + 1).equals(context.runtimeInputs.get(runtimeIndex).descriptor()))
+            SideInput input = context.sideInput(context.namedInput(references[side]));
+            if (!child.inputDescriptors().get(side + 1).equals(input.prototype().descriptor()))
                 throw new IllegalArgumentException("Block auxiliary input descriptor mismatch: " + references[side]);
-            sideInputs[side] = runtimeIndex;
         }
+        var sideInputs = context.sideInputs;
         TensorDescriptor selected = child.outputDescriptors().get(outputIndex);
         if (residual && !value.descriptor().equals(selected))
             throw new IllegalArgumentException("Residual requires identical input/output descriptors");
-        var names = context.state.bindChild(prefix, child);
-        context.layerStates.addAll(names.values());
+        var state = context.state;
+        var names = state.bindChild(prefix, child);
+        context.hasJavaCallbacks |= child.source().isEmpty();
+        String name = context.name(index), kind = context.commands.get(index).kind();
         for (LayerInfo row : child.layers()) {
             boolean generatedRoot = prefix.isEmpty() && implicitModelRoot(row);
-            context.nestedLayers.add(new LayerInfo(generatedRoot ? context.name(index) : prefix + row.name(),
-                    generatedRoot ? context.recipes.get(index).kind() : row.kind(), row.inputs(), row.outputs(),
+            context.layers.add(new LayerInfo(generatedRoot ? name : prefix + row.name(),
+                    generatedRoot ? kind : row.kind(), row.inputs(), row.outputs(),
                     row.stateNames().stream().map(names::get).toList()));
         }
-        var residualAdd = residual ? new LayerInfo(context.name(index) + "/add", "ResidualAdd",
+        var residualAdd = residual ? new LayerInfo(name + "/add", "ResidualAdd",
                 List.of(value.descriptor(), selected), List.of(value.descriptor()), List.of()) : null;
-        if (residual) context.nestedLayers.add(residualAdd);
-        ModelStructure structure = child.structure().rebase(prefix, names);
-        if (prefix.isEmpty() && implicitModelRoot(structure.layer())) {
-            LayerInfo root = structure.layer();
-            structure = new ModelStructure(new LayerInfo(context.name(index), context.recipes.get(index).kind(),
-                    root.inputs(), root.outputs(), root.stateNames()), structure.children(), structure.attributes());
-        }
-        var attributes = new LinkedHashMap<>(structure.attributes());
-        attributes.put("input/0", "previous");
-        for (int side = 0; side < references.length; side++) attributes.put("input/" + (side + 1), references[side]);
-        structure = new ModelStructure(structure.layer(), structure.children(), attributes);
-        if (child.outputDescriptors().size() != 1) {
-            LayerInfo projection = new LayerInfo(context.name(index) + "/output", "Select",
-                    child.outputDescriptors(), List.of(selected), List.of());
-            context.nestedLayers.add(projection);
-            structure = new ModelStructure(new LayerInfo(context.name(index), "Projection",
-                    child.inputDescriptors(), List.of(selected), structure.layer().stateNames()),
-                    List.of(structure, new ModelStructure(projection, List.of(), Map.of("index", "" + outputIndex))),
-                    Map.of("outputIndex", "" + outputIndex));
-        }
-        if (residual) {
-            structure = new ModelStructure(new LayerInfo(context.name(index), "Residual",
-                    child.inputDescriptors(), List.of(selected), structure.layer().stateNames()),
-                    List.of(structure, new ModelStructure(residualAdd, List.of(), Map.of())), Map.of("skipInput", "0"));
-        }
-        context.nestedStructure = structure;
-        context.authoredStep = (author, previous, layer, prototypeOutput) -> {
-            var actual = new ArrayList<Tensor>(sideInputs.length + 1);
+        if (residual) context.layers.add(residualAdd);
+        var projection = child.outputDescriptors().size() == 1 ? null
+                : new LayerInfo(name + "/output", "Select", child.outputDescriptors(), List.of(selected), List.of());
+        if (projection != null) context.layers.add(projection);
+        var boundary = new LayerInfo(name, residual ? "Residual" : projection != null ? "Projection" : kind,
+                child.inputDescriptors(), List.of(selected), List.copyOf(names.values()));
+        context.childLayer = boundary;
+        context.childPresentation = () -> describeChild(child, boundary, kind, names, prefix, projection, residualAdd, outputIndex);
+        context.declare((author, previous, layer, prototypeOutput) -> {
+            var actual = new ArrayList<Tensor>(sideInputs.size() + 1);
             actual.add(previous);
-            for (int runtimeIndex : sideInputs) actual.add(context.runtimeInputs.get(runtimeIndex));
-            var selectedLayer = new LayerInfo(context.name(index), layer.kind(), child.inputDescriptors(),
-                    List.of(selected), List.copyOf(names.values()));
-            var applied = author.child(child, selectedLayer, actual, value, names, prefix, outputIndex);
-            if (child.outputDescriptors().size() > 1 && switch (applied.use().layer().kind()) {
+            for (SideInput input : sideInputs) actual.add(input.prototype());
+            var applied = author.child(child, layer, actual, value, names, prefix, outputIndex);
+            if (projection != null && switch (applied.use().layer().kind()) {
                 case "Repeat", "Conditional", "While", "Scan" -> true;
                 default -> applied.use().attributes().containsKey("blockBoundary");
             }) {
                 var out = author.alias(applied.output());
-                var projection = new LayerInfo(layer.name(), "Projection", List.of(out.descriptor()),
+                var selectedLayer = new LayerInfo(layer.name(), "Projection", List.of(out.descriptor()),
                         List.of(out.descriptor()), layer.stateNames());
-                var selector = new ModelAuthoring.Use(projection, UUID.randomUUID(), out, List.of(), List.of(applied.use()),
+                var selector = new ModelAuthoring.Use(selectedLayer, UUID.randomUUID(), out, List.of(), List.of(applied.use()),
                         Map.of("outputIndex", Integer.toString(outputIndex)));
                 return new ModelAuthoring.Applied(out, selector);
             }
@@ -2032,16 +2000,34 @@ public final class ModelBuilder {
             return new ModelAuthoring.Applied(result,
                     new ModelAuthoring.Use(layer, UUID.randomUUID(), null, List.of(), List.of(applied.use(), sum),
                             Map.of("skipInput", "0")));
-        };
-        return (previous, lengths, inputs, mode, updates) -> {
-            var actual = new ArrayList<Tensor>(sideInputs.length + 1);
+        });
+        return (previous, inputs, mode, updates) -> {
+            var actual = new ArrayList<Tensor>(sideInputs.size() + 1);
             actual.add(previous.value());
-            for (int runtimeIndex : sideInputs) actual.add(inputs.get(runtimeIndex));
-            ForwardResult result = context.state.forward(child, names, actual, mode, updates);
+            for (SideInput input : sideInputs) actual.add(input.read(inputs));
+            ForwardResult result = state.forward(child, names, actual, mode, updates);
             Tensor selectedOutput = result.outputs().get(outputIndex);
             Tensor output = residual ? previous.value().add(selectedOutput) : selectedOutput;
             return new Result(output, null);
         };
+    }
+
+    private static ModelStructure describeChild(Model child, LayerInfo boundary, String kind, Map<String, String> names,
+                                                String prefix, LayerInfo projection, LayerInfo residualAdd, int outputIndex) {
+        ModelStructure structure = DetachedPresentation.of(child).rebase(prefix, names);
+        LayerInfo root = structure.layer();
+        if (prefix.isEmpty() && implicitModelRoot(root)) {
+            var named = new LayerInfo(boundary.name(), kind, root.inputs(), root.outputs(), root.stateNames());
+            structure = new ModelStructure(named, structure.children(), structure.attributes());
+        }
+        if (projection != null) {
+            var output = new ModelStructure(projection, List.of(), Map.of("index", Integer.toString(outputIndex)));
+            return new ModelStructure(boundary, List.of(structure, output), Map.of("outputIndex", Integer.toString(outputIndex)));
+        }
+        if (residualAdd != null)
+            return new ModelStructure(boundary, List.of(structure, new ModelStructure(residualAdd, List.of(), Map.of())),
+                    Map.of("skipInput", "0"));
+        return structure;
     }
 
     /**
@@ -2363,12 +2349,13 @@ public final class ModelBuilder {
         Map<String, Tensor> bindings = Model.canonicalBindings(schema, stateInputs);
         Objects.requireNonNull(transform, "transform");
         return append((context, value, index) -> {
+            context.hasJavaCallbacks = true;
             var roles = new LinkedHashMap<String, String>();
             for (StateEntry entry : schema.entries()) {
                 var local = entry.name();
                 roles.put(local, context.bind(entry, bindings.get(local), initializers.get(local)));
             }
-            context.authoredStep = (author, previous, layer, prototypeOutput) -> {
+            context.declare((author, previous, layer, prototypeOutput) -> {
                 var prototypeInputs = new ArrayList<Tensor>(bindings.size() + 1);
                 prototypeInputs.add(value);
                 prototypeInputs.addAll(bindings.values());
@@ -2385,8 +2372,8 @@ public final class ModelBuilder {
                 for (String slot : roles.values()) actuals.put(trialInputs.get(port++), author.state(slot));
                 Tensor output = author.alias(TensorExpressions.substitute(List.of(trial), actuals).getFirst());
                 return new ModelAuthoring.Applied(output, author.opaque(layer, output, roles));
-            };
-            return (previous, lengths, inputs, mode, updates) -> {
+            });
+            return (previous, inputs, mode, updates) -> {
                 Map<String, Tensor> state = bindings;
                 if (!bindings.isEmpty() && !updates.isEmpty()) {
                     var current = new LinkedHashMap<>(bindings);
@@ -2610,15 +2597,6 @@ public final class ModelBuilder {
         for (long size : kernel) positive(size, "kernel extent");
         if (outChannels % groups != 0) throw new IllegalArgumentException("outChannels must be divisible by groups");
         return append((context, value, index) -> {
-            context.attributes.putAll(geometry);
-            context.attributes.put("groups", Long.toString(groups));
-            context.attributes.put("outChannels", Long.toString(outChannels));
-            context.attributes.put("bias", Boolean.toString(bias));
-            if (!transposed) {
-                var axes = List.of("kernelDepth", "kernelHeight", "kernelWidth");
-                for (int axis = 0; axis < kernel.length; axis++)
-                    context.attributes.put(axes.get(axes.size() - kernel.length + axis), Long.toString(kernel[axis]));
-            }
             if (value.descriptor().shape().rank() != kernel.length + 2) {
                 throw new IllegalArgumentException("convolution input rank mismatch");
             }
@@ -2626,7 +2604,15 @@ public final class ModelBuilder {
             var options = context.options(index, bias);
             var weights = ConvolutionWeights.declare(context.name(index), inChannels, outChannels, kernel,
                     groups, transposed, bias, options, context::parameter);
-            var attributes = new LinkedHashMap<>(context.attributes);
+            var attributes = new LinkedHashMap<>(geometry);
+            attributes.put("groups", Long.toString(groups));
+            attributes.put("outChannels", Long.toString(outChannels));
+            attributes.put("bias", Boolean.toString(bias));
+            if (!transposed) {
+                var axes = List.of("kernelDepth", "kernelHeight", "kernelWidth");
+                for (int axis = 0; axis < kernel.length; axis++)
+                    attributes.put(axes.get(axes.size() - kernel.length + axis), Long.toString(kernel[axis]));
+            }
             attributes.putAll(AuthoredLinear.convolutionRecipes(options, bias, weights.fanIn(), weights.fanOut()));
             return bindParameters(context, weights.weight(), weights.bias(), attributes, true, true, operation);
         }, transposed ? "ConvTranspose" : "Conv" + kernel.length + "d");
@@ -2847,32 +2833,43 @@ public final class ModelBuilder {
         long hiddenSize = options.hiddenSize();
         boolean lengthAware = options.lengths() == SequenceLengths.SHARED_INPUT;
         return append((context, value, index) -> {
-            context.attributes.put("hiddenSize", Long.toString(hiddenSize));
-            context.attributes.put("direction", options.direction().name());
-            context.attributes.put("initialState", options.initialState().name());
-            context.attributes.put("lengthAware", Boolean.toString(lengthAware));
             if (value.descriptor().shape().rank() != 3) throw new IllegalArgumentException("recurrent requires TBF rank three");
             long time = extent(value, 0), batch = extent(value, 1), features = extent(value, 2);
             if (lengthAware) context.scanGeometry(time, batch);
+            var lengths = lengthAware ? context.sideInput(1) : null;
             DataType stateType = context.policy.parameterType();
             String name = context.name(index);
             var initialization = context.options(index);
             var weights = RecurrentWeights.declare(name, features, hiddenSize, gates, initialization, context::parameter);
-            AuthoredLinear.exportRecurrentRecipes(name, initialization, context.attributes);
+            var attributes = new LinkedHashMap<>(Map.of("hiddenSize", Long.toString(hiddenSize),
+                    "direction", options.direction().name(), "initialState", options.initialState().name(),
+                    "lengthAware", Boolean.toString(lengthAware)));
+            AuthoredLinear.exportRecurrentRecipes(name, initialization, attributes);
             TensorDescriptor initialDescriptor = new TensorDescriptor(stateType, Shape.of(batch, hiddenSize));
-            int hiddenInput = options.initialState() == RecurrentInitialState.INPUT
-                    ? context.recurrentInput(initialDescriptor, context.name(index) + "/initialHidden") : -1;
-            int cellInput = hiddenInput >= 0 && gates == 4
-                    ? context.recurrentInput(initialDescriptor, context.name(index) + "/initialCell") : -1;
-            return (previous, lengths, inputs, mode, updates) -> {
-                Tensor actualLengths = lengthAware ? Objects.requireNonNull(lengths, "lengths")
-                        : Tensor.full(Shape.of(batch), ScalarValue.int64(time));
-                Tensor hidden = hiddenInput >= 0 ? inputs.get(hiddenInput)
-                        : Tensor.full(initialDescriptor.shape(), ScalarValue.zero(stateType));
+            var hiddenInput = options.initialState() == RecurrentInitialState.INPUT
+                    ? context.recurrentInput(initialDescriptor, name + "/initialHidden") : null;
+            var cellInput = hiddenInput != null && gates == 4
+                    ? context.recurrentInput(initialDescriptor, name + "/initialCell") : null;
+            context.declaration = (author, previous, uses, layer, prototype) -> {
+                var outputs = prototype.finalCell() == null ? List.of(prototype.value(), prototype.finalHidden())
+                        : List.of(prototype.value(), prototype.finalHidden(), prototype.finalCell());
+                var replacements = new IdentityHashMap<Tensor, Tensor>(4);
+                replacements.put(value, previous.value());
+                replacements.put(weights.inputWeight(), author.state(name + "/inputWeight"));
+                replacements.put(weights.hiddenWeight(), author.state(name + "/hiddenWeight"));
+                replacements.put(weights.bias(), author.state(name + "/bias"));
+                var authored = TensorExpressions.substitute(outputs, replacements);
+                uses.add(author.recurrentUse(layer, attributes, authored));
+                return new Result(authored.getFirst(), authored.get(1));
+            };
+            return (previous, inputs, mode, updates) -> {
+                Tensor actualLengths = lengths == null ? Tensor.full(Shape.of(batch), ScalarValue.int64(time)) : lengths.read(inputs);
+                Tensor hidden = hiddenInput == null ? Tensor.full(initialDescriptor.shape(), ScalarValue.zero(stateType))
+                        : hiddenInput.read(inputs);
                 Tensor cell = null;
                 if (gates == 4) {
-                    cell = cellInput >= 0 ? inputs.get(cellInput)
-                            : Tensor.full(initialDescriptor.shape(), ScalarValue.zero(stateType));
+                    cell = cellInput == null ? Tensor.full(initialDescriptor.shape(), ScalarValue.zero(stateType))
+                            : cellInput.read(inputs);
                 }
                 var result = weights.scan(previous.value(), actualLengths, hidden, cell, options.direction());
                 return new Result(result.getFirst(), result.get(1), gates == 4 ? result.get(2) : null);
@@ -2888,11 +2885,19 @@ public final class ModelBuilder {
      */
     public ModelBuilder finalHidden() {
         requireInput();
-        if (recipes.isEmpty() || recipes.getLast().recurrentLengths() == null) {
+        if (commands.isEmpty() || commands.getLast().recurrentLengths() == null) {
             throw new IllegalStateException("finalHidden must immediately follow an RNN, GRU or LSTM");
         }
-        return append((context, value, index) -> (previous, lengths, inputs, mode, updates) ->
-                new Result(Objects.requireNonNull(previous.finalHidden(), "finalHidden"), null), "FinalHidden");
+        return append((context, value, index) -> {
+            context.declaration = (author, previous, uses, layer, prototype) -> {
+                Tensor hidden = previous.finalHidden();
+                Tensor output = author.alias(hidden);
+                var selection = new LayerInfo(layer.name(), layer.kind(), List.of(hidden.descriptor()), layer.outputs(), List.of());
+                uses.add(ModelAuthoring.Use.leaf(selection, output, List.of()));
+                return new Result(output, null);
+            };
+            return (previous, inputs, mode, updates) -> new Result(previous.finalHidden(), null);
+        }, "FinalHidden");
     }
 
     /**
@@ -2902,15 +2907,20 @@ public final class ModelBuilder {
      * @return this caller-coordinated builder for subsequent configuration
      */
     public ModelBuilder lastTimeStep() {
-        return transform("LastTimeStep", value -> {
-            if (value.descriptor().shape().rank() != 3) throw new IllegalArgumentException("lastTimeStep requires TBF rank three");
+        return append((context, value, index) -> {
+            if (value.descriptor().shape().rank() != 3)
+                throw new IllegalArgumentException("lastTimeStep requires TBF rank three");
             extent(value, 0);
-            return value.select(0, -1);
-        });
+            context.declare((author, input, layer, prototype) -> {
+                var output = input.select(0, -1);
+                return new ModelAuthoring.Applied(output, ModelAuthoring.Use.leaf(layer, output, List.of()));
+            });
+            return unary(input -> input.select(0, -1));
+        }, "LastTimeStep");
     }
 
     /**
-     * Snapshots the current recipe into a fresh symbolic model. Length-aware recurrent steps share one
+     * Snapshots the current steps into a fresh symbolic model. Length-aware recurrent steps share one
      * INT64[batch] input after the features. Initialization and device execution remain explicit.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelBuilderBuild0"}
@@ -2920,9 +2930,9 @@ public final class ModelBuilder {
         requireInput();
         requireClosedFork();
         if (pendingName != null) throw new IllegalStateException("Named step has not been appended: " + pendingName);
-        List<Recipe> snapshot = List.copyOf(recipes);
+        List<Command> snapshot = List.copyOf(commands);
         if (snapshot.isEmpty()) throw new IllegalStateException("at least one step is required");
-        boolean withLengths = snapshot.stream().anyMatch(Recipe::usesSharedLengths);
+        boolean withLengths = snapshot.stream().anyMatch(Command::usesSharedLengths);
         PrecisionPolicy policy = precision == null ? defaultPrecision(input.dataType()) : precision;
         boolean prepare = !exactInput;
         if (prepare && input.dataType() == DataType.FLOAT64 && policy.parameterType() != DataType.FLOAT64) {
@@ -2936,141 +2946,80 @@ public final class ModelBuilder {
         Tensor prototype = Tensor.input(descriptor);
         Context context = new Context(policy, seed, prototype, withLengths, snapshot, weights, biases,
                 Map.copyOf(layerWeights), Map.copyOf(layerBiases), new LinkedHashMap<>(auxiliaryInputs));
-        BoundComposition composition = scope.call(() -> {
-            var bound = new ArrayList<Step>();
-            var trace = new ArrayList<AuthoredTrace>();
-            Tensor prepared = prepare ? prepareInput(prototype, policy) : prototype;
+        var steps = new ArrayList<Step>(snapshot.size());
+        var declarations = new ArrayList<BoundDeclaration>(snapshot.size());
+        Tensor prepared = scope.call(() -> prepare ? prepareInput(prototype, policy) : prototype);
+        Tensor output = scope.call(() -> {
             Result current = new Result(prepared, null);
             for (int index = 0; index < snapshot.size(); index++) {
-                Recipe recipe = snapshot.get(index);
-                context.layerStates.clear();
-                context.attributes.clear();
-                context.nestedLayers.clear();
-                context.nestedStructure = null;
-                context.authoredStep = null;
-                Result previous = current;
+                Command command = snapshot.get(index);
+                context.beginStep();
                 TensorDescriptor stepInput = current.value().descriptor();
-                int previousInputs = context.runtimeInputs.size();
-                Step step = recipe.factory().bind(context, current.value(), index);
-                bound.add(step);
-                current = step.apply(current, context.lengths, context.runtimeInputs, ForwardMode.INFERENCE, Map.of());
-                List<Tensor> separateInputs = List.of();
-                if (context.nestedLayers.isEmpty()) {
-                    var descriptors = new ArrayList<TensorDescriptor>();
-                    descriptors.add(stepInput);
-                    if (recipe.usesSharedLengths() || context.attributes.containsKey("input/1")
-                            || previousInputs < context.runtimeInputs.size()) {
-                        var sides = new ArrayList<Tensor>();
-                        if (recipe.usesSharedLengths()) sides.add(context.lengths);
-                        for (int port = 1; context.attributes.containsKey("input/" + port); port++)
-                            sides.add(context.runtimeInputs.get(context.namedInput(context.attributes.get("input/" + port))));
-                        sides.addAll(context.runtimeInputs.subList(previousInputs, context.runtimeInputs.size()));
-                        for (Tensor side : sides) descriptors.add(side.descriptor());
-                        separateInputs = sides;
-                    }
-                    LayerInfo layer = new LayerInfo(context.name(index), recipe.kind(), descriptors,
+                Step step = command.factory().bind(context, current.value(), index);
+                steps.add(step);
+                current = step.apply(current, context.runtimeInputs, ForwardMode.INFERENCE, Map.of());
+                LayerInfo layer = context.childLayer;
+                if (layer == null) {
+                    layer = new LayerInfo(context.name(index), command.kind(), context.inputDescriptors(stepInput),
                             List.of(current.value().descriptor()), List.copyOf(context.layerStates));
                     context.layers.add(layer);
-                    context.structures.add(new ModelStructure(layer, List.of(), context.attributes));
-                } else {
-                    context.layers.addAll(context.nestedLayers);
-                    context.structures.add(Objects.requireNonNull(context.nestedStructure, "Missing block structure"));
                 }
-                var structure = context.structures.getLast();
-                trace.add(new AuthoredTrace(previous, current, structure.layer(), recipe.kind(), structure.attributes(),
-                        context.authoredStep, separateInputs));
+                declarations.add(new BoundDeclaration(layer, current, context.declaration,
+                        context.childPresentation, context.sideInputs));
             }
-            return new BoundComposition(List.copyOf(bound), current.value(), prepared, trace);
+            return current.value();
         });
-        List<Step> steps = composition.steps();
         if (!context.usedWeightOverrides.containsAll(layerWeights.keySet())
                 || !context.usedBiasOverrides.containsAll(layerBiases.keySet()))
             throw new IllegalArgumentException("Named initializer overrides require a matching built-in parameterized layer");
         StateSchema schema = new StateSchema(context.state.entries());
+        Map<String, Model.Initialization> supplied = Map.of();
         if (suppliedInitialState != null) {
             for (StateEntry entry : suppliedInitialState.schema().entries()) {
                 if (!schema.entry(entry.name()).equals(entry)) throw new IllegalArgumentException("Initial state declaration mismatch: " + entry.name());
             }
-            context.state.overrideInitializations(Model.snapshotInitializers(suppliedInitialState));
+            supplied = Model.snapshotInitializers(suppliedInitialState);
+            context.state.overrideInitializations(supplied);
         }
         List<Tensor> prototypes = List.copyOf(context.runtimeInputs);
         List<TensorDescriptor> boundary = prototypes.stream().map(Tensor::descriptor).toList();
         Model model = new Model(policy, boundary, schema, context.state.bindings(), context.state.initializations(), (values, state, mode) -> {
             Result current = new Result(prepare ? prepareInput(values.getFirst(), policy) : values.getFirst(), null);
-            Tensor lengths = withLengths ? values.get(1) : null;
             Map<String, Tensor> updates = mode == ForwardMode.TRAINING ? new LinkedHashMap<>() : Map.of();
-            for (Step step : steps) current = step.apply(current, lengths, values, mode, updates);
+            for (Step step : steps) current = step.apply(current, values, mode, updates);
             return new ForwardResult(List.of(current.value()), updates);
-        }, prototypes, ForwardResult.of(composition.output()), context.layers, context.state.trainableParameters(schema));
+        }, prototypes, ForwardResult.of(output), context.layers, context.state.trainableParameters(schema), null);
         LayerInfo root = new LayerInfo("model", "Sequential", boundary, model.outputDescriptors(),
                 schema.entries().stream().map(StateEntry::name).toList());
-        var attributes = new LinkedHashMap<String, String>();
-        attributes.put("precision", policy.name());
-        if (exactInput) attributes.put("exactInput", "true");
-        context.namedInputs.forEach((name, port) -> attributes.put("inputName/" + port, name));
-        Model inspected = model.withInspection(context.layers, new ModelStructure(root, context.structures, attributes));
-        var supplied = new HashSet<String>();
-        if (suppliedInitialState != null)
-            for (var entry : suppliedInitialState.schema().entries()) supplied.add(entry.name());
-        try {
-            return scope.call(() -> withAuthoredSource(inspected, composition, prototypes, context, root, prepare, supplied));
-        } catch (IllegalArgumentException | UnsupportedOperationException unsupported) {
-            // The ordinary Java composition above is already valid for its declared boundary.
-            // A callback or legacy operation that cannot be replayed is not an authored source.
-            return inspected;
+        // The pre-mode source requires both branches, even when prototype inference succeeds.
+        if (!context.hasInferenceOnlyStep) {
+            Set<String> suppliedNames = supplied.keySet();
+            try {
+                return scope.call(() -> {
+                    var author = new ModelAuthoring(model.stateInputs());
+                    var uses = new ArrayList<ModelAuthoring.Use>(declarations.size());
+                    Result result = new Result(prepared, null);
+                    for (var declaration : declarations) result = declaration.author(author, result, uses);
+                    var hierarchy = new ModelAuthoring.Use(root, UUID.randomUUID(), null, List.of(), uses);
+                    return author.capture(model, prototypes, dataPorts(context, prepare), result.value(), hierarchy, suppliedNames);
+                });
+            } catch (IllegalArgumentException | UnsupportedOperationException unsupported) {
+                if (!context.hasJavaCallbacks) throw unsupported;
+            }
         }
+        var namedPorts = context.namedInputNames();
+        var attributes = new LinkedHashMap<String, String>();
+        context.namedInputs.forEach((name, port) -> attributes.put("inputName/" + port, name));
+        var presentation = new ModelStructure(root,
+                declarations.stream().map(step -> step.presentation(namedPorts)).toList(), attributes);
+        return model.withDeclaredInspection(context.layers, presentation);
     }
 
-    private static Model withAuthoredSource(Model model, BoundComposition composition, List<Tensor> inputs,
-                                            Context context, LayerInfo root, boolean prepare, Set<String> supplied) {
-        var author = new ModelAuthoring(model.stateInputs());
-        var uses = new ArrayList<ModelAuthoring.Use>();
-        Result previous = new Result(composition.prepared(), null);
-        for (var step : composition.trace()) {
-            if (step.kind().equals("FinalHidden")) {
-                Tensor hidden = Objects.requireNonNull(previous.finalHidden(), "finalHidden");
-                Tensor output = author.alias(hidden);
-                var layer = step.layer();
-                var selection = new LayerInfo(layer.name(), layer.kind(), List.of(hidden.descriptor()), layer.outputs(), List.of());
-                uses.add(ModelAuthoring.Use.leaf(selection, output, List.of()));
-                previous = new Result(output, null);
-                continue;
-            }
-            if (step.authored() != null) {
-                var applied = step.authored().apply(author, previous.value(), step.layer(), step.after().value());
-                previous = new Result(applied.output(), null);
-                uses.add(applied.use());
-                continue;
-            }
-            var replacements = new IdentityHashMap<Tensor, Tensor>();
-            bindTemplateOperand(replacements, step.layer(), step.before().value(), previous.value());
-            if (step.before().finalHidden() != null)
-                bindTemplateOperand(replacements, step.layer(), step.before().finalHidden(), previous.finalHidden());
-            for (Tensor side : step.separateInputs())
-                bindTemplateOperand(replacements, step.layer(), side, side);
-            for (String name : step.layer().stateNames())
-                bindTemplateOperand(replacements, step.layer(), model.stateInputs().get(name), author.state(name));
-            var result = step.after();
-            var template = result.finalCell() != null ? List.of(result.value(), result.finalHidden(), result.finalCell())
-                    : result.finalHidden() != null ? List.of(result.value(), result.finalHidden()) : List.of(result.value());
-            var outputs = TensorExpressions.substitute(template, replacements);
-            Tensor output = outputs.getFirst();
-            if (outputs.size() > 1) {
-                uses.add(author.recurrentUse(step.layer(), step.attributes(), outputs));
-            } else if (step.kind().equals("identity")) {
-                output = author.alias(output);
-                uses.add(new ModelAuthoring.Use(step.layer(), UUID.randomUUID(), output, List.of(), List.of(), step.attributes()));
-            } else if (step.kind().equals("LastTimeStep")) {
-                uses.add(ModelAuthoring.Use.leaf(step.layer(), output, List.of()));
-            } else {
-                uses.add(new ModelAuthoring.Use(step.layer(), null, null, List.of(), List.of()));
-            }
-            previous = new Result(output, outputs.size() > 1 ? outputs.get(1) : null);
-        }
+    private static List<Model.DataInput> dataPorts(Context context, boolean prepare) {
+        var inputs = context.runtimeInputs;
         var ports = new ArrayList<Model.DataInput>(inputs.size());
         var reserved = new HashSet<>(context.namedInputs.keySet());
-        var names = new String[inputs.size()];
-        context.namedInputs.forEach((name, port) -> names[port] = name);
+        var names = context.namedInputNames();
         for (int i = 0; i < inputs.size(); i++) {
             String name = names[i];
             if (name == null) {
@@ -3082,14 +3031,7 @@ public final class ModelBuilder {
             ports.add(new Model.DataInput(name, i, i == 0 && prepare
                     ? Model.InputPolicy.MODEL_PRECISION : Model.InputPolicy.EXACT));
         }
-        var hierarchy = new ModelAuthoring.Use(root, UUID.randomUUID(), null, List.of(), uses);
-        return author.capture(model, inputs, ports, previous.value(), hierarchy, supplied);
-    }
-
-    private static void bindTemplateOperand(Map<Tensor, Tensor> bindings, LayerInfo layer, Tensor prototype, Tensor actual) {
-        Tensor prior = bindings.putIfAbsent(prototype, actual);
-        if (prior != null && prior != actual)
-            throw new IllegalArgumentException("Aliased prototype operands need independent bindings at " + layer.name());
+        return ports;
     }
 
     private ModelBuilder append(Factory factory, String kind) {
@@ -3099,9 +3041,9 @@ public final class ModelBuilder {
     private ModelBuilder append(Factory factory, String kind, SequenceLengths recurrentLengths) {
         requireInput();
         requireClosedFork();
-        String name = pendingName == null ? "layers/" + recipes.size() : pendingName;
-        if (!recipeNames.add(name)) throw new IllegalArgumentException("Duplicate layer name: " + name);
-        recipes.add(new Recipe(factory, pendingName, kind, recurrentLengths));
+        String name = pendingName == null ? "layers/" + commands.size() : pendingName;
+        if (!stepNames.add(name)) throw new IllegalArgumentException("Duplicate layer name: " + name);
+        commands.add(new Command(factory, pendingName, kind, recurrentLengths));
         pendingName = null;
         return this;
     }
@@ -3110,9 +3052,23 @@ public final class ModelBuilder {
         if (input == null) throw new IllegalStateException("declare input before steps/build");
     }
 
-    private static Map<String, String> normalizationOptions(Context context, String prefix, long seed,
-                                                            boolean batch, Initializer bias) {
-        var options = new LinkedHashMap<>(context.attributes);
+    private static boolean batchNormInferenceOnly(Shape shape, int channelAxis) {
+        boolean singleton = true;
+        for (int axis = 0; axis < shape.rank(); axis++) {
+            if (axis == channelAxis) continue;
+            if (shape.dimension(axis) instanceof StaticDimension dimension) {
+                if (dimension.size() == 0) return true;
+                singleton &= dimension.size() == 1;
+            } else {
+                singleton = false;
+            }
+        }
+        return singleton;
+    }
+
+    private static Map<String, String> normalizationOptions(String prefix, long seed, boolean batch, Initializer bias,
+                                                            Map<String, String> attributes) {
+        var options = new LinkedHashMap<>(attributes);
         options.putAll(AuthoredLinear.normalizationRecipes(prefix, batch, bias, seed));
         return options;
     }
@@ -3120,13 +3076,13 @@ public final class ModelBuilder {
     private static Step bindNormalization(Context context, String prefix, NormalizationState.Parameters affine,
                                           Map<String, String> options, ParameterOperation operation) {
         var precision = context.policy;
-        context.authoredStep = (author, input, layer, prototypeOutput) -> {
+        context.declare((author, input, layer, prototypeOutput) -> {
             var inlet = author.dataInlet(layer, input);
             var output = operation.apply(inlet.result(), author.state(prefix + "/scale"),
                     affine.bias() == null ? null : author.state(prefix + "/bias"));
             return new ModelAuthoring.Applied(output,
                     author.normalizationUse(layer, inlet, output, prefix, affine.bias() == null, false, options, precision));
-        };
+        });
         return unary(input -> operation.apply(input, affine.scale(), affine.bias()));
     }
 
@@ -3134,15 +3090,14 @@ public final class ModelBuilder {
                                        boolean owns, boolean explicitInlet, ParameterOperation operation) {
         String weightSlot = context.state.canonicalName(weight);
         String biasSlot = bias == null ? null : context.state.canonicalName(bias);
-        var attributes = Map.copyOf(options);
-        context.authoredStep = (author, previous, layer, prototypeOutput) -> {
+        context.declare((author, previous, layer, prototypeOutput) -> {
             var inlet = explicitInlet ? author.dataInlet(layer, previous) : null;
             var input = inlet == null ? previous : inlet.result();
             var output = operation.apply(input, author.state(weightSlot), biasSlot == null ? null : author.state(biasSlot));
-            var use = author.parameterUse(layer, output, weightSlot, biasSlot, attributes, owns, inlet);
+            var use = author.parameterUse(layer, output, weightSlot, biasSlot, options, owns, inlet);
             return new ModelAuthoring.Applied(output, use);
-        };
-        return (previous, lengths, inputs, mode, updates) -> {
+        });
+        return (previous, inputs, mode, updates) -> {
             if (updates.isEmpty()) return new Result(operation.apply(previous.value(), weight, bias), null);
             return new Result(operation.apply(previous.value(), updates.getOrDefault(weightSlot, weight),
                     biasSlot == null ? null : updates.getOrDefault(biasSlot, bias)), null);
@@ -3157,7 +3112,7 @@ public final class ModelBuilder {
     }
 
     private static Step unary(UnaryOperator<Tensor> operation) {
-        return (previous, lengths, inputs, mode, updates) ->
+        return (previous, inputs, mode, updates) ->
                 new Result(Objects.requireNonNull(operation.apply(previous.value()), "step output"), null);
     }
 
@@ -3194,9 +3149,9 @@ public final class ModelBuilder {
 
     private static long extent(Tensor value, int axis) {
         if (!(value.descriptor().shape().dimension(axis) instanceof StaticDimension dimension)) {
-            throw new IllegalArgumentException("recipe requires static extents");
+            throw new IllegalArgumentException("step requires static extents");
         }
-        positive(dimension.size(), "recipe extent");
+        positive(dimension.size(), "step extent");
         return dimension.size();
     }
 
@@ -3207,18 +3162,44 @@ public final class ModelBuilder {
     private record Result(Tensor value, Tensor finalHidden, Tensor finalCell) {
         Result(Tensor value, Tensor finalHidden) { this(value, finalHidden, null); }
     }
-    private record BoundComposition(List<Step> steps, Tensor output, Tensor prepared, List<AuthoredTrace> trace) {}
-    private record AuthoredTrace(Result before, Result after, LayerInfo layer, String kind, Map<String, String> attributes,
-                                 AuthoredStep authored, List<Tensor> separateInputs) {}
+    private record SideInput(int index, Tensor prototype) {
+        Tensor read(List<Tensor> inputs) { return inputs.get(index); }
+    }
+
+    private record BoundDeclaration(LayerInfo layer, Result prototype, Declaration declaration,
+                                    Supplier<ModelStructure> childPresentation, List<SideInput> sideInputs) {
+        Result author(ModelAuthoring author, Result previous, List<ModelAuthoring.Use> uses) {
+            return declaration.apply(author, previous, uses, layer, prototype);
+        }
+
+        ModelStructure presentation(String[] namedPorts) {
+            var child = childPresentation == null ? null : childPresentation.get();
+            Map<String, String> attributes = null;
+            // Detached diagrams can name known caller operands without claiming graph edges.
+            for (int i = 0; i < sideInputs.size(); i++) {
+                String name = namedPorts[sideInputs.get(i).index()];
+                if (name == null) continue;
+                if (attributes == null)
+                    attributes = child == null ? new LinkedHashMap<>() : new LinkedHashMap<>(child.attributes());
+                attributes.put("input/" + (i + 1), name);
+            }
+            if (child == null) return new ModelStructure(layer, List.of(), attributes == null ? Map.of() : attributes);
+            return attributes == null ? child : new ModelStructure(child.layer(), child.children(), attributes);
+        }
+    }
+
+    @FunctionalInterface private interface Declaration {
+        Result apply(ModelAuthoring author, Result previous, List<ModelAuthoring.Use> uses, LayerInfo layer, Result prototype);
+    }
     @FunctionalInterface private interface AuthoredStep {
         ModelAuthoring.Applied apply(ModelAuthoring author, Tensor previous, LayerInfo layer, Tensor prototypeOutput);
     }
-    private record Recipe(Factory factory, String name, String kind, SequenceLengths recurrentLengths) {
+    private record Command(Factory factory, String name, String kind, SequenceLengths recurrentLengths) {
         boolean usesSharedLengths() { return recurrentLengths == SequenceLengths.SHARED_INPUT; }
     }
     @FunctionalInterface private interface Factory { Step bind(Context context, Tensor value, int index); }
     @FunctionalInterface private interface Step {
-        Result apply(Result previous, Tensor lengths, List<Tensor> inputs, ForwardMode mode, Map<String, Tensor> updates);
+        Result apply(Result previous, List<Tensor> inputs, ForwardMode mode, Map<String, Tensor> updates);
     }
 
     private static final class Context {
@@ -3231,7 +3212,7 @@ public final class ModelBuilder {
         Tensor lengths;
         long time = -1;
         long batch = -1;
-        final List<Recipe> recipes;
+        final List<Command> commands;
         final WeightInitializer weights;
         final Initializer biases;
         final Map<String, WeightInitializer> layerWeights;
@@ -3239,21 +3220,22 @@ public final class ModelBuilder {
         final Set<String> usedWeightOverrides = new HashSet<>();
         final Set<String> usedBiasOverrides = new HashSet<>();
         final Set<String> layerStates = new LinkedHashSet<>();
-        final Map<String, String> attributes = new LinkedHashMap<>();
+        List<SideInput> sideInputs = List.of();
         final List<LayerInfo> layers = new ArrayList<>();
-        final List<LayerInfo> nestedLayers = new ArrayList<>();
-        final List<ModelStructure> structures = new ArrayList<>();
-        ModelStructure nestedStructure;
-        AuthoredStep authoredStep;
+        LayerInfo childLayer;
+        Supplier<ModelStructure> childPresentation;
+        Declaration declaration;
+        boolean hasJavaCallbacks;
+        boolean hasInferenceOnlyStep;
 
         Context(PrecisionPolicy policy, long seed, Tensor features, boolean withLengths,
-                List<Recipe> recipes, WeightInitializer weights, Initializer biases,
+                List<Command> commands, WeightInitializer weights, Initializer biases,
                 Map<String, WeightInitializer> layerWeights, Map<String, Initializer> layerBiases,
                 Map<String, TensorDescriptor> auxiliaryInputs) {
             this.policy = policy;
             this.seed = seed;
             this.state = new LayerState(policy);
-            this.recipes = recipes;
+            this.commands = commands;
             this.weights = weights;
             this.biases = biases;
             this.layerWeights = layerWeights;
@@ -3263,8 +3245,32 @@ public final class ModelBuilder {
             auxiliaryInputs.forEach((name, descriptor) -> namedInputs.put(name, runtimeInput(descriptor)));
         }
 
+        void beginStep() {
+            layerStates.clear();
+            sideInputs = List.of(); // The previous declaration retains its bindings.
+            childLayer = null;
+            childPresentation = null;
+            declaration = null;
+        }
+
+        void declare(AuthoredStep authored) {
+            declaration = (author, previous, uses, layer, prototype) -> {
+                var applied = authored.apply(author, previous.value(), layer, prototype.value());
+                uses.add(applied.use());
+                return new Result(applied.output(), null);
+            };
+        }
+
+        List<TensorDescriptor> inputDescriptors(TensorDescriptor activation) {
+            if (sideInputs.isEmpty()) return List.of(activation);
+            var descriptors = new ArrayList<TensorDescriptor>(sideInputs.size() + 1);
+            descriptors.add(activation);
+            for (SideInput input : sideInputs) descriptors.add(input.prototype().descriptor());
+            return descriptors;
+        }
+
         String name(int index) {
-            String name = recipes.get(index).name();
+            String name = commands.get(index).name();
             return name == null ? "layers/" + index : name;
         }
 
@@ -3284,7 +3290,7 @@ public final class ModelBuilder {
 
         void checkBiasOverride(int index, boolean hasBias) {
             if (!hasBias && layerBiases.containsKey(name(index)))
-                throw new IllegalArgumentException(recipes.get(index).kind() + " layer '" + name(index)
+                throw new IllegalArgumentException(commands.get(index).kind() + " layer '" + name(index)
                         + "' has no bias parameter");
         }
 
@@ -3310,7 +3316,7 @@ public final class ModelBuilder {
         }
 
         long stepSeed(int index) {
-            String name = recipes.get(index).name();
+            String name = commands.get(index).name();
             if (name == null) return seed + STEP_SEED * index;
             return NamedSeed.derive(name, seed);
         }
@@ -3321,11 +3327,24 @@ public final class ModelBuilder {
             return index;
         }
 
-        int recurrentInput(TensorDescriptor descriptor, String name) {
+        SideInput recurrentInput(TensorDescriptor descriptor, String name) {
             int index = runtimeInput(descriptor);
             if (recurrentInputs.isEmpty()) recurrentInputs = new HashMap<>();
             recurrentInputs.put(index, name);
-            return index;
+            return sideInput(index);
+        }
+
+        SideInput sideInput(int index) {
+            var input = new SideInput(index, runtimeInputs.get(index));
+            if (sideInputs.isEmpty()) sideInputs = new ArrayList<>();
+            sideInputs.add(input);
+            return input;
+        }
+
+        String[] namedInputNames() {
+            var names = new String[runtimeInputs.size()];
+            namedInputs.forEach((name, port) -> names[port] = name);
+            return names;
         }
 
         Tensor parameter(String name, Shape shape, StateInitializer initializer, int step, int lane) {

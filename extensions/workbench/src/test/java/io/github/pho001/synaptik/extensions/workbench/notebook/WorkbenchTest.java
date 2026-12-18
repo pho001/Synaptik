@@ -3,8 +3,8 @@ package io.github.pho001.synaptik.extensions.workbench.notebook;
 import com.google.gson.JsonPrimitive;
 import io.github.pho001.synaptik.extensions.workbench.notebook.NotebookSession.ParameterHint;
 import io.github.pho001.synaptik.extensions.workbench.ui.AudioPlayer;
+import io.github.pho001.synaptik.extensions.workbench.ui.Figure.AuthoredNetwork;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Heatmap;
-import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Network;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Plot;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.Spectrogram;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figures;
@@ -371,7 +371,7 @@ class WorkbenchTest {
             assertTrue(model.text().contains("hidden = Model · 2 layers · FLOAT32 Shape[1, 6] → FLOAT32 Shape[1, 6]"),
                     model.text());
             assertFalse(model.text().contains("Model@"), model.text());
-            assertInstanceOf(Network.class, model.figures().getFirst());
+            assertInstanceOf(AuthoredNetwork.class, model.figures().getFirst());
 
             var tensor = session.evaluate("var a = Tensor.input(DataType.FLOAT32, Shape.of(2, 3));");
             assertTrue(tensor.ok(), tensor.text());
@@ -837,8 +837,8 @@ class WorkbenchTest {
 
             var modelResult = session.evaluate(NotebookFile.source(cells.getLast()));
             assertTrue(modelResult.ok(), modelResult.text());
-            var model = assertInstanceOf(Network.class, modelResult.figures().getFirst());
-            var residual = model.structure().children().getFirst();
+            var model = assertInstanceOf(AuthoredNetwork.class, modelResult.figures().getFirst());
+            var residual = model.source().structure().children().getFirst();
             assertEquals("Residual", residual.layer().kind());
             var branchLayers = residual.children().getFirst().children();
             assertEquals(List.of("hidden/projection", "hidden/activation"),

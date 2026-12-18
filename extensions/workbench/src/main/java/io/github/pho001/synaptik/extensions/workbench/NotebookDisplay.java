@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.extensions.workbench;
 
 import io.github.pho001.synaptik.extensions.workbench.notebook.NotebookContext;
+import io.github.pho001.synaptik.extensions.workbench.ui.Figure;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.*;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.signal.Zpk;
@@ -199,7 +200,7 @@ public final class NotebookDisplay {
 
     /** Displays an interactive diagram of the model's layers and connections. */
     public static void show(Model model) {
-        publish(new Network(model.structure()));
+        publish(Figure.model(model));
     }
 
     /** Embeds up to 4 MiB of WAV audio with a playback button in the current output. */

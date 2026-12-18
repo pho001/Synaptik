@@ -279,7 +279,10 @@ class NNControlBranchesTest {
         Model zero = ControlFlow.repeat("zero", 0, accumulatingBlock());
         Tensor input = Tensor.input(VALUE);
         assertTrue(zero.schema().entries().isEmpty());
-        assertTrue(zero.structure().children().isEmpty());
+        var port = zero.structure().children().getFirst();
+        assertEquals("RepeatPort", port.layer().kind());
+        assertEquals(zero.source().orElseThrow().computation().graph().forwardOutputs().getFirst(),
+                port.anchor().orElseThrow().result());
         for (ForwardMode mode : ForwardMode.values()) {
             assertSame(input, zero.forward(input, mode).output());
             assertTrue(zero.forward(input, mode).updates().isEmpty());

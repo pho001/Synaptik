@@ -64,6 +64,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import static io.github.pho001.synaptik.artifact.internal.LegacyV22Fixture.historicalSequence;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ModelArtifactTest {
@@ -110,7 +111,10 @@ class ModelArtifactTest {
         var input = Tensor.input(model.inputDescriptor());
         var graph = StateCapture.capture(CaptureRequest.forward(List.of(model.forward(input))).withInputs(List.of(input)),
                 model.schema(), Map.of(), Map.of());
-        var legacy = new ModelProgram(graph, Optional.empty(), Map.of(), Optional.empty(), Optional.of(model.structure()));
+        var pass = new ModelStructure(new LayerInfo("pass", "identity", model.inputDescriptors(), model.outputDescriptors(),
+                List.of()), List.of(), Map.of());
+        var declaration = historicalSequence(model, List.of(pass), Map.of("precision", "FLOAT32"));
+        var legacy = new ModelProgram(graph, Optional.empty(), Map.of(), Optional.empty(), Optional.of(declaration));
         var path = directory.resolve("legacy-inspection.synmodel");
         var artifact = new ModelArtifact(legacy, model.initialState());
         LegacyV22Fixture.save(path, artifact);
@@ -127,7 +131,7 @@ class ModelArtifactTest {
         assertEquals("pass", migrated.source().orElseThrow().structure().children().getFirst().layer().name());
 
         var authored = model.source().orElseThrow().structure();
-        var mixed = new ModelStructure(model.structure().layer(), List.of(authored), Map.of());
+        var mixed = new ModelStructure(declaration.layer(), List.of(authored), declaration.attributes());
         for (var tree : List.of(authored, mixed)) {
             var failure = assertThrows(IllegalArgumentException.class, () -> new ModelProgram(graph, Optional.empty(),
                     Map.of(), Optional.empty(), Optional.of(tree)));

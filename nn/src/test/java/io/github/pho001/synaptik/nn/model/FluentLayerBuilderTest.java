@@ -9,6 +9,8 @@ import io.github.pho001.synaptik.tensor.dtype.EncodedDataType;
 import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.ReductionOperation;
+import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -19,6 +21,7 @@ import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
@@ -71,6 +74,29 @@ class FluentLayerBuilderTest {
                 assertSame(input, model.forward(input));
             }
         }
+    }
+
+    @Test void integerDropoutIsInferenceOnlyWhileFloatingDropoutRemainsAuthored() {
+        var integer = Tensor.input(DataType.INT64, Shape.of(4));
+        var inferenceOnly = Model.builder().inputExact(integer.descriptor()).named("mask").dropout(.1).build();
+        var inference = inferenceOnly.forward(integer, ForwardMode.INFERENCE);
+        assertSame(integer, inference.output());
+        assertTrue(inference.updates().isEmpty());
+        assertTrue(inferenceOnly.source().isEmpty());
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> inferenceOnly.forward(integer, ForwardMode.TRAINING));
+        assertEquals("dropout input data type must be floating: " + DataType.INT64, error.getMessage());
+
+        var floating = Tensor.input(DataType.FLOAT32, Shape.of(4));
+        var authored = Model.builder().inputExact(floating.descriptor()).named("mask").dropout(.1).build();
+        assertTrue(authored.source().orElseThrow().modeInputIndex().isPresent());
+        var disabled = authored.forward(floating, ForwardMode.INFERENCE);
+        assertSame(floating, disabled.output());
+        assertTrue(disabled.updates().isEmpty());
+        var training = authored.forward(floating, ForwardMode.TRAINING);
+        assertEquals(floating.descriptor(), training.output().descriptor());
+        assertEquals(new StructuredOperation.Dropout(.1), training.output().provenance().orElseThrow().producer().operation());
+        assertEquals(Set.of("mask/rng"), training.updates().keySet());
     }
 
     @ParameterizedTest
@@ -203,8 +229,6 @@ class FluentLayerBuilderTest {
             assertEquals(expected, output.descriptor());
             assertEquals(new IndexOperation.Pad(List.of(1L, 0L), List.of(0L, 3L), fill),
                     output.provenance().orElseThrow().producer().operation());
-            assertEquals(Map.of("before", "[1, 0]", "after", "[0, 3]", "value", fill.toString(), "input/0", "previous"),
-                    model.structure().children().getFirst().attributes());
         }
     }
 
@@ -334,10 +358,11 @@ class FluentLayerBuilderTest {
 
         var expected = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3, 1));
         assertEquals(expected, builder.build().forward(input).descriptor());
-        var model = variance.build();
-        assertEquals(expected, model.forward(input).descriptor());
-        assertEquals(Map.of("axes", "[0, -1]", "keepDimensions", "true", "input/0", "previous"),
-                model.structure().children().getFirst().attributes());
+        var output = variance.build().forward(input);
+        assertEquals(expected, output.descriptor());
+        var operation = output.provenance().orElseThrow().producer().operation();
+        var reduction = assertInstanceOf(ReductionOperation.Variance.class, operation);
+        assertEquals(List.of(0, 2), reduction.axes());
     }
 
     @Test void explicitEmptyReductionAxesKeepEveryDimension() {

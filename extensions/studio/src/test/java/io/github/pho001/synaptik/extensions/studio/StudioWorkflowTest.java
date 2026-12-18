@@ -36,6 +36,7 @@ import io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder;
 import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
+import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
@@ -1889,12 +1890,12 @@ class StudioWorkflowTest {
                 (value, expected) -> value.categoricalCrossEntropyWithLogits(expected, -1, LossReduction.MEAN), Map.of());
         var trained = ModelPreparation.training(model, model.initialState(), objective, Optional.empty(),
                 new Sgd(.05), false, Optional.empty());
-        var declaration = model.structure();
-        var attributes = new java.util.HashMap<>(declaration.attributes());
-        attributes.put("studio.training.loss", "DENSE");
-        attributes.put("studio.training.output", "0");
-        var historical = new ModelStructure(declaration.layer(),
-                declaration.children().stream().map(StudioWorkflowTest::detachedDeclaration).toList(), attributes);
+        var weightNames = List.of("head/weight", "head/bias");
+        var head = new ModelStructure(new LayerInfo("head", "Linear", List.of(input), List.of(target), weightNames),
+                List.of(), Map.of("outFeatures", "2", "bias", "true"));
+        var historical = new ModelStructure(new LayerInfo("model", "Sequential", List.of(input), List.of(target), weightNames),
+                List.of(head), Map.of("precision", "FLOAT32", "exactInput", "true",
+                        "studio.training.loss", "DENSE", "studio.training.output", "0"));
         var program = trained.program();
         var old = new ModelProgram(program.inference(), program.training(), program.dimensions(),
                 program.evaluation(), Optional.of(historical), program.portNames(), Optional.empty());
@@ -1918,11 +1919,6 @@ class StudioWorkflowTest {
             assertTrue(io.started.isEmpty(), "editing the objective must not start a Studio worker");
         }
         assertEquals(token, Artifacts.versionToken(source));
-    }
-
-    private static ModelStructure detachedDeclaration(ModelStructure source) {
-        return new ModelStructure(source.layer(), source.children().stream()
-                .map(StudioWorkflowTest::detachedDeclaration).toList(), source.attributes());
     }
 
     @Test void trainingPlanConfiguresTheSameDraftBeforeItsFirstSave() throws Exception {

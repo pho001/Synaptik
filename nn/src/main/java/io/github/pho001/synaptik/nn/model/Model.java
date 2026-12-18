@@ -8,9 +8,11 @@ import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.StateInitializer;
 import io.github.pho001.synaptik.nn.internal.ConditionalPlan;
+import io.github.pho001.synaptik.nn.internal.DeclaredPlan;
 import io.github.pho001.synaptik.nn.internal.EmptyRepeat;
 import io.github.pho001.synaptik.nn.internal.LayerBlockPlan;
 import io.github.pho001.synaptik.nn.internal.MergePlan;
+import io.github.pho001.synaptik.nn.internal.PositionPlan;
 import io.github.pho001.synaptik.nn.internal.PrimitiveBlockPlan;
 import io.github.pho001.synaptik.nn.internal.PublicPortNames;
 import io.github.pho001.synaptik.nn.internal.RepeatPlan;
@@ -44,6 +46,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.UnaryOperator;
 
 /**
@@ -100,7 +103,7 @@ public final class Model {
     /**
      * The immutable authored forward graph, before selecting inference or training.
      * @param computation ordered logical publications and canonical state bindings
-     * @param structure authored hierarchy, separate from legacy inspection metadata
+     * @param structure authored hierarchy and inspection declaration
      * @param precision frozen model precision policy
      * @param inputs user-visible data ports in caller order
      * @param outputNames names of the logical user outputs in publication order
@@ -363,31 +366,32 @@ public final class Model {
     private final Definition definition;
     private final boolean explicitDefinition;
     private final List<LayerInfo> layers;
-    private final ModelStructure structure;
+    private final ModelStructure detachedStructure;
     private final Optional<Source> source;
     private final Set<String> authoredStateDeclarations;
+
+    private record Inspection(ModelStructure tree, List<LayerInfo> rows) {}
 
     private Model(PrecisionPolicy precision, List<TensorDescriptor> inputs, StateSchema schema,
                   Map<String, Tensor> stateInputs, Map<String, Initialization> initialization,
                   Definition definition) {
-        // Retrying a wiring plan as an opaque callback would bypass its child boundaries.
-        this(precision, inputs, schema, stateInputs, initialization, definition, null, null,
-                null, false, null, null, !(definition instanceof MergePlan || definition instanceof WiredPlan));
+        this(precision, inputs, schema, stateInputs, initialization, definition, null, null, null, true,
+                boundary -> new Inspection(new ModelStructure(boundary, List.of(), Map.of()), List.of(boundary)));
     }
 
     Model(PrecisionPolicy precision, List<TensorDescriptor> inputs, StateSchema schema,
           Map<String, Tensor> stateInputs, Map<String, Initialization> initialization,
           Definition definition, List<Tensor> prototypeInputs, ForwardResult prototypeResult,
-          List<LayerInfo> layers, List<String> trainableParameters) {
-        this(precision, inputs, schema, stateInputs, initialization, definition, prototypeInputs,
-                prototypeResult, layers, false, trainableParameters, null, false);
+          List<LayerInfo> layers, List<String> trainableParameters, ModelStructure declaration) {
+        this(precision, inputs, schema, stateInputs, initialization, definition, prototypeInputs, prototypeResult,
+                trainableParameters, false, boundary -> new Inspection(declaration, layers));
     }
 
     private Model(PrecisionPolicy precision, List<TensorDescriptor> inputs, StateSchema schema,
-          Map<String, Tensor> stateInputs, Map<String, Initialization> initialization,
-          Definition definition, List<Tensor> prototypeInputs, ForwardResult prototypeResult,
-          List<LayerInfo> layers, boolean appendTransform, List<String> trainableParameters,
-          ModelStructure sourceStructure, boolean explicitDefinition) {
+                  Map<String, Tensor> stateInputs, Map<String, Initialization> initialization,
+                  Definition definition, List<Tensor> prototypeInputs, ForwardResult prototypeResult,
+                  List<String> trainableParameters, boolean explicitDefinition,
+                  Function<LayerInfo, Inspection> inspect) {
         this.precision = Objects.requireNonNull(precision, "precision");
         this.scope = switch (precision) {
             case MIXED_FLOAT16, MIXED_BFLOAT16 -> Autocast.to(precision.computeType());
@@ -413,32 +417,9 @@ public final class Model {
                 ? scope.call(() -> apply(prototypes, ForwardMode.INFERENCE)) : prototypeResult;
         validateResult(prototypes, result, ForwardMode.INFERENCE);
         this.outputs = result.outputs().stream().map(Tensor::descriptor).toList();
-        if (layers == null) {
-            this.layers = List.of(new LayerInfo("model", "Custom", this.inputs, this.outputs,
-                    List.copyOf(this.stateInputs.keySet())));
-            this.structure = new ModelStructure(this.layers.getFirst(), List.of(), Map.of());
-        } else if (appendTransform) {
-            LayerInfo transform = new LayerInfo("transform/" + layers.size(), "Transform",
-                    sourceStructure.layer().outputs(), this.outputs, List.of());
-            var rows = new ArrayList<>(layers);
-            rows.add(transform);
-            this.layers = List.copyOf(rows);
-            ModelStructure step = new ModelStructure(transform, List.of(), Map.of());
-            if (sourceStructure.layer().kind().equals("Sequential")) {
-                LayerInfo root = sourceStructure.layer();
-                var children = new ArrayList<>(sourceStructure.children());
-                children.add(step);
-                this.structure = new ModelStructure(new LayerInfo(root.name(), root.kind(), root.inputs(),
-                        this.outputs, root.stateNames()), children, sourceStructure.attributes());
-            } else {
-                this.structure = new ModelStructure(boundary("Sequential"),
-                        List.of(sourceStructure, step), Map.of());
-            }
-        } else {
-            this.layers = List.copyOf(layers);
-            this.structure = new ModelStructure(boundary("Sequential"), this.layers.stream()
-                    .map(layer -> new ModelStructure(layer, List.of(), Map.of())).toList(), Map.of());
-        }
+        var inspection = inspect.apply(boundary("Custom"));
+        this.detachedStructure = inspection.tree();
+        this.layers = inspection.rows() == null ? inspectionRows(detachedStructure) : List.copyOf(inspection.rows());
     }
 
     private Model(Source authored, StateSnapshot state) {
@@ -447,9 +428,9 @@ public final class Model {
             case MIXED_FLOAT16, MIXED_BFLOAT16 -> Autocast.to(precision.computeType());
             default -> Autocast.disabled();
         };
-        this.structure = authored.structure();
-        this.inputs = structure.layer().inputs();
-        this.outputs = structure.layer().outputs();
+        this.detachedStructure = null;
+        this.inputs = authored.structure().layer().inputs();
+        this.outputs = authored.structure().layer().outputs();
         this.schema = authored.computation().schema();
         if (!schema.equals(state.schema()))
             throw new IllegalArgumentException("Snapshot schema differs from the authored model schema");
@@ -466,16 +447,57 @@ public final class Model {
         this.initialization = Map.copyOf(snapshotInitializers(state));
         this.definition = null;
         this.explicitDefinition = false;
-        var rows = new ArrayList<LayerInfo>();
-        inspectionRows(structure, rows);
-        this.layers = List.copyOf(rows);
+        this.layers = inspectionRows(authored.structure());
         this.source = Optional.of(authored);
         this.authoredStateDeclarations = authored.stateSlots().keySet();
     }
 
+    private static Inspection planInspection(DeclaredPlan plan, LayerInfo boundary) {
+        var tree = plan.declaration(boundary);
+        if (!(plan instanceof MergePlan merge)) return new Inspection(tree, null);
+
+        // A branch's descriptive tree can contain labels that look like composition scopes.
+        // Its already declared flat rows decide what belongs in the enclosing summary.
+        var rows = new ArrayList<LayerInfo>();
+        var children = tree.children();
+        for (int i = 0; i < merge.branches().size(); i++) {
+            var child = merge.branches().get(i).model();
+            var canonical = merge.state().names(child);
+            String prefix = children.get(i).layer().name() + "/";
+            for (var row : child.layers())
+                rows.add(new LayerInfo(prefix + row.name(), row.kind(), row.inputs(), row.outputs(),
+                        row.stateNames().stream().map(canonical::get).toList()));
+        }
+        rows.add(children.getLast().layer());
+        return new Inspection(tree, rows);
+    }
+
+    private static List<LayerInfo> inspectionRows(ModelStructure tree) {
+        var rows = new ArrayList<LayerInfo>();
+        inspectionRows(tree, rows);
+        return List.copyOf(rows);
+    }
+
     private static void inspectionRows(ModelStructure node, List<LayerInfo> rows) {
-        for (var child : node.children()) inspectionRows(child, rows);
-        if (node.children().isEmpty() || node.anchor().isPresent()) rows.add(node.layer());
+        // A scope's wiring markers and a structured block's internal uses are not summary steps.
+        switch (node.layer().kind()) {
+            case "ScopeInput", "ScopeOutput", "BlockOutput", "OpaqueOutput", "RepeatPort", "RecurrentOutput" -> {}
+            case "Sequential", "Branch", "Merging", "Residual" -> {
+                if (node.children().isEmpty()) rows.add(node.layer());
+                else for (var child : node.children()) inspectionRows(child, rows);
+            }
+            case "Projection" -> {
+                for (var child : node.children()) inspectionRows(child, rows);
+                // Detached projections already contain the Select row for their publication.
+                if (node.anchor().isPresent()) rows.add(node.layer());
+            }
+            case "Wired" -> {
+                for (var child : node.children())
+                    if (!child.layer().kind().equals("ScopeInput") && !child.layer().kind().equals("ScopeOutput"))
+                        rows.add(child.layer());
+            }
+            default -> rows.add(node.layer());
+        }
     }
 
     private Model(Model source, Map<String, Initialization> initialization, List<String> trainableParameters,
@@ -498,7 +520,7 @@ public final class Model {
         definition = authored.isEmpty() ? source.definition : null;
         explicitDefinition = source.explicitDefinition;
         this.layers = layers;
-        this.structure = structure;
+        this.detachedStructure = authored.isEmpty() ? structure : null;
         this.source = authored;
         this.authoredStateDeclarations = authoredStateDeclarations;
     }
@@ -512,7 +534,7 @@ public final class Model {
         for (int i = 0; i < outputs.size(); i++)
             if (!outputs.get(i).equals(authored.graph().value(publications.get(i)).descriptor()))
                 throw new IllegalArgumentException("Authored output descriptor differs at index " + i);
-        return new Model(this, initialization, trainableParameters, layers, structure, Optional.of(authored),
+        return new Model(this, initialization, trainableParameters, layers, null, Optional.of(authored),
                 Set.copyOf(stateDeclarations));
     }
 
@@ -578,9 +600,19 @@ public final class Model {
         return new LayerInfo("model", kind, inputs, outputs, List.copyOf(stateInputs.keySet()));
     }
 
-    private void validateInspection(ModelStructure node) {
+    private static ModelStructure validateDetachedDeclaration(StateSchema schema, LayerInfo boundary, ModelStructure tree) {
+        Objects.requireNonNull(tree, "declaration result");
+        if (!boundary.inputs().equals(tree.layer().inputs()) || !boundary.outputs().equals(tree.layer().outputs()))
+            throw new IllegalArgumentException("Declared root boundary does not match model descriptors");
+        validateDetachedUses(schema, tree);
+        return tree;
+    }
+
+    private static void validateDetachedUses(StateSchema schema, ModelStructure node) {
+        if (node.useId().isPresent())
+            throw new IllegalArgumentException("Detached declaration cannot reference an authored use: " + node.layer().name());
         for (String name : node.layer().stateNames()) schema.entry(name);
-        for (ModelStructure child : node.children()) validateInspection(child);
+        for (ModelStructure child : node.children()) validateDetachedUses(schema, child);
     }
 
     private static List<String> checkedTrainable(List<String> parameters, List<String> selected) {
@@ -664,30 +696,62 @@ public final class Model {
     public static Model define(PrecisionPolicy precision, List<TensorDescriptor> inputs,
                                StateSchema schema, Map<String, Tensor> stateInputs,
                                Map<String, Initialization> initializations, Definition definition) {
-        var model = new Model(precision, inputs, schema, stateInputs, initializations, definition);
-        if (definition instanceof EmptyRepeat repeat) return ModelAuthoring.captureEmptyRepeat(model, repeat.name());
-        return switch (definition) {
-            case LayerBlockPlan block -> {
-                var inspected = block.inspect(model);
-                yield inspected.scope.call(() -> ModelAuthoring.captureBlock(inspected, block));
-            }
-            case PrimitiveBlockPlan primitive -> captureFamily(primitive.inspect(model), ModelAuthoring::capturePrimitive);
-            case MergePlan merge -> captureFamily(merge.inspect(model), inspected -> ModelAuthoring.captureMerge(inspected, merge));
-            case WiredPlan wired -> captureFamily(wired.inspect(model), inspected -> ModelAuthoring.captureWired(inspected, wired));
-            case RepeatPlan repeat -> captureFamily(repeat.inspect(model), inspected -> ModelAuthoring.captureRepeat(inspected, repeat));
-            case ConditionalPlan branch -> captureFamily(branch.inspect(model), inspected -> ModelAuthoring.captureConditional(inspected, branch));
-            case WhilePlan loop -> captureFamily(loop.inspect(model), inspected -> ModelAuthoring.captureWhile(inspected, loop));
-            case ScanPlan scan -> captureFamily(scan.inspect(model), inspected -> ModelAuthoring.captureScan(inspected, scan));
+        if (!(definition instanceof DeclaredPlan plan))
+            return new Model(precision, inputs, schema, stateInputs, initializations, definition);
+        // Retrying a wiring plan as an opaque callback would bypass its child boundaries.
+        var model = new Model(precision, inputs, schema, stateInputs, initializations, definition, null, null, null,
+                !(plan instanceof MergePlan || plan instanceof WiredPlan),
+                boundary -> planInspection(plan, boundary));
+        return switch (plan) {
+            case EmptyRepeat ignored -> ModelAuthoring.captureEmptyRepeat(model);
+            case PositionPlan position -> ModelAuthoring.capturePositions(model, position);
+            case LayerBlockPlan block -> model.scope.call(() -> ModelAuthoring.captureBlock(model, block));
+            case PrimitiveBlockPlan ignored -> captureFamily(plan, model, ModelAuthoring::capturePrimitive);
+            case MergePlan merge -> captureFamily(plan, model, inspected -> ModelAuthoring.captureMerge(inspected, merge));
+            case WiredPlan wired -> captureFamily(plan, model, inspected -> ModelAuthoring.captureWired(inspected, wired));
+            case RepeatPlan repeat -> captureFamily(plan, model, inspected -> ModelAuthoring.captureRepeat(inspected, repeat));
+            case ConditionalPlan branch -> captureFamily(plan, model, inspected -> ModelAuthoring.captureConditional(inspected, branch));
+            case WhilePlan loop -> captureFamily(plan, model, inspected -> ModelAuthoring.captureWhile(inspected, loop));
+            case ScanPlan scan -> captureFamily(plan, model, inspected -> ModelAuthoring.captureScan(inspected, scan));
             default -> model;
         };
     }
 
-    private static Model captureFamily(Model inspected, UnaryOperator<Model> capture) {
+    /**
+     * Defines an opaque Java computation with cold initialization recipes and a descriptive declaration.
+     * The declaration is invoked exactly once after ordinary inference, receiving the default {@code Custom}
+     * layer. Its root must match the inferred model input and output descriptors. All referenced state
+     * names must belong to the schema, and no node may claim an authored graph use or anchor. The declaration
+     * does not infer connections or make the Java computation editably portable.
+     *
+     * @param precision canonical-state and forward autocast policy
+     * @param inputs nonempty ordered runtime input descriptors, separate from named state
+     * @param schema complete canonical state declarations
+     * @param stateInputs canonical names bound to distinct matching symbolic input leaves
+     * @param initializations canonical names bound to cold initializer/seed recipes; omitted entries require explicit bytes
+     * @param definition pure thread-safe symbolic callback that uses only declared input leaves and preserves output descriptors across modes
+     * @param declaration builds an immutable descriptive tree from the default inferred layer without executing forward or initializing state
+     * @return symbolic model whose flat summary contains its declared opaque boundary
+     */
+    public static Model define(PrecisionPolicy precision, List<TensorDescriptor> inputs,
+                               StateSchema schema, Map<String, Tensor> stateInputs,
+                               Map<String, Initialization> initializations, Definition definition,
+                               Function<LayerInfo, ModelStructure> declaration) {
+        Objects.requireNonNull(declaration, "declaration");
+        return new Model(precision, inputs, schema, stateInputs, initializations, definition, null, null, null, true,
+                boundary -> {
+                    var tree = validateDetachedDeclaration(schema, boundary, declaration.apply(boundary));
+                    return new Inspection(tree, List.of(tree.layer()));
+                });
+    }
+
+    private static Model captureFamily(DeclaredPlan plan, Model inspected, UnaryOperator<Model> capture) {
         try {
             return inspected.scope.call(() -> capture.apply(inspected));
         } catch (UnsupportedOperationException unsupported) {
-            // As with fluent composition, legacy Java callbacks can remain valid without an authored source.
-            return inspected;
+            // Borrowed graph anchors are not valid in a Java-only fallback.
+            var declaration = plan.fallbackDeclaration(inspected.detachedStructure, DetachedPresentation::of);
+            return inspected.withDeclaredInspection(inspected.layers, declaration);
         }
     }
 
@@ -767,11 +831,12 @@ public final class Model {
         Objects.requireNonNull(selected, "selected");
         if (trainableParameters.equals(selected)) return this;
         var checked = checkedTrainable(parameters, selected);
-        return new Model(this, initialization, checked, layers, structure, configuredSource(checked, null));
+        return new Model(this, initialization, checked, layers, detachedStructure, configuredSource(checked, null));
     }
 
     /**
-     * Replaces one cold recipe, preserving state identities, precision, inspection and selection.
+     * Replaces one cold recipe, preserving state identities, precision and selection.
+     * In an authored source, this removes the overridden slot's portable initialization recipe.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelWithInitialization0"}
      * @param name stable slash-separated layer/state path; imported children use this as their composition scope
@@ -783,7 +848,7 @@ public final class Model {
         schema.entry(name);
         var recipes = new LinkedHashMap<>(initialization);
         recipes.put(name, new Initialization(initializer, seed));
-        return new Model(this, recipes, trainableParameters, layers, structure, configuredSource(trainableParameters, name));
+        return new Model(this, recipes, trainableParameters, layers, detachedStructure, configuredSource(trainableParameters, name));
     }
     /**
      * Returns immutable canonical-name cold initializer/seed recipes; some custom entries may require explicit bytes.
@@ -801,40 +866,28 @@ public final class Model {
     public List<LayerInfo> layers() { return layers; }
 
     /**
-     * Explicit declared hierarchy; obtaining it never invokes the symbolic definition.
+     * Explicit declared hierarchy, taken from the authored source when available.
+     * Obtaining it never invokes the symbolic definition.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelStructure0"}
      * @return the declared metadata or immutable result described above; obtaining it does not execute tensor expressions
      */
-    public ModelStructure structure() { return structure; }
+    public ModelStructure structure() { return source.isPresent() ? source.orElseThrow().structure() : detachedStructure; }
 
     /**
      * Returns the authored computation when it can be bound without invoking its Java definition.
-     * Legacy inspection alone does not imply the availability of a source.
+     * An opaque custom declaration does not itself produce a source.
      *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.NeuralExamples" region="callModelSource0"}
      * @return the immutable pre-mode source, or empty when no authored computation is available
      */
     public Optional<Source> source() { return source; }
 
-    /**
-     * Replaces legacy inspection metadata without executing forward or changing symbolic state identities.
-     * Flat rows retain their summary semantics; the tree does not imply edges inside custom leaves.
-     * This does not create or change the authored computation returned by {@link #source()}.
-     *
-     * @param flatLayers immutable-copy source for flat inspection rows; every referenced state name must exist in the schema
-     * @param structure declared ordered inspection tree whose root must exactly match model input/output descriptors
-     * @return immutable symbolic composition with declared state, without eager parameter values or a runtime
-     */
-    public Model withInspection(List<LayerInfo> flatLayers, ModelStructure structure) {
-        List<LayerInfo> rows = List.copyOf(flatLayers);
-        Objects.requireNonNull(structure, "structure");
-        if (!inputs.equals(structure.layer().inputs()) || !outputs.equals(structure.layer().outputs()))
-            throw new IllegalArgumentException("Inspection root boundary does not match model descriptors");
-        for (LayerInfo layer : rows)
-            for (String name : layer.stateNames()) schema.entry(name);
-        validateInspection(structure);
-        return new Model(this, initialization, trainableParameters, rows, structure, source);
+    // Finalize a Java-only fallback after portable capture has failed.
+    Model withDeclaredInspection(List<LayerInfo> flatLayers, ModelStructure declaration) {
+        var detached = withoutAuthoredUses(declaration);
+        if (layers == flatLayers && detachedStructure == detached) return this;
+        return new Model(this, initialization, trainableParameters, List.copyOf(flatLayers), detached, Optional.empty());
     }
     /**
      * Computes metadata-only unique parameter/state counts without executing the definition.
@@ -1000,11 +1053,46 @@ public final class Model {
                     // Independent opaque tracing supplies private state formals. Keep them
                     // in the wrapped callback rather than rebinding to the original leaves.
                     ForwardResult result;
-                   if (source.isPresent()) result = forward(values, state, mode);
-                   else if (explicitDefinition && !stateInputs.equals(state)) result = apply(values, state, mode);
-                   else result = forward(values, mode);
+                    if (source.isPresent()) result = forward(values, state, mode);
+                    else if (explicitDefinition && !stateInputs.equals(state)) result = apply(values, state, mode);
+                    else result = forward(values, mode);
                     return new ForwardResult(List.of(transform.apply(result.output())), result.updates());
-                }, null, null, layers, true, trainableParameters, structure, explicitDefinition);
+                }, null, null, trainableParameters, explicitDefinition, this::transformInspection);
+    }
+
+    private Inspection transformInspection(LayerInfo boundary) {
+        var original = detachedStructure != null ? detachedStructure : withoutAuthoredUses(DetachedPresentation.of(this));
+        var transform = new LayerInfo("transform/" + layers.size(), "Transform", outputs, boundary.outputs(), List.of());
+        var rows = new ArrayList<>(layers);
+        rows.add(transform);
+        var step = new ModelStructure(transform, List.of(), Map.of());
+        // An opaque declaration can itself be labeled Sequential; do not flatten its descriptive children.
+        boolean opaqueBoundary = layers.size() == 1 && layers.getFirst() == original.layer();
+        if (original.layer().kind().equals("Sequential") && !opaqueBoundary) {
+            var root = original.layer();
+            var children = new ArrayList<>(original.children());
+            children.add(step);
+            return new Inspection(new ModelStructure(new LayerInfo(root.name(), root.kind(), root.inputs(),
+                    boundary.outputs(), root.stateNames()), children, original.attributes()), rows);
+        }
+        var root = new LayerInfo(boundary.name(), "Sequential", boundary.inputs(), boundary.outputs(), boundary.stateNames());
+        return new Inspection(new ModelStructure(root, List.of(original, step), Map.of()), rows);
+    }
+
+    private static ModelStructure withoutAuthoredUses(ModelStructure node) {
+        var attributes = withoutTrainableOrder(node.attributes());
+        var children = node.children();
+        ArrayList<ModelStructure> detached = null;
+        for (int i = 0; i < children.size(); i++) {
+            var child = children.get(i);
+            var next = withoutAuthoredUses(child);
+            if (next != child) {
+                if (detached == null) detached = new ArrayList<>(children);
+                detached.set(i, next);
+            }
+        }
+        if (detached == null && attributes == node.attributes() && node.useId().isEmpty()) return node;
+        return new ModelStructure(node.layer(), detached == null ? children : detached, attributes);
     }
 
     /**

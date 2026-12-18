@@ -10,7 +10,9 @@ import io.github.pho001.synaptik.nn.model.ModelStructure.RegionStep;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -60,6 +62,157 @@ record AuthoredRegion(String title, List<RegionStep> path, Graph graph, List<Mod
                 Set.copyOf(blockResults)));
         uses.forEach((path, scopedUses) -> regions.add(scoped(graph, path, scopedUses)));
         return List.copyOf(regions);
+    }
+
+    /**
+     * A display scope inside one graph region. Inline logical scopes need not have boundary
+     * anchors: their ports are the actual values that cross the declared subtree.
+     */
+    static final class View {
+        final AuthoredRegion region;
+        final AuthoredPorts ports;
+        final View parent;
+        final List<ModelStructure> uses = new ArrayList<>();
+        final Map<ModelStructure, View> children = new IdentityHashMap<>();
+        final Set<ValueId> inputs = new LinkedHashSet<>();
+        final Set<ValueId> outputs = new LinkedHashSet<>();
+        final Set<ValueId> aliases;
+        private final ModelStructure inletOwner;
+        private final List<ValueId> inletMarkers;
+        private List<ViewInput> boundaryInputs;
+
+        private record ViewInput(ValueId local, ValueId actual, String name) {}
+
+        private View(AuthoredRegion region, AuthoredPorts ports, View parent, Set<ValueId> aliases, ModelStructure scope) {
+            this.region = region;
+            this.ports = ports;
+            this.parent = parent;
+            this.aliases = aliases;
+            inletOwner = scope != null && scope.anchor().isEmpty() && scope.attributes().containsKey("blockBoundary")
+                    ? scope.children().getFirst() : scope;
+            inletMarkers = inletOwner == null || inletOwner.anchor().filter(anchor -> anchor.region().equals(region.path())).isEmpty()
+                    ? List.of() : explicitPorts(inletOwner, ports, true);
+        }
+
+        List<ValueId> inputValues() {
+            return parent == null ? region.inputs() : boundaryInputs.stream().map(ViewInput::local).toList();
+        }
+
+        List<String> inputNames() {
+            return parent == null ? region.inputNames() : boundaryInputs.stream().map(ViewInput::name).toList();
+        }
+
+        List<ValueId> parentOperands() {
+            return boundaryInputs.stream().map(ViewInput::actual).toList();
+        }
+
+        private void finishBoundaries() {
+            for (var child : children.values()) child.finishBoundaries();
+            if (parent == null) return;
+            var boundary = new ArrayList<ViewInput>(inletMarkers.size() + inputs.size());
+            boolean hasRoles = !inletMarkers.isEmpty() && inletOwner.attributes().containsKey("blockBoundary");
+            // Marker-local IDs distinguish slots, even if they share one exterior value.
+            for (int i = 0; i < inletMarkers.size(); i++) {
+                var marker = inletMarkers.get(i);
+                var actual = ports.producer(marker).inputs().getFirst();
+                var role = hasRoles ? AuthoredPorts.inputRole(inletOwner, i) : inputName(actual, i);
+                boundary.add(new ViewInput(marker, actual, role));
+            }
+            // An edit may also connect a descendant directly to a value outside the declared boundary.
+            for (var input : inputs)
+                if (!inletMarkers.contains(input)) boundary.add(new ViewInput(input, input, inputName(input, boundary.size())));
+            boundaryInputs = boundary;
+        }
+
+        private String inputName(ValueId actual, int index) {
+            var named = region.inputs().indexOf(actual);
+            return named < 0 ? "Input " + (index + 1) : region.inputNames().get(named);
+        }
+
+        List<ValueId> operands(ModelStructure use) {
+            return use == inletOwner && !inletMarkers.isEmpty() ? inletMarkers : region.operands(use, ports);
+        }
+
+        static View from(AuthoredRegion region, ModelStructure definition) {
+            var ports = new AuthoredPorts(region.graph());
+            var aliases = new HashSet<ValueId>();
+            for (var use : region.uses())
+                if (region.isHidden(use, ports)) aliases.add(use.anchor().orElseThrow().result());
+            if (!aliases.isEmpty()) for (var use : region.uses())
+                if (!region.isHidden(use, ports)) aliases.remove(use.anchor().orElseThrow().result());
+            var root = new View(region, ports, null, aliases, null);
+            var locations = new IdentityHashMap<ModelStructure, View>();
+            var owners = new HashMap<ValueId, View>();
+            var shared = new HashSet<ValueId>();
+            var markers = new LinkedHashMap<ValueId, View>();
+            root.collect(definition, true, locations, owners, shared, markers);
+            for (var use : region.uses()) {
+                var target = locations.get(use);
+                if (target == null) continue;
+                for (var value : target.operands(use)) target.connect(owners, markers, value);
+            }
+            markers.forEach((value, owner) -> owner.parent.connect(owners, markers, ports.producer(value).inputs().getFirst()));
+            for (var value : region.outputs()) root.connect(owners, markers, value);
+            root.finishBoundaries();
+            return root;
+        }
+
+        private boolean collect(ModelStructure use, boolean root, Map<ModelStructure, View> locations,
+                                Map<ValueId, View> owners, Set<ValueId> shared, Map<ValueId, View> markers) {
+            var anchor = use.anchor().orElse(null);
+            boolean local = anchor != null && anchor.region().equals(region.path());
+            boolean group = !root && !use.children().isEmpty() && (anchor == null || local && region.isHidden(use, ports));
+            var target = group ? new View(region, ports, this, aliases, use) : this;
+            boolean found = local && !region.isHidden(use, ports);
+            if (found) {
+                target.uses.add(use);
+                locations.put(use, target);
+                var value = anchor.result();
+                if (ports.producer(value) != null && !shared.contains(value)) {
+                    var previous = owners.putIfAbsent(value, target);
+                    if (previous != null && previous != target) {
+                        owners.remove(value);
+                        shared.add(value);
+                    }
+                }
+            }
+            for (var child : use.children()) found |= target.collect(child, false, locations, owners, shared, markers);
+            if (group && found) {
+                uses.add(use);
+                children.put(use, target);
+                for (var inlet : target.inletMarkers) markers.put(inlet, target);
+            }
+            return found;
+        }
+
+        private void connect(Map<ValueId, View> owners, Map<ValueId, View> markers, ValueId value) {
+            View source;
+            while (true) {
+                var markerOwner = markers.get(value);
+                if (markerOwner != null && contains(markerOwner, this)) {
+                    source = markerOwner;
+                    break;
+                }
+                if (!aliases.contains(value)) {
+                    source = owners.get(value);
+                    break;
+                }
+                value = ports.producer(value).inputs().getFirst();
+            }
+            var common = this;
+            while (common.parent != null && !contains(common, source)) {
+                common.inputs.add(value);
+                common = common.parent;
+            }
+            for (var scope = source; scope != null && scope != common && scope.parent != null; scope = scope.parent)
+                scope.outputs.add(value);
+        }
+
+        private static boolean contains(View scope, View child) {
+            for (var view = child; view != null; view = view.parent)
+                if (view == scope) return true;
+            return false;
+        }
     }
 
     private static void collect(ModelStructure use, Map<List<RegionStep>, List<ModelStructure>> regions) {
@@ -115,6 +268,10 @@ record AuthoredRegion(String title, List<RegionStep> path, Graph graph, List<Mod
     }
 
     static List<ValueId> explicitOperands(ModelStructure use, AuthoredPorts ports) {
+        return explicitPorts(use, ports, false);
+    }
+
+    private static List<ValueId> explicitPorts(ModelStructure use, AuthoredPorts ports, boolean markerResults) {
         var anchor = use.anchor().orElseThrow();
         List<ValueId> values = null;
         for (var child : use.children()) {
@@ -124,7 +281,7 @@ record AuthoredRegion(String title, List<RegionStep> path, Graph graph, List<Mod
             var producer = ports.producer(inlet.result());
             if (producer == null || !(producer.operation() instanceof GraphOperation.Alias)) return List.of();
             if (values == null) values = new ArrayList<>(use.layer().inputs().size());
-            values.add(producer.inputs().getFirst());
+            values.add(markerResults ? inlet.result() : producer.inputs().getFirst());
         }
         return values != null && values.size() == use.layer().inputs().size() ? values : List.of();
     }

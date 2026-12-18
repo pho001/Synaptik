@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.extensions.workbench.model;
 
 import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import java.awt.BorderLayout;
@@ -23,6 +24,7 @@ import java.util.stream.Collectors;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -45,6 +47,7 @@ public final class NetworkDiagram extends JPanel {
     private final boolean inlineGroups;
     private final Supplier<Map<String, Map<String, Point>>> placements;
     private final Set<String> expanded = new HashSet<>();
+    private AuthoredRegion.View authoredView;
     private SwingWorker<NetworkLayout.Result, Void> job;
     private ModelStructure selectedBlock;
     private boolean focusCanvas;
@@ -52,25 +55,32 @@ public final class NetworkDiagram extends JPanel {
     private boolean layerDetails = true;
 
     public NetworkDiagram(ModelStructure root) {
-        this(root, structure -> {}, (scope, canvas) -> {}, false, Map::of);
+        this(root, structure -> {}, (scope, canvas) -> {}, false, Map::of, List.of());
+    }
+
+    public static NetworkDiagram authored(Model.Source source) {
+        var root = source.structure();
+        return new NetworkDiagram(root, structure -> {}, (scope, canvas) -> {}, false, Map::of,
+                AuthoredRegion.from(source, root));
     }
 
     NetworkDiagram(ModelStructure root, Consumer<ModelStructure> selection,
                    BiConsumer<ModelStructure, NetworkCanvas> configureCanvas,
                    Supplier<Map<String, Map<String, Point>>> placements) {
-        this(root, selection, configureCanvas, true, placements);
+        this(root, selection, configureCanvas, true, placements, List.of());
     }
 
     private NetworkDiagram(ModelStructure root, Consumer<ModelStructure> selection,
                            BiConsumer<ModelStructure, NetworkCanvas> configureCanvas, boolean inlineGroups,
-                           Supplier<Map<String, Map<String, Point>>> placements) {
+                           Supplier<Map<String, Map<String, Point>>> placements, List<AuthoredRegion> regions) {
         super(new BorderLayout(0, 10));
         this.selection = selection;
         this.configureCanvas = configureCanvas;
         this.inlineGroups = inlineGroups;
         this.placements = placements;
         scopes.push(root);
-        if (!inlineGroups) addFigureControls();
+        authoredView = regions.isEmpty() ? null : AuthoredRegion.View.from(regions.getFirst(), root);
+        if (!inlineGroups) addFigureControls(regions);
 
         WorkbenchTheme.style(viewport, theme -> {
             viewport.setBorder(BorderFactory.createLineBorder(theme.rule));
@@ -110,7 +120,7 @@ public final class NetworkDiagram extends JPanel {
         relayout();
     }
 
-    private void addFigureControls() {
+    private void addFigureControls(List<AuthoredRegion> regions) {
         setBorder(BorderFactory.createEmptyBorder(14, 14, 6, 14));
 
         var heading = new JPanel(new BorderLayout(5, 0));
@@ -127,6 +137,19 @@ public final class NetworkDiagram extends JPanel {
         horizontal.addActionListener(event -> arrange(Direction.RIGHT));
         vertical.addActionListener(event -> arrange(Direction.DOWN));
         controls.add(back);
+        if (regions.size() > 1) {
+            var picker = new JComboBox<>(regions.toArray(AuthoredRegion[]::new));
+            picker.getAccessibleContext().setAccessibleName("Graph region");
+            picker.addActionListener(event -> {
+                var root = scopes.getLast();
+                scopes.clear();
+                scopes.push(root);
+                authoredView = AuthoredRegion.View.from(picker.getItemAt(picker.getSelectedIndex()), root);
+                inspect(null);
+                relayout();
+            });
+            controls.add(picker);
+        }
         controls.add(horizontal);
         controls.add(vertical);
         var details = new JToggleButton("Layer details", true);
@@ -224,6 +247,7 @@ public final class NetworkDiagram extends JPanel {
     private void back() {
         if (scopes.size() < 2) return;
         scopes.pop();
+        if (authoredView != null) authoredView = authoredView.parent;
         inspect(null);
         relayout();
     }
@@ -238,10 +262,16 @@ public final class NetworkDiagram extends JPanel {
     }
 
     private void open(ModelStructure block) {
-        if (block == null || block == scopes.peek() || block.children().isEmpty()) return;
+        if (!canOpen(block)) return;
+        if (authoredView != null) authoredView = authoredView.children.get(block);
         scopes.push(block);
         inspect(null);
         relayout();
+    }
+
+    private boolean canOpen(ModelStructure block) {
+        return block != null && block != scopes.peek()
+                && (authoredView == null ? !block.children().isEmpty() : authoredView.children.containsKey(block));
     }
 
     private void toggle(ModelStructure block) {
@@ -265,6 +295,7 @@ public final class NetworkDiagram extends JPanel {
         scopeTitle.putClientProperty("html.disable", true);
         back.setEnabled(scopes.size() > 1);
         var direction = this.direction;
+        var view = authoredView;
         var groups = Set.copyOf(expanded);
         var points = placements.get();
         if (job != null) job.cancel(true);
@@ -273,7 +304,8 @@ public final class NetworkDiagram extends JPanel {
         viewport.setViewportView(new JLabel("Laying out model…", JLabel.CENTER));
         job = new SwingWorker<>() {
             @Override protected NetworkLayout.Result doInBackground() {
-                return NetworkLayout.compute(scope, direction, groups, points);
+                return view == null ? NetworkLayout.compute(scope, direction, groups, points)
+                        : NetworkLayout.compute(view, direction);
             }
 
             @Override protected void done() {
@@ -317,17 +349,18 @@ public final class NetworkDiagram extends JPanel {
     }
 
     void inspect(NetworkLayout.Node node) {
-        if (viewport.getViewport().getView() instanceof NetworkCanvas canvas) canvas.select(node);
+        var canvas = snapshotView() instanceof NetworkCanvas current ? current : null;
+        if (canvas != null) canvas.select(node);
         selectedBlock = node == null ? null : node.structure();
-        open.setEnabled(selectedBlock != null && selectedBlock != scopes.peek() && !selectedBlock.children().isEmpty());
+        open.setEnabled(canOpen(selectedBlock));
         if (node == null) {
             details.setText("Select a node to inspect its ports and state.");
         } else {
             var text = new StringBuilder(node.name());
             if (!node.kind().isEmpty()) text.append(" · ").append(node.kind());
             var attributes = selectedBlock == null ? Map.<String, String>of() : selectedBlock.attributes();
-            appendPorts(text, "In", node.inputs(), attributes, "inputName/");
-            appendPorts(text, "Out", node.outputs(), attributes, "outputName/");
+            appendPorts(text, node, false, attributes, canvas);
+            appendPorts(text, node, true, attributes, null);
             if (selectedBlock != null && !selectedBlock.layer().stateNames().isEmpty())
                 text.append("\nState: ").append(String.join(", ", selectedBlock.layer().stateNames()));
             details.setText(text.toString());
@@ -337,14 +370,23 @@ public final class NetworkDiagram extends JPanel {
         viewport.getViewport().repaint();
     }
 
-    private static void appendPorts(StringBuilder text, String role, List<TensorDescriptor> ports,
-                                    Map<String, String> attributes, String nameKey) {
+    private static void appendPorts(StringBuilder text, NetworkLayout.Node node, boolean output,
+                                    Map<String, String> attributes, NetworkCanvas canvas) {
+        var ports = output ? node.outputs() : node.inputs();
+        var role = output ? "Out" : "In";
+        var nameKey = output ? "outputName/" : "inputName/";
         for (int i = 0; i < ports.size(); i++) {
             var port = ports.get(i);
             text.append('\n').append(role).append(' ').append(i + 1).append("   ");
-            String name = attributes.get(nameKey + i);
+            String name = node.boundaryName(i);
+            if (name == null) name = attributes.get(nameKey + i);
             if (name != null) text.append(name).append("   ");
             text.append(port.dataType()).append(' ').append(port.shape());
+            var source = canvas == null ? null : canvas.sourceOf(node, i);
+            if (source != null) {
+                var boundary = source.node().boundaryName(source.index());
+                if (boundary != null) text.append("   ← ").append(boundary);
+            }
         }
     }
 
