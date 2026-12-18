@@ -1,4 +1,5 @@
 import org.gradle.api.tasks.JavaExec
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.testing.Test
 
 dependencies {
@@ -20,3 +21,12 @@ dependencies {
 
 tasks.withType<Test>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }
 tasks.withType<JavaExec>().configureEach { jvmArgs("--enable-native-access=ALL-UNNAMED") }
+
+tasks.named<Test>("test") {
+    inputs.files(rootProject.files(
+        "artifact/src/test/resources/legacy/model-v1.synmodel",
+        "artifact/src/test/resources/legacy/nn-symbolic-full.synmodel",
+        "extensions/workbench/src/test/resources/legacy/gusty-forecast-v5.synmodel",
+        "extensions/workbench/src/test/resources/legacy/tone-classifier-v6.synmodel",
+    )).withPathSensitivity(PathSensitivity.RELATIVE)
+}

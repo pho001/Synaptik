@@ -67,12 +67,25 @@ class AuthoredZeroRepeatExecutionTest {
         assertRepeat(source, repeat, formal(source, source.inputs().getFirst()), formal(source, source.inputs().getLast()));
         assertEquals(List.of(result(repeat.children().getFirst()), result(repeat.children().getLast())),
                 source.computation().graph().forwardOutputs());
-        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
-             var session = Execution.on(runtime).load(file).compileInference()) {
-            var outputs = session.run(INPUTS.subList(0, 2));
-            assertEquals(2, outputs.size());
-            assertArrayEquals(new float[]{2, 3}, outputs.getFirst().toFloatArray());
-            assertArrayEquals(new float[]{7, 11}, outputs.getLast().toFloatArray());
+        var reopenedFile = temp.resolve("standalone-reopened.synmodel");
+        var reopened = save(reopenedFile, revision.withUseName(id(repeat), "reviewed-repeat"));
+        var edited = reopened.authoredSource().orElseThrow();
+        assertEquals("reviewed-repeat", edited.structure().layer().name());
+        assertEquals(ids(repeat), ids(edited.structure()));
+        assertEquals(source.inputs(), edited.inputs());
+        assertEquals(source.outputNames(), edited.outputNames());
+        assertRepeat(edited, edited.structure(), formal(edited, edited.inputs().getFirst()),
+                formal(edited, edited.inputs().getLast()));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var execution = Execution.on(runtime);
+            for (var path : List.of(file, reopenedFile)) {
+                try (var session = execution.load(path).compileInference()) {
+                    var outputs = session.run(INPUTS.subList(0, 2));
+                    assertEquals(2, outputs.size());
+                    assertArrayEquals(new float[]{2, 3}, outputs.getFirst().toFloatArray());
+                    assertArrayEquals(new float[]{7, 11}, outputs.getLast().toFloatArray());
+                }
+            }
         }
     }
 
