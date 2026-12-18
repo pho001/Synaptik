@@ -26,7 +26,7 @@ This example initializes a genuine read-only identity-output graph, schema and v
 
 The existing shorter constructors use default port names. For example, `new ModelProgram(inference, Optional.empty(), Map.of())` creates a raw inference program with no overrides. Use a populated dimension map when a captured symbolic dimension needs explicit specialization.
 
-Use `withPortNames(inputs, outputs)` to assign names. `inputNames()` and `outputNames()` return the effective names, using zero-based `input_0` and `output_0` defaults when no names were stored. `inputTypes()` and `outputTypes()` return the corresponding declarations, including symbolic shapes and structured values, without opening a session or applying dimension bindings. Supply positional inference arguments in `inputNames()` order. Optional replacements for stored defaults are listed separately by name in `overrideInputTypes()`.
+Use `withPortNames(inputs, outputs)` to assign names. When adding an input or output in a revision, uniqueness is checked against the public names; a name that an alias replaced can be reused. `inputNames()` and `outputNames()` return the effective names, using zero-based `input_0` and `output_0` defaults when no names were stored. `inputTypes()` and `outputTypes()` return the corresponding declarations, including symbolic shapes and structured values, without opening a session or applying dimension bindings. Supply positional inference arguments in `inputNames()` order. Optional replacements for stored defaults are listed separately by name in `overrideInputTypes()`.
 
 `schema()` contains the selected phase state plus any additional authored model slots. `inferenceOnly()` retains dimension bindings, port names and authored source. Its descriptors remain logical when dimensions are bound. A standalone historical hierarchy is not a `ModelProgram` field or constructor argument; it belongs to `ArtifactMigration.Archive`.
 
@@ -87,7 +87,7 @@ Record accessors expose each frozen component. Constructors require scalar float
 
 | Call | Parameters / ownership | Result |
 |---|---|---|
-| `save(path,artifact)` | Existing writable parent, immutable artifact without a standalone legacy structure | Atomic V23 save and the exact published version token |
+| `save(path,artifact)` | Existing writable parent and immutable model artifact | Atomic V23 save and the exact published version token |
 | `save(path,artifact,limits)` | Same plus explicit aggregate/program/state budgets | Same bounded save; no non-atomic fallback |
 | `load(path)` | Opens/closes file; default limits | Validated detached V23 artifact after full EOF/checksum/admission |
 | `load(path,limits)` | Explicit resource policy | Same with custom ceilings |

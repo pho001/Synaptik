@@ -53,13 +53,20 @@ final class AuthoredDraft {
                 precision, ports, outputs, OptionalInt.empty(), Map.of());
     }
 
-    static Model.Source addDataInput(Model.Source source, String name, TensorDescriptor descriptor) {
-        var root = wired(source);
+    static Model.Source addDataInput(Model.Source source, List<String> publicPrefix, String name, TensorDescriptor descriptor) {
+        var appended = new Model.DataInput(name, source.graph().inputs().size(), Model.InputPolicy.EXACT);
+        var ports = new ArrayList<Model.DataInput>(source.inputs().size() + 1);
+        for (int i = 0; i < source.inputs().size(); i++) {
+            var port = source.inputs().get(i);
+            String effective = i < publicPrefix.size() ? publicPrefix.get(i) : port.name();
+            if (effective.equals(name)) throw new IllegalArgumentException("Duplicate input name: " + name);
+            ports.add(effective.equals(port.name()) ? port : new Model.DataInput(effective, port.graphInputIndex(), port.policy()));
+        }
+        ports.add(appended);
+        source = wireForEdit(source);
+        var root = source.structure();
         var graph = new Assembly(source);
-        int index = graph.inputs.size();
         graph.input(descriptor);
-        var ports = new ArrayList<>(source.inputs());
-        ports.add(new Model.DataInput(name, index, Model.InputPolicy.EXACT));
         var layer = root.layer();
         var inputs = new ArrayList<>(layer.inputs());
         inputs.add(descriptor);
@@ -68,15 +75,22 @@ final class AuthoredDraft {
                 tree, source.precision(), ports, source.outputNames(), source.modeInputIndex(), source.stateSlots());
     }
 
-    static Model.Source addOutput(Model.Source source, String name, Anchor from) {
-        var root = wired(source);
+    static Model.Source addOutput(Model.Source source, List<String> publicPrefix, String name, Anchor from) {
+        ModelProgram.validatePortName(name);
+        int slot = source.outputNames().size();
+        var names = new ArrayList<String>(slot + 1);
+        for (int i = 0; i < slot; i++) {
+            String effective = i < publicPrefix.size() ? publicPrefix.get(i) : source.outputNames().get(i);
+            if (effective.equals(name)) throw new IllegalArgumentException("Duplicate output name: " + name);
+            names.add(effective);
+        }
+        names.add(name);
+        source = wireForEdit(source);
+        var root = source.structure();
         var operand = publicOrigin(source, from);
         var graph = new Assembly(source);
         var output = graph.alias(operand);
-        int slot = source.outputNames().size();
         graph.published.add(slot, output);
-        var names = new ArrayList<>(source.outputNames());
-        names.add(name);
         var descriptor = source.graph().value(operand).descriptor();
         var children = new ArrayList<>(root.children());
         var layer = root.layer();

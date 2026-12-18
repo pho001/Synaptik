@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.StoredValue;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
+import io.github.pho001.synaptik.artifact.internal.PackagedSource;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -48,6 +49,7 @@ public final class InferenceSession implements AutoCloseable {
     private final StatefulSpecializations variants;
     private final StructuredExecution structured;
     private final ModelProgram program;
+    private final ModelArtifact packagedOriginal;
     private final StateSchema activeSchema;
     private final StateSnapshot retained;
     private final List<TensorDescriptor> inputs;
@@ -64,7 +66,7 @@ public final class InferenceSession implements AutoCloseable {
     private boolean closed;
 
     InferenceSession(DeviceRuntime runtime, StatefulFunction function, DeviceState current, ModelProgram program,
-                     StateSnapshot retained) {
+                     StateSnapshot retained, ModelArtifact packagedOriginal) {
         this.runtime = runtime;
         this.function = function;
         this.variants = null;
@@ -74,6 +76,7 @@ public final class InferenceSession implements AutoCloseable {
         this.activeSchema = current.schema();
         this.retained = retained;
         this.program = program;
+        this.packagedOriginal = packagedOriginal;
         this.overrideSlots = overrideSlots(program);
         this.updatedSlots = updatedSlots(program);
         this.storedValues = Map.of();
@@ -93,7 +96,7 @@ public final class InferenceSession implements AutoCloseable {
     }
 
     InferenceSession(DeviceRuntime runtime, DeviceState current, ModelProgram program, StateSnapshot retained,
-                     ShapeBindings fixed, TraceContext trace, int maximum) {
+                     ModelArtifact packagedOriginal, ShapeBindings fixed, TraceContext trace, int maximum) {
         this.runtime = runtime;
         this.function = null;
         this.structured = null;
@@ -102,6 +105,7 @@ public final class InferenceSession implements AutoCloseable {
         this.activeSchema = current.schema();
         this.retained = retained;
         this.program = program;
+        this.packagedOriginal = packagedOriginal;
         this.overrideSlots = overrideSlots(program);
         this.updatedSlots = updatedSlots(program);
         this.storedValues = Map.of();
@@ -117,7 +121,8 @@ public final class InferenceSession implements AutoCloseable {
     }
 
     InferenceSession(DeviceRuntime runtime, DeviceState current, ModelProgram program, StructuredGraph graph,
-                     Map<String, StoredValue> storedValues, ShapeBindings constraints, TraceContext trace, int maximum) {
+                     Map<String, StoredValue> storedValues, ModelArtifact packagedOriginal,
+                     ShapeBindings constraints, TraceContext trace, int maximum) {
         this.runtime = runtime;
         this.function = null;
         this.variants = null;
@@ -125,6 +130,7 @@ public final class InferenceSession implements AutoCloseable {
         this.activeSchema = current.schema();
         this.retained = null;
         this.program = program;
+        this.packagedOriginal = packagedOriginal;
         this.overrideSlots = Map.of();
         this.updatedSlots = List.of();
         this.storedValues = StoredValues.decode(storedValues);
@@ -481,7 +487,7 @@ public final class InferenceSession implements AutoCloseable {
                 for (var entry : retained.schema().entries()) values.put(entry.name(), retained.data(entry.name()));
                 state = StateSnapshot.copyOf(program.schema(), values);
             }
-            return new ModelArtifact(program, state, StoredValues.encode(storedValues));
+            return PackagedSource.snapshot(packagedOriginal, program, state, StoredValues.encode(storedValues));
         }
     }
 

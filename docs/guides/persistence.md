@@ -55,7 +55,7 @@ Stream embedding is explicit: `writeTo(output,snapshot,limits)` flushes but neve
 
 Normal applications capture/export through the [execution facade](execution.md) and [NN model](../reference/nn/index.md), rather than manually assembling IR ports.
 
-`ModelProgram` contains compiled-phase declarations, explicit symbolic-dimension bindings and optionally editable `Model.Source`. Graph and state bindings define the I/O ABI. `schema()` includes all required phase state and any additional state owned by the authored source. An explicitly loaded historical program may contain a standalone legacy `ModelStructure` instead; V23 cannot store that structure.
+`ModelProgram` contains compiled-phase declarations, explicit symbolic-dimension bindings and optionally editable `Model.Source`. Graph and state bindings define the I/O ABI. `schema()` includes all required phase state and any additional state owned by the authored source. A standalone historical `ModelStructure` belongs to `ArtifactMigration.Archive`, not to `ModelProgram` or the V23 format.
 
 `TrainingStep` describes **already frozen equations**: training graph, model schema, selected floating parameters, optimizer metadata, optional loss scaling, ordered metrics, optional learning-rate policy, parameter groups and optional accumulation-clear graph. Loading does not rerun your Model callback, autograd or optimizer construction. The evaluation program is read-only, publishing one floating scalar total and one INT64 scalar count per named metric. This preserves weighted aggregation, not an average of batch means.
 

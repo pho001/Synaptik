@@ -249,21 +249,73 @@ class AuthoredGraphRevisionTest {
         }
     }
 
+    @Test void appendsVacatedAuthoredPortNamesAndPreservesAliasedPredictionLanes(@TempDir Path temp) throws Exception {
+        var shape = Shape.of(2);
+        var descriptor = new TensorDescriptor(DataType.FLOAT32, shape);
+        var original = ModelRevision.createNative(List.of(descriptor), List.of("feature"), PrecisionPolicy.FLOAT32)
+                .build(true).artifact();
+        var aliased = temp.resolve("aliased.synmodel");
+        Artifacts.save(aliased, new ModelArtifact(
+                original.program().withPortNames(List.of("samples"), List.of("scores")), original.state()));
+        var opened = open(aliased);
+        var feature = input(opened, "feature");
+        assertThrows(IllegalArgumentException.class, () -> opened.withDataInput("samples", descriptor));
+        assertThrows(IllegalArgumentException.class, () -> opened.withOutput("scores", feature));
+        var outputOnly = opened.withOutput("output_0", feature);
+        assertEquals(source(opened).inputs(), source(outputOnly).inputs());
+
+        var extended = opened.withDataInput("feature", descriptor);
+        assertEquals(source(opened).outputNames(), source(extended).outputNames());
+        assertEquals(feature, input(extended, "samples"));
+        assertThrows(IllegalArgumentException.class, () -> extended.withDataInput("feature", descriptor));
+        var inputs = extended.withDataInput("extra", descriptor);
+        var output = inputs.withOutput("output_0", input(inputs, "feature"));
+        assertThrows(IllegalArgumentException.class, () -> output.withOutput("output_0", feature));
+
+        var edited = temp.resolve("extended.synmodel");
+        var reopened = saveAndOpen(edited, output.withOutput("extra_scores", input(output, "extra")));
+        var restored = Artifacts.load(edited);
+        assertEquals(List.of("samples", "feature", "extra"), restored.program().inputNames());
+        assertEquals(List.of("scores", "output_0", "extra_scores"), restored.program().outputNames());
+        assertEquals(restored.program().inputNames(), source(reopened).inputs().stream().map(Model.DataInput::name).toList());
+        assertEquals(restored.program().outputNames(), source(reopened).outputNames());
+        assertEquals(source(opened).computation().graph().forwardOutputs().getFirst(),
+                source(reopened).computation().graph().forwardOutputs().getFirst());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(restored).compileInference()) {
+            var values = session.run(List.of(HostValue.floats(shape, 1, 2), HostValue.floats(shape, 3, 5),
+                    HostValue.floats(shape, 7, 11)));
+            assertArrayEquals(new float[]{1, 2}, values.get(0).toFloatArray());
+            assertArrayEquals(new float[]{3, 5}, values.get(1).toFloatArray());
+            assertArrayEquals(new float[]{7, 11}, values.get(2).toFloatArray());
+        }
+    }
+
     @Test void keepsTheDefaultedBufferAvailableByNameAfterAnUnrelatedAxisEdit(@TempDir Path temp) throws Exception {
         var dataType = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
         var offset = Tensor.input(DataType.FLOAT32, Shape.scalar());
         var schema = new StateSchema(List.of(new StateEntry("bias", StateRole.BUFFER, offset.descriptor())));
         var adjust = Model.define(PrecisionPolicy.FLOAT32, List.of(dataType), schema, Map.of("bias", offset),
                 (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().add(state.get("bias"))));
-        var model = Model.builder().inputExact(dataType).then("adjust", adjust)
+        var model = Model.builder().input(dataType).then("adjust", adjust)
                 .named("select").gather("ids", 1).input("ids", new TensorDescriptor(DataType.INT64, Shape.of(2))).build();
         var bias = HostValue.floats(Shape.scalar(), 10);
         var artifact = ModelPreparation.inference(model, model.initialState(Map.of("adjust/bias", bias.toByteArray())));
-        var defaults = List.of(new ModelProgram.InputDefault(1, "input", "adjust/bias"));
+        var defaults = List.of(new ModelProgram.InputDefault(1, "offset", "adjust/bias"));
         var original = temp.resolve("default.synmodel");
         var named = artifact.program().withPortNames(List.of("features", "ids"), artifact.program().outputNames());
         Artifacts.save(original, new ModelArtifact(named.withInputDefaults(defaults), artifact.state()));
         var opened = open(original);
+        assertThrows(IllegalArgumentException.class, () -> opened.withDataInput("offset", dataType));
+        var expanded = opened.withDataInput("auxiliary", dataType);
+        var expandedSource = source(expanded);
+        var primary = source(opened).inputs().getFirst();
+        assertEquals(List.of(
+                new Model.DataInput("features", primary.graphInputIndex(), Model.InputPolicy.MODEL_PRECISION),
+                source(opened).inputs().getLast(),
+                new Model.DataInput("auxiliary", source(opened).graph().inputs().size(), Model.InputPolicy.EXACT)),
+                expandedSource.inputs());
+        assertEquals(defaults, expanded.build(true).artifact().program().inputDefaults());
         var edited = temp.resolve("default-after-axis.synmodel");
         saveAndOpen(edited, opened.withGatherAxis(id(opened.definition(), "select"), 0));
         var restored = Artifacts.load(edited);
@@ -274,7 +326,7 @@ class AuthoredGraphRevisionTest {
             var values = List.of(HostValue.floats(dataType.shape(), 1, 2, 3, 4, 5, 6), HostValue.longs(Shape.of(2), 1, 0));
             assertArrayEquals(new float[]{14, 15, 16, 11, 12, 13}, session.run(values).getFirst().toFloatArray());
             assertArrayEquals(new float[]{104, 105, 106, 101, 102, 103},
-                    session.run(values, Map.of("input", HostValue.floats(Shape.scalar(), 100))).getFirst().toFloatArray());
+                    session.run(values, Map.of("offset", HostValue.floats(Shape.scalar(), 100))).getFirst().toFloatArray());
         }
     }
 

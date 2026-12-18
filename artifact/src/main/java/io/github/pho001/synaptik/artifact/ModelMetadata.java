@@ -21,6 +21,9 @@ import java.util.Objects;
 public record ModelMetadata(String graphName, String producerName, String producerVersion,
                             String sourceDomain, long sourceVersion, String document,
                             Map<String, String> properties, String graphDocument, Map<String, String> graphProperties) {
+    /** Reserved property prefix for the packaged ONNX document describing the exact saved model. */
+    public static final String EMBEDDED_ONNX_SOURCE_PREFIX = "io.github.pho001.synaptik.workbench.onnx.v1.";
+
     public ModelMetadata {
         Objects.requireNonNull(graphName, "graphName");
         Objects.requireNonNull(producerName, "producerName");

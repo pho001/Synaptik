@@ -366,6 +366,11 @@ class WorkflowDataLearningTest {
         assertEquals(32, savedRun.metrics().lossHistory().size());
         assertEquals(trainingTiming, WorkflowLearning.trainingTiming(savedRun.model()));
         var savedModel = Artifacts.load(nativeModel);
+        assertEquals(savedRun.model().program().source().orElseThrow(), savedModel.program().source().orElseThrow());
+        assertEquals(savedRun.model().state().schema(), savedModel.state().schema());
+        for (var entry : savedModel.state().schema().entries())
+            assertEquals(-1L, savedRun.model().state().data(entry.name()).mismatch(savedModel.state().data(entry.name())),
+                    entry.name());
         assertEquals(List.of("features"), savedModel.program().inputNames());
         assertEquals(trainingTiming, WorkflowLearning.trainingTiming(savedModel));
         assertEquals(List.of("features"), Onnx.read(onnx).program().inputNames());
@@ -752,15 +757,17 @@ class WorkflowDataLearningTest {
         var shape = Shape.of(1, 3);
         var shift = Tensor.input(DataType.FLOAT32, Shape.scalar());
         var schema = new StateSchema(List.of(new StateEntry("shift", StateRole.PARAMETER, shift.descriptor())));
-        var definition = Model.define(PrecisionPolicy.FLOAT32, List.of(new TensorDescriptor(DataType.INT64, shape),
-                new TensorDescriptor(DataType.BOOL, shape)), schema, Map.of("shift", shift), (inputs, state, mode) -> {
+        var ids = new TensorDescriptor(DataType.INT64, shape);
+        var mask = new TensorDescriptor(DataType.BOOL, shape);
+        var logits = Model.define(PrecisionPolicy.FLOAT32, List.of(ids, mask), schema, Map.of("shift", shift), (inputs, state, mode) -> {
             var tokens = Tensor.iota(Shape.of(1, 3, 5), 2, DataType.INT64);
             return ForwardResult.of(tokens.equalTo(Tensor.scalar(ScalarValue.int64(1))).cast(DataType.FLOAT32)
                     .mul(ScalarValue.float32((float) Math.log(4))).add(state.get("shift")));
         });
+        var definition = Model.builder().inputExact(ids).input("valid", mask).then("logits", logits, "valid").build();
         var vocabulary = new WorkflowValue.Vocabulary(List.of("<PAD>", "<BOS>", "<EOS>", "<UNK>", "a"));
         var zero = zeroModel(definition);
-        var model = new WorkflowValue.Model(WorkflowText.bindVocabulary(zero.model(), vocabulary.tokens()), definition, definition.structure());
+        var model = new WorkflowValue.Model(WorkflowText.bindVocabulary(zero.model(), vocabulary.tokens()));
         var train = characterBatches(vocabulary, new long[]{1, 0, 0}, new long[]{2, 2, 2}, new long[]{0, 0, 0});
         var valid = characterBatches(vocabulary, new long[]{2, 0, 0}, new long[]{1, 1, 1});
         var result = trainDirect(model, train, valid, Map.of("optimizer", "SGD"));
@@ -777,7 +784,8 @@ class WorkflowDataLearningTest {
 
     @Test void compilerMeasurementsLeaveBothInputCursorsAndInitialValuesUnchanged() throws Exception {
         var model = zeroModel(linearModel(1));
-        var definition = model.definition();
+        var source = model.model().program().source().orElseThrow();
+        var definition = Model.fromSource(source, model.model().state());
         var target = definition.outputDescriptor();
         var metrics = Map.<String, BiFunction<Tensor, Tensor, MetricValue>>of(
                 "loss", (p, t) -> MetricValue.mean(squaredError(p, t)));
@@ -822,7 +830,7 @@ class WorkflowDataLearningTest {
         var zero = new LinkedHashMap<String, byte[]>();
         for (var entry : definition.schema().entries()) zero.put(entry.name(), new byte[Math.toIntExact(entry.byteSize())]);
         var state = StateSnapshot.of(definition.schema(), zero);
-        return new WorkflowValue.Model(ModelPreparation.inference(definition, state), definition, definition.structure());
+        return new WorkflowValue.Model(ModelPreparation.inference(definition, state));
     }
 
     private static float[] parameter(RunCheckpoint result, String suffix) {
@@ -1155,10 +1163,8 @@ class WorkflowDataLearningTest {
     @Test void freshTrainingRejectsSharedExtentsWithoutSelectingACompilerOrReadingDeclaredBatches() throws Exception {
         var extent = new DynamicDimension("items");
         var shape = Shape.ofDimensions(new StaticDimension(1), extent, new StaticDimension(1));
-        var weight = Tensor.input(DataType.FLOAT32, Shape.scalar());
-        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, weight.descriptor())));
-        var definition = Model.define(PrecisionPolicy.FLOAT32, List.of(new TensorDescriptor(DataType.FLOAT32, shape)),
-                schema, Map.of("weight", weight), (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().mul(state.get("weight"))));
+        var definition = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, shape))
+                .named("projection").linear(1, false).build();
         var model = zeroModel(definition);
         var features = HostValue.floats(Shape.of(4, 1), 1, 2, 3, 4);
         var target = HostValue.floats(Shape.of(2, 1), 0, 0);

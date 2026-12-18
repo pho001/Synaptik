@@ -542,8 +542,11 @@ final class AuthoredModel implements ModelEditor.Content {
             var auxiliaries = new ArrayList<Anchor>();
             var layerInputs = layer.source().orElseThrow().inputs();
             if (layerInputs.size() > 1) {
-                var inputNames = source.inputs().stream().map(Model.DataInput::name).collect(Collectors.toSet());
-                inputNames.addAll(draft.artifact().program().inputNames());
+                var program = draft.artifact().program();
+                var requiredNames = program.inputNames();
+                var inputNames = new LinkedHashSet<>(requiredNames);
+                for (int i = requiredNames.size(); i < source.inputs().size(); i++) inputNames.add(source.inputs().get(i).name());
+                program.inputDefaults().forEach(input -> inputNames.add(input.name()));
                 var additions = new ArrayList<String>(layerInputs.size() - 1);
                 for (int i = 1; i < layerInputs.size(); i++) {
                     var inputName = unusedName(inputNames, name + "-" + layerInputs.get(i).name(), 0);

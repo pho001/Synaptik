@@ -1751,25 +1751,35 @@ class ModelEditorTest {
         }
     }
 
-    @Test void nativeGatherExposesItsTypedAuxiliaryInputInTheSignature(@TempDir Path temp) throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void nativeGatherExposesItsTypedAuxiliaryInputInTheSignature(boolean reopenAliased, @TempDir Path temp) throws Exception {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(3));
+        var source = temp.resolve("aliased-gather-input.synmodel");
         var target = temp.resolve("gather.synmodel");
+        String inputName = reopenAliased ? "samples" : "input_0";
+        if (reopenAliased) {
+            var original = nativePassthrough(List.of(input), List.of("gather-1-indices"));
+            Artifacts.save(source, new ModelArtifact(original.program().withPortNames(List.of(inputName),
+                    original.program().outputNames()), original.state()));
+        }
+        var loaded = reopenAliased ? ModelFixtures.load(source) : null;
         SwingUtilities.invokeAndWait(() -> {
-            var editor = ModelEditor.newDraft(input, () -> {});
+            var editor = reopenAliased ? new ModelEditor(source, loaded, () -> {}) : ModelEditor.newDraft(input, () -> {});
             try {
                 var tree = layoutCatalog(editor, "gather");
                 tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.GATHER));
                 button(editor.view(), "Add block").doClick(0);
                 assertTrue(button(editor.view(), "Undo").isEnabled(), editor.status::getText);
                 button(canvas(editor), "gather-1").doClick(0);
-                assertTrue(labels(editor.connections).containsAll(List.of("← input_0", "← gather-1-indices")));
+                assertTrue(labels(editor.connections).containsAll(List.of("← " + inputName, "← gather-1-indices")));
                 assertDoesNotThrow(() -> editor.save(target));
             } finally { editor.close(); }
         });
 
         var artifact = Artifacts.load(target);
         var indices = HostValue.longs(Shape.of(1), 2);
-        assertEquals(List.of("input_0", "gather-1-indices"), artifact.program().inputNames());
+        assertEquals(List.of(inputName, "gather-1-indices"), artifact.program().inputNames());
         assertEquals(List.of(new ValueType.Tensor(input), new ValueType.Tensor(indices.descriptor())),
                 artifact.program().inputTypes());
         try (var runtime = Runtimes.open(); var predictor = Execution.on(runtime).load(artifact).compileInference()) {
@@ -2018,7 +2028,7 @@ class ModelEditorTest {
         var source = temp.resolve("aliased.synmodel");
         var target = temp.resolve("published.synmodel");
         Artifacts.save(source, new ModelArtifact(model.program().withPortNames(List.of("ABI left", "ABI right"),
-                model.program().outputNames()), model.state()));
+                List.of("ABI first", "ABI second")), model.state()));
         var loaded = ModelFixtures.load(source);
 
         SwingUtilities.invokeAndWait(() -> {
@@ -2028,7 +2038,7 @@ class ModelEditorTest {
                 var choices = control(editor.parameters, JComboBox.class, "Publish from");
                 assertPlainComboLabels(choices, List.of("ABI left", "ABI right"));
                 choose(choices, "ABI right");
-                control(editor.parameters, JTextField.class, "New output name").setText("right_copy");
+                control(editor.parameters, JTextField.class, "New output name").setText("output_1");
                 button(editor.parameters, "Publish as output").doClick(0);
                 assertDoesNotThrow(() -> editor.save(target));
             } finally { editor.close(); }
@@ -2036,6 +2046,7 @@ class ModelEditorTest {
 
         var artifact = Artifacts.load(target);
         assertEquals(List.of("ABI left", "ABI right"), artifact.program().inputNames());
+        assertEquals(List.of("ABI first", "ABI second", "output_1"), artifact.program().outputNames());
         try (var runtime = Runtimes.open(); var predictor = Execution.on(runtime).load(artifact).compileInference()) {
             var output = predictor.run(List.of(HostValue.floats(input.shape(), 1, 2), HostValue.floats(input.shape(), 3, 4))).getLast();
             assertArrayEquals(new float[]{3, 4}, output.toFloatArray());

@@ -120,7 +120,7 @@ class PolymorphicSessionTest {
         var initial = HostValue.longs(Shape.of(2), 0, 40);
         try (var runtime = XlaBackend.open();
              var session = new InferenceSession(runtime, runtime.uploadState(StateSnapshot.of(schema,
-                     Map.of("rng", initial.toByteArray()))), program, null, ShapeBindings.empty(), TraceContext.disabled(), 2)) {
+                     Map.of("rng", initial.toByteArray()))), program, null, null, ShapeBindings.empty(), TraceContext.disabled(), 2)) {
             var valid = HostValue.longs(Shape.of(1, 3), 1, 2, 3);
             assertArrayEquals(new long[]{1, 2, 3}, session.run(List.of(valid)).getFirst().toLongArray());
             var committed = session.snapshot();
@@ -229,7 +229,7 @@ class PolymorphicSessionTest {
              var xDevice = runtime.upload(values.descriptor(), values.data());
              var offsetDevice = runtime.upload(minusOne.descriptor(), minusOne.data());
              var session = new InferenceSession(runtime, runtime.uploadState(StateSnapshot.of(schema,
-                     Map.of("rng", initial.toByteArray()))), program, null, ShapeBindings.empty(), trace, 2)) {
+                     Map.of("rng", initial.toByteArray()))), program, null, null, ShapeBindings.empty(), trace, 2)) {
             traceEvents.clear();
             try (var result = session.infer(List.of(offsetDevice, xDevice))) {
                 assertStageInvocations(traceEvents, List.of(3, 4), List.of(2, 2));
@@ -318,7 +318,7 @@ class PolymorphicSessionTest {
         try (var runtime = XlaBackend.open(trace);
              var argument = runtime.upload(zero.descriptor(), zero.data());
              var session = new InferenceSession(runtime, runtime.uploadState(StateSnapshot.of(schema,
-                     Map.of("rng", initial.toByteArray()))), program, null, ShapeBindings.empty(), trace, 2)) {
+                     Map.of("rng", initial.toByteArray()))), program, null, null, ShapeBindings.empty(), trace, 2)) {
             for (int expectedSize : List.of(1, 2)) {
                 events.clear();
                 try (var result = session.infer(List.of(argument))) {

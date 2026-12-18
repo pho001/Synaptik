@@ -96,7 +96,7 @@ final class WorkflowModels {
 
     static Model read(Path path, boolean repair) throws IOException {
         var file = ModelFile.read(path, repair);
-        return new Model(file.model(), null, null, file.checkpoint(), file.origin());
+        return new Model(file.model(), file.checkpoint(), file.origin());
     }
 
     static Node save(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {
@@ -201,7 +201,7 @@ final class WorkflowModels {
         var definition = builder.build();
         var artifact = named(ModelPreparation.inference(definition, definition.initialState()));
         if (!binding.isBlank()) artifact = ModelFile.withInputBinding(artifact, binding);
-        return new Model(artifact, definition, definition.structure());
+        return new Model(artifact);
     }
 
     private static void applyLayer(ModelBuilder builder, String entry) {
@@ -240,9 +240,7 @@ final class WorkflowModels {
         var program = model.model().program();
         var figures = new ArrayList<Figure>();
         var source = program.source();
-        var structure = model.structure();
-        if (source.isPresent()) figures.add(new AuthoredNetwork(source.orElseThrow()));
-        else if (structure != null) figures.add(new Network(structure));
+        source.ifPresent(value -> figures.add(new AuthoredNetwork(value)));
         var inputNames = program.inputNames();
         var outputNames = program.outputNames();
         var inputTypes = program.inputTypes();
@@ -253,7 +251,7 @@ final class WorkflowModels {
         overrides.forEach((name, type) -> rows.add(List.of("Optional input", name, type.toString())));
         for (int i = 0; i < outputNames.size(); i++) rows.add(List.of("Output", outputNames.get(i), outputTypes.get(i).toString()));
         figures.add(new ValuesTable("Model signature", List.of("Direction", "Name", "Type and shape"), rows));
-        if (source.isEmpty() && structure == null && program.tensorInference().isPresent()) {
+        if (source.isEmpty() && program.tensorInference().isPresent()) {
             var stored = program.inference();
             var graph = stored.graph().graph();
             if (graph.nodes().size() <= 120 && graph.inputs().size() <= 120) {
@@ -271,6 +269,7 @@ final class WorkflowModels {
         return figures;
     }
 
+    // Draw the frozen graph, not an editable definition or a persisted model hierarchy.
     private static ModelStructure importedStructure(ModelArtifact artifact) {
         var stored = artifact.program().inference();
         var graph = stored.graph().graph();

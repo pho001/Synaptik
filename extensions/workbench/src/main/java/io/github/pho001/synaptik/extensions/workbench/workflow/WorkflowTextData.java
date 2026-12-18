@@ -127,8 +127,7 @@ final class WorkflowTextData {
         }
         var definition = builder.named("finalNorm").rmsNorm(width).named("nextCharacter").linear(classes).build();
         var artifact = ModelPreparation.inference(definition, definition.initialState());
-        var model = new WorkflowValue.Model(WorkflowText.bindVocabulary(artifact, batches.vocabulary().tokens()),
-                definition, definition.structure());
+        var model = new WorkflowValue.Model(WorkflowText.bindVocabulary(artifact, batches.vocabulary().tokens()));
         return new Node(model, null, List.of(Figure.model(definition)), null);
     }
 }

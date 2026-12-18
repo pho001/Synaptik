@@ -18,7 +18,7 @@ import java.util.Optional;
 
 /** Editable ONNX source carried with a native artifact that can execute independently. */
 final class EmbeddedOnnx {
-    private static final String KEY = "io.github.pho001.synaptik.workbench.onnx.v1.";
+    private static final String KEY = ModelMetadata.EMBEDDED_ONNX_SOURCE_PREFIX;
     private static final ArtifactLimits LIMITS = ArtifactLimits.defaults();
     private static final int CHUNK_CHARS = LIMITS.maxStringBytes();
     private static final int MAX_BYTES = Math.min(Onnx.MAX_BYTES, (int) (LIMITS.maxTotalStringBytes() / 4 * 3));

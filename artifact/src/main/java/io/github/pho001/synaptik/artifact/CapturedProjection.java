@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.artifact;
 
 import io.github.pho001.synaptik.artifact.internal.CapturedPrecision;
+import io.github.pho001.synaptik.artifact.internal.PackagedSource;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.StateBinding;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
@@ -76,6 +77,7 @@ final class CapturedProjection {
         }
         int publicCount = projected.size();
         var original = inference.graph().forwardOutputs();
+        if (projected.equals(original.subList(0, inference.forwardOutputCount()))) return source.inferenceOnly();
         projected.addAll(original.subList(inference.forwardOutputCount(), original.size()));
         int offset = publicCount - inference.forwardOutputCount();
         var bindings = offset == 0 ? inference.bindings() : inference.bindings().stream().map(binding ->
@@ -87,7 +89,7 @@ final class CapturedProjection {
         var originalProgram = source.program();
         var program = new ModelProgram(forward, Optional.empty(), originalProgram.dimensions(),
                 Optional.empty(), originalProgram.portNames().map(names -> projectNames(names, publicCount)),
-                originalProgram.metadata());
+                PackagedSource.without(originalProgram.metadata()));
         CapturedPrecision.retain(program, declaredPrecision);
         return new ModelArtifact(program, source.state().project(inference.schema()));
     }

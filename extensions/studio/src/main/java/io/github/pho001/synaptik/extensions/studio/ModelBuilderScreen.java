@@ -1206,7 +1206,6 @@ final class ModelBuilderScreen {
         if (added == null) return;
         var draft = version.revision().authoredSource().orElseThrow();
         var used = new java.util.HashSet<>(requiredInputNames(draft));
-        draft.inputs().forEach(input -> used.add(input.name()));
         if (preflight != null) preflight.artifact().program().inputDefaults().forEach(input -> used.add(input.name()));
         var name = portName("New model input name", "input_", draft.inputs().size(), used);
         if (name != null) applyAuthored(version.revision().withDataInput(name, added), null, null);
@@ -1249,7 +1248,6 @@ final class ModelBuilderScreen {
         var source = TuiScreens.choose(console, "Source for new model output", nativeSources(draft), PublicationSource::title);
         if (source == null) return;
         var used = new java.util.HashSet<>(publicationNames(draft));
-        used.addAll(draft.outputNames());
         var name = portName("New model output name", "output_", draft.outputNames().size(), used);
         if (name != null) applyAuthored(version.revision().withOutput(name, source.anchor()), null, null);
     }

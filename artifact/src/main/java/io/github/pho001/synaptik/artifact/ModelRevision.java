@@ -843,7 +843,14 @@ public final class ModelRevision {
      * @return edited native revision
      */
     public ModelRevision withDataInput(String name, TensorDescriptor descriptor) {
-        return reviseAuthored(AuthoredDraft.addDataInput(AuthoredDraft.wireForEdit(requireAuthored()), name, descriptor));
+        var draft = requireAuthored();
+        var program = source == null ? null : source.program();
+        if (program != null) {
+            for (var input : program.inputDefaults()) {
+                if (input.name().equals(name)) throw new IllegalArgumentException("Duplicate input name: " + name);
+            }
+        }
+        return reviseAuthored(AuthoredDraft.addDataInput(draft, program == null ? List.of() : program.inputNames(), name, descriptor));
     }
 
     /**
@@ -854,7 +861,8 @@ public final class ModelRevision {
      * @return edited native revision
      */
     public ModelRevision withOutput(String name, ModelStructure.Anchor from) {
-        return reviseAuthored(AuthoredDraft.addOutput(AuthoredDraft.wireForEdit(requireAuthored()), name, from));
+        var draft = requireAuthored();
+        return reviseAuthored(AuthoredDraft.addOutput(draft, source == null ? List.of() : source.program().outputNames(), name, from));
     }
 
     /**
@@ -1084,7 +1092,8 @@ public final class ModelRevision {
         if (!reuseState && !source.program().inference().schema().entries().isEmpty())
             throw new IllegalArgumentException("A captured block needs its saved state. Define NN layers to initialize fresh values.");
         var projected = CapturedProjection.project(source, definition, CapturedPrecision.read(source.program()));
-        var artifact = retainInferenceDetails(projected, projected.program(), true);
+        var artifact = projected.program().inference() == source.program().inference() ? projected
+                : retainInferenceDetails(projected, projected.program(), true);
         return new Built(null, artifact, artifact.state().schema().entries(), List.of());
     }
 
@@ -1132,9 +1141,13 @@ public final class ModelRevision {
 
     private static List<String> retainPortPrefix(List<String> next, List<String> existing) {
         if (next.size() == existing.size()) return existing;
-        var names = new ArrayList<>(next);
-        for (int i = 0; i < existing.size(); i++) names.set(i, existing.get(i));
-        return names;
+        ArrayList<String> names = null;
+        for (int i = 0; i < existing.size(); i++) {
+            if (existing.get(i).equals(next.get(i))) continue;
+            if (names == null) names = new ArrayList<>(next);
+            names.set(i, existing.get(i));
+        }
+        return names == null ? next : names;
     }
 
     private static boolean sameUses(ModelStructure before, ModelStructure after) {

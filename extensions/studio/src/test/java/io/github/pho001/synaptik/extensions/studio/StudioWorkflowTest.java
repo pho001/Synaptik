@@ -21,6 +21,8 @@ import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.extensions.catalog.LayerPreset;
+import io.github.pho001.synaptik.extensions.onnx.Onnx;
+import io.github.pho001.synaptik.extensions.onnx.OnnxDocument;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
@@ -506,22 +508,21 @@ class StudioWorkflowTest {
 
     @Test void capturedTopKReconnectionShowsTheNewOutputTypeBeforeSaveAndAfterReopen() throws Exception {
         Path source = directory.resolve("captured-top-k.synmodel"), target = directory.resolve("captured-indices.synmodel");
-        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
-        var topK = Selection.topK("top-k", input, 2, -1, PrecisionPolicy.FLOAT32);
-        var inference = ModelPreparation.inference(topK, topK.initialState()).program().inference();
-        var captured = new ModelProgram(inference, Optional.empty(), Map.of())
-                .withPortNames(List.of("input"), List.of("values", "indices"));
-        Artifacts.save(source, new ModelArtifact(captured, topK.initialState()));
+        var embedded = packCapturedTopK(source);
         var token = Artifacts.versionToken(source);
+        var original = ArtifactInspection.open(source);
+        Path copy = directory.resolve("inference-copy.synmodel");
+        original.document().saveAs(original.options(), 'i', copy);
+        assertTrue(embedded.sameSource(OnnxDocument.openEmbedded(copy, Artifacts.load(copy)).orElseThrow()));
 
         try (var io = inspect(source)) {
             io.await("Selected N0", 0);
             int originalDiagram = io.output().length();
             io.send("\033OS/Edit as New Model\r\r", "MODEL BUILDER");
-            io.await("0: f32[1,2]", originalDiagram);
+            io.await("0: i32[1,2]", originalDiagram);
             int ports = io.output().length();
             io.send("\r", "Edit captured");
-            io.await("Output 0 · float32[1,2]", ports);
+            io.await("Output 0 · int32[1,2]", ports);
             io.send("/Output 0\r\r", "Source for model output 0");
             int projectedDiagram = io.output().length();
             io.send("/Captured output 1\r\r", "Captured inference");
@@ -537,13 +538,18 @@ class StudioWorkflowTest {
         }
 
         assertEquals(token, Artifacts.versionToken(source));
+        assertTrue(embedded.sameSource(OnnxDocument.openEmbedded(source, Artifacts.load(source)).orElseThrow()));
         var reopened = Artifacts.load(target);
+        assertTrue(OnnxDocument.openEmbedded(target, reopened).isEmpty());
         var indices = new ValueType.Tensor(new TensorDescriptor(DataType.INT64, Shape.of(1, 2)));
         assertEquals(List.of(indices, indices), reopened.program().outputTypes());
         assertEquals(List.of("values", "indices"), reopened.program().outputNames());
-        var result = inference.graph().forwardOutputs().getLast();
-        assertEquals(List.of(result, result), reopened.program().inference().graph().forwardOutputs());
-        assertTrue(reopened.program().source().isEmpty());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var compiled = Execution.on(runtime).load(reopened).compileInference()) {
+            var results = compiled.run(List.of(HostValue.ints(Shape.of(1, 4), 2, 9, -3, 5)));
+            assertArrayEquals(new long[]{1, 3}, results.getFirst().toLongArray());
+            assertArrayEquals(new long[]{1, 3}, results.getLast().toLongArray());
+        }
 
         try (var io = inspect(target)) {
             io.await("Selected N0", 0);
@@ -555,6 +561,41 @@ class StudioWorkflowTest {
             io.await("Output 0 · int64[1,2]", ports);
             assertTrue(io.started.isEmpty());
         }
+    }
+
+    @Test void restoringOriginalCapturedOutputsBeforeSavingKeepsEditableOnnx() throws Exception {
+        Path source = directory.resolve("captured-top-k.synmodel"), target = directory.resolve("restored-top-k.synmodel");
+        var embedded = packCapturedTopK(source);
+        var token = Artifacts.versionToken(source);
+        try (var io = inspect(source)) {
+            io.await("Selected N0", 0);
+            int originalDiagram = io.output().length();
+            io.send("\033OS/Edit as New Model\r\r", "MODEL BUILDER");
+            io.await("0: i32[1,2]", originalDiagram);
+            for (int output : List.of(1, 0)) {
+                io.send("\r", "Edit captured");
+                io.send("/Output 0\r\r", "Source for model output 0");
+                int diagram = io.output().length();
+                io.send("/Captured output " + output + "\r\r", "Captured inference");
+                io.await(output == 1 ? "0: i64[1,2]" : "0: i32[1,2]", diagram);
+            }
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+        }
+
+        assertEquals(token, Artifacts.versionToken(source));
+        assertTrue(embedded.sameSource(OnnxDocument.openEmbedded(target, Artifacts.load(target)).orElseThrow()));
+    }
+
+    private OnnxDocument packCapturedTopK(Path destination) throws IOException {
+        Path onnx = directory.resolve("top-k.onnx");
+        var input = new TensorDescriptor(DataType.INT32, Shape.of(1, 4));
+        var topK = Selection.topK("top-k", input, 2, -1, PrecisionPolicy.FLOAT32);
+        var inference = ModelPreparation.inference(topK, topK.initialState()).program().inference();
+        var captured = new ModelProgram(inference, Optional.empty(), Map.of())
+                .withPortNames(List.of("input"), List.of("values", "indices"));
+        Onnx.write(onnx, new ModelArtifact(captured, topK.initialState()));
+        return OnnxDocument.open(onnx, false).saveSynaptik(destination);
     }
 
     @Test void capturedReplacementKeepsTheNamedSignatureWithoutOverwritingOrInheritingState() throws Exception {
