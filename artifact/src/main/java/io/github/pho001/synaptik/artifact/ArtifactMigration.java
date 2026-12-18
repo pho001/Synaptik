@@ -28,7 +28,7 @@ public final class ArtifactMigration {
 
     /** Reads one supported file with default limits, leaving the source unchanged. */
     public static ModelArtifact load(Path path) throws IOException {
-        return loadFile(Artifacts.canonicalPath(path), ArtifactLimits.defaults(), true, null);
+        return loadFile(Artifacts.canonicalPath(path), ArtifactLimits.defaults(), false, null);
     }
 
     /**
@@ -41,25 +41,32 @@ public final class ArtifactMigration {
      */
     public static Artifacts.Opened open(Path path, ArtifactLimits limits) throws IOException {
         var digest = Artifacts.sha256();
-        var artifact = loadFile(Artifacts.canonicalPath(path), limits, true, digest);
+        var artifact = loadFile(Artifacts.canonicalPath(path), limits, false, digest);
         return new Artifacts.Opened(artifact, HexFormat.of().formatHex(digest.digest()));
     }
 
-    private static ModelArtifact loadFile(Path target, ArtifactLimits limits, boolean allowSectioned,
+    private static ModelArtifact loadFile(Path target, ArtifactLimits limits, boolean convertV22,
                                           MessageDigest digest) throws IOException {
         try (FileChannel channel = FileChannel.open(target, StandardOpenOption.READ)) {
             var input = new BufferedInputStream(Channels.newInputStream(channel));
             var artifact = readFrom(digest == null ? input : new DigestInputStream(input, digest),
-                    channel.size(), limits, target.getParent(), allowSectioned);
+                    channel.size(), limits, target.getParent(), convertV22);
             if (input.read() != -1) throw new IOException("Trailing artifact bytes");
             return artifact;
         }
     }
 
-    /** Atomically writes the current format to a separate destination after admitting the historical source. */
+    /**
+     * Converts a V1–V22 model to a new file without replacing the input or another document.
+     * V22 inspection-only definitions are promoted only if they reproduce the saved inference.
+     * Use the runner's migration for a V22 model with an attached continuation.
+     * @param source historical model file
+     * @param destination new output path
+     * @throws IOException if the model cannot be admitted, promoted, or published at the destination
+     */
     public static void migrate(Path source, Path destination) throws IOException {
         var opened = Artifacts.canonicalPath(source);
-        var artifact = loadFile(opened, ArtifactLimits.defaults(), false, null);
+        var artifact = loadFile(opened, ArtifactLimits.defaults(), true, null);
         try {
             if (Files.isSameFile(opened, destination)) {
                 throw new IOException("Cannot migrate artifact: conversion destination (" + destination
@@ -68,7 +75,7 @@ public final class ArtifactMigration {
         } catch (NoSuchFileException missing) {
             // A destination that does not exist cannot alias the historical file.
         }
-        Artifacts.save(destination, artifact);
+        Artifacts.replace(destination, null, artifact);
     }
 
     /**
@@ -111,11 +118,11 @@ public final class ArtifactMigration {
      * As with {@link Artifacts#readFrom}, no directory is associated with a streamed run section.
      */
     public static ModelArtifact readFrom(InputStream source, long encodedBytes, ArtifactLimits limits) throws IOException {
-        return readFrom(source, encodedBytes, limits, null, true);
+        return readFrom(source, encodedBytes, limits, null, false);
     }
 
     private static ModelArtifact readFrom(InputStream source, long encodedBytes, ArtifactLimits limits,
-                                          Path directory, boolean allowSectioned) throws IOException {
+                                          Path directory, boolean convertV22) throws IOException {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(limits, "limits");
         if (encodedBytes > limits.maxFileBytes()) throw new IOException("Artifact exceeds file byte limit");
@@ -127,10 +134,16 @@ public final class ArtifactMigration {
         var input = new DataInputStream(digested);
         if (input.readLong() != Artifacts.MAGIC) throw new IOException("Unknown artifact magic");
         int version = input.readInt();
-        if (version == 22 && allowSectioned) return Artifacts.readSectioned(input, counted, digested, limits, directory);
+        if (version == 22) {
+            var artifact = Artifacts.readSectioned(input, counted, digested, limits, directory);
+            if (!convertV22) return artifact;
+            if (artifact.runSection().isPresent()) {
+                throw new IOException("Historical model has a run continuation; use RunMigration.migrateModel");
+            }
+            return promoteDefinition(artifact);
+        }
         if (version < 1 || version > ProgramCodec.ALIASED_PUBLICATIONS_VERSION)
-            throw new IOException("Unsupported historical artifact version " + version
-                    + (allowSectioned ? " (expected V1–V22)" : " (expected V1–V21)"));
+            throw new IOException("Unsupported historical artifact version " + version + " (expected V1–V22)");
         var decoded = ProgramCodec.readWithValues(input, limits,
                 encodedBytes - Artifacts.HEADER_BYTES - Artifacts.MIN_CHECKPOINT_BYTES - Artifacts.DIGEST_BYTES, version);
         long stateBytes = counted.remaining() - Artifacts.DIGEST_BYTES;

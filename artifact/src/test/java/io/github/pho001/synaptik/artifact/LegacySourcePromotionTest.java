@@ -40,10 +40,10 @@ class LegacySourcePromotionTest {
     @TempDir Path directory;
 
     @Test void promotesShippedToneWithoutReplacingItsExecutionAndSupportsEditingAfterReopen() throws IOException {
-        var saved = archivedTone();
-        var promoted = ArtifactMigration.promoteDefinition(saved);
+        var archive = archivedToneFile();
+        var saved = ArtifactMigration.load(archive);
         var first = directory.resolve("promoted.synmodel");
-        Artifacts.save(first, promoted);
+        ArtifactMigration.migrate(archive, first);
         var reopened = Artifacts.load(first);
         assertTrue(reopened.program().structure().isEmpty());
         assertEquals(saved.program().inference(), reopened.program().inference());
@@ -103,8 +103,14 @@ class LegacySourcePromotionTest {
         var falseLayer = new LayerInfo(layer.name(), "ReLU", layer.inputs(), layer.outputs(), layer.stateNames());
         children.set(1, new ModelStructure(falseLayer, tanh.children(), tanh.attributes()));
         var mislabeled = new ModelStructure(tree.layer(), children, tree.attributes());
-        var failure = assertThrows(IOException.class, () -> ArtifactMigration.promoteDefinition(withHierarchy(saved, mislabeled)));
+        var source = directory.resolve("mislabeled.synmodel");
+        Artifacts.save(source, withHierarchy(saved, mislabeled));
+        var destination = directory.resolve("not-promoted.synmodel");
+        var before = Artifacts.versionToken(source);
+        var failure = assertThrows(IOException.class, () -> ArtifactMigration.migrate(source, destination));
         assertTrue(failure.getMessage().contains("does not reproduce the saved inference"), failure::getMessage);
+        assertFalse(Files.exists(destination));
+        assertEquals(before, Artifacts.versionToken(source));
     }
 
     @Test void preservesPublicAliasesThatAreNotCanonicalStatePaths() throws IOException {
@@ -581,12 +587,14 @@ class LegacySourcePromotionTest {
         return state.model(List.of(input), new WiredPlan(name, List.of(block), outputs, state));
     }
 
-    private ModelArtifact archivedTone() throws IOException {
+    private ModelArtifact archivedTone() throws IOException { return ArtifactMigration.load(archivedToneFile()); }
+
+    private Path archivedToneFile() throws IOException {
         var path = directory.resolve("tone-v22.synmodel");
         try (var fixture = getClass().getResourceAsStream("/legacy/tone-classifier-v22.synmodel")) {
             assertNotNull(fixture);
             Files.copy(fixture, path);
         }
-        return ArtifactMigration.load(path);
+        return path;
     }
 }

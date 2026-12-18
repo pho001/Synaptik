@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.execution;
 
+import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelRevision;
@@ -22,6 +23,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -31,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -125,6 +128,51 @@ class AuthoredZeroRepeatExecutionTest {
             assertPrediction(execution, originalFile, new float[]{7, 11});
             assertPrediction(execution, reconnectedFile, new float[]{7, 11});
             assertPrediction(execution, selectedFile, new float[]{17, 19});
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void convertsArchivedV22RepeatAndEditsItsRealPortsAfterReopening(String backend, @TempDir Path temp) throws Exception {
+        // Frozen V22 export: shared Repeat(0), projects output 1 from named input side, and has a distinct spare.
+        var archive = Path.of("../artifact/src/test/resources/legacy/projected-zero-repeat-v22.synmodel");
+        var input = Files.copy(archive, temp.resolve("historical.synmodel"));
+        var old = ArtifactMigration.load(input);
+        assertTrue(old.program().source().isEmpty());
+        assertEquals("Sequential", old.program().structure().orElseThrow().layer().kind());
+
+        var converted = temp.resolve("converted.synmodel");
+        ArtifactMigration.migrate(input, converted);
+        var reopened = Artifacts.load(converted);
+        assertTrue(reopened.program().structure().isEmpty());
+        assertEquals(old.program().inference(), reopened.program().inference());
+        assertEquals(List.of("input_0", "side", "spare"), reopened.program().inputNames());
+        assertEquals(List.of("picked"), reopened.program().outputNames());
+        assertEquals(-1L, Files.mismatch(archive, input));
+
+        var revision = ModelRevision.open(reopened);
+        var source = revision.authoredSource().orElseThrow();
+        var projection = projection(source.structure());
+        var repeat = projection.children().getFirst();
+        assertRepeat(source, repeat, formal(source, "input_0"), formal(source, "side"));
+        var spare = new ModelStructure.Anchor(List.of(), formal(source, "spare"));
+        var rewired = temp.resolve("second.synmodel");
+        var wired = save(rewired, revision.withOperand(id(repeat.children().getFirst()), 0, spare));
+        var selected = temp.resolve("selected.synmodel");
+        var finalRevision = save(selected, wired.withOutputSelection(id(projection), 0));
+        var finalSource = finalRevision.authoredSource().orElseThrow();
+        var finalProjection = projection(finalSource.structure());
+        assertEquals(ids(projection), ids(finalProjection));
+        assertRepeat(finalSource, finalProjection.children().getFirst(), formal(finalSource, "spare"),
+                formal(finalSource, "side"));
+        assertEquals(List.of("picked"), finalSource.outputNames());
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            var execution = Execution.on(runtime);
+            assertPrediction(execution, input, new float[]{7, 11});
+            assertPrediction(execution, converted, new float[]{7, 11});
+            assertPrediction(execution, rewired, new float[]{7, 11});
+            assertPrediction(execution, selected, new float[]{17, 19});
         }
     }
 

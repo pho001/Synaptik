@@ -61,7 +61,7 @@ The V22 block contains, in order:
 4. An int64 run section extent (`-1` for absence), followed by that many opaque bytes when present.
 5. One complete SYNSTATE V1 block, then an outer 32-byte SHA-256 covering all preceding bytes. File load checks exact EOF. For embedding, see the [artifact API](artifacts.md).
 
-**Reader admission:** Normal reads admit V22 only. `ArtifactMigration.load` and `ArtifactMigration.readFrom` explicitly admit V1–V22. They read V22 without converting it. Conversion of V1–V21 preserves stored executable phases and exact named values; a legacy hierarchy alone does not become editable source. V22 file reads associate the run section with the file's directory; stream reads do not.
+**Reader admission:** Normal reads admit V22 only. `ArtifactMigration.load` and `ArtifactMigration.readFrom` explicitly admit V1–V22 without conversion. `ArtifactMigration.migrate` preserves stored executable phases and exact named values and requires a new destination. It converts a V22 inspection-only hierarchy into editable source only when that source reproduces the saved inference. V1–V21 rewrites retain their original hierarchy, if present. V22 file reads associate the run section with the file's directory; stream reads do not. Use `RunMigration.migrateModel` to convert a document with a continuation.
 
 Historical imports are deliberate frozen layouts, not “best effort” interpretation using today's record shapes:
 

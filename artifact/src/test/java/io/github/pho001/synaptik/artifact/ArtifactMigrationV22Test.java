@@ -82,13 +82,55 @@ class ArtifactMigrationV22Test {
         assertArrayEquals(other, Files.readAllBytes(historical));
     }
 
-    @Test void admittingV22ForReadingDoesNotAuthorizeReplacingAMigrationDestination() throws IOException {
-        var source = Files.write(directory.resolve(TONE), fixture(TONE));
+    @Test void neverReplacesAnExistingMigrationDestinationEvenWhenItIsADanglingLink() throws IOException {
+        byte[] original = fixture(TONE);
+        var source = Files.write(directory.resolve(TONE), original);
         byte[] previous = fixture(AUTHORED);
         var destination = Files.write(directory.resolve("destination.synmodel"), previous);
-        var refusal = assertThrows(IOException.class, () -> ArtifactMigration.migrate(source, destination));
-        assertTrue(refusal.getMessage().contains("expected V1–V21"), refusal::getMessage);
+        var absent = directory.resolve("absent.synmodel");
+        var link = Files.createSymbolicLink(directory.resolve("linked.synmodel"), absent);
+        for (var reserved : List.of(destination, link)) {
+            var refusal = assertThrows(IOException.class, () -> ArtifactMigration.migrate(source, reserved));
+            assertTrue(refusal.getMessage().contains("changed on disk"), refusal::getMessage);
+        }
+        assertFalse(Files.exists(absent));
+        assertEquals(absent, Files.readSymbolicLink(link));
         assertArrayEquals(previous, Files.readAllBytes(destination));
+        assertArrayEquals(original, Files.readAllBytes(source));
+    }
+
+    @Test void refusesToConvertV22WithAContinuationInTheModelOnlyConverter() throws IOException {
+        byte[] original = fixture(AUTHORED);
+        var source = Files.write(directory.resolve(AUTHORED), original);
+        var destination = directory.resolve("elsewhere.synmodel");
+        var refusal = assertThrows(IOException.class, () -> ArtifactMigration.migrate(source, destination));
+        assertTrue(refusal.getMessage().contains("RunMigration.migrateModel"), refusal::getMessage);
+        assertFalse(Files.exists(destination));
+        assertArrayEquals(original, Files.readAllBytes(source));
+    }
+
+    @Test void copiesAlreadyAuthoredAndCapturedV22WithoutChangingTheProgramOrState() throws IOException {
+        var bytes = fixture(AUTHORED);
+        var authored = ArtifactMigration.readFrom(new ByteArrayInputStream(bytes), bytes.length, LIMITS).withoutRunSection();
+        var capturedPath = directory.resolve("captured-v1.synmodel");
+        try (var resource = getClass().getResourceAsStream("/legacy/model-v1.synmodel")) {
+            assertNotNull(resource);
+            Files.copy(resource, capturedPath);
+        }
+        var captured = ArtifactMigration.load(capturedPath);
+        for (var artifact : List.of(authored, captured)) {
+            var source = directory.resolve("standalone.synmodel");
+            var destination = directory.resolve("converted.synmodel");
+            Artifacts.save(source, artifact);
+            ArtifactMigration.migrate(source, destination);
+            var copied = Artifacts.load(destination);
+            assertEquals(artifact.program(), copied.program());
+            assertEquals(artifact.storedValues(), copied.storedValues());
+            assertEquals(artifact.state().schema(), copied.state().schema());
+            for (var entry : artifact.state().schema().entries())
+                assertEquals(-1L, artifact.state().data(entry.name()).mismatch(copied.state().data(entry.name())), entry.name());
+            Files.delete(destination);
+        }
     }
 
     @Test void enforcesV22ChecksumSourceOriginAndSectionBoundsOnBothEntryPoints() throws Exception {
