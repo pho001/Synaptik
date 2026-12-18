@@ -47,12 +47,13 @@ final class ModelBuilderScreen {
             "h/j/k/l pan", "PgUp/PgDn page", "Esc clear/back",
             "v preflight", "u/U undo/redo");
     private static final TuiShortcuts AUTHORED_KEYS = TuiShortcuts.of("t Configure training", "w Save", "W Save As",
-            "Arrows select", "Tab next use", "Enter edit", "g open block", "Backspace parent",
+            "Arrows select", "Tab next use", "Enter edit", "x remove", "g open block", "Backspace parent",
             "h/j/k/l pan", "PgUp/PgDn page", "Esc back", "v preflight", "u/U undo/redo");
     private static final int HISTORY_LIMIT = 32;
     private static final List<DataType> INPUT_TYPES = List.of(
             DataType.FLOAT32, DataType.FLOAT64, DataType.INT32, DataType.INT64, DataType.BOOL);
     private record Version(ModelRevision revision, boolean dirty, ModelArtifact training, Objective objective) {}
+    private record RemovalEligibility(ModelRevision revision, UUID use, boolean allowed) {}
     private record Preview(ModelRevision.Built built, ModelArtifact training) {}
     private record PublicationSource(String title, ModelStructure.Anchor anchor) {}
     private record Objective(int output, Loss loss, String optimizer, double rate) {}
@@ -86,6 +87,7 @@ final class ModelBuilderScreen {
     private final ArrayDeque<Version> undo = new ArrayDeque<>(), redo = new ArrayDeque<>();
     private final TuiViewport viewport = new TuiViewport();
     private Version version;
+    private RemovalEligibility removalEligibility;
     private List<Integer> scopePath = List.of();
     private MermaidDiagram diagram;
     private MermaidCanvas canvas;
@@ -602,6 +604,8 @@ final class ModelBuilderScreen {
                 if (!block.outputs().isEmpty()) actions.add(new InspectorContent.Action("insert-after", "Insert layer after…"));
                 actions.add(new InspectorContent.Action("remove", "Remove layer"));
                 actions.add(new InspectorContent.Action("repeat", "Repeat layer"));
+            } else if (authored && canRemoveSelectedUse()) {
+                actions.add(new InspectorContent.Action("remove", "Remove layer"));
             }
             if (base != null && !authored) actions.add(new InspectorContent.Note("Saving an edit initializes fresh model weights."));
         }
@@ -1116,8 +1120,36 @@ final class ModelBuilderScreen {
         return scopeName.substring(0, scopeName.lastIndexOf('/') + 1) + local;
     }
 
+    private UUID selectedRootUse() {
+        int index = scopePath.isEmpty() ? child() : -1;
+        return index < 0 ? null : root().children().get(index).useId().orElse(null);
+    }
+
+    private boolean canRemoveSelectedUse() {
+        var use = selectedRootUse();
+        if (use == null) {
+            removalEligibility = null;
+            return false;
+        }
+        var revision = version.revision();
+        if (removalEligibility == null || removalEligibility.revision() != revision || !removalEligibility.use().equals(use))
+            removalEligibility = new RemovalEligibility(revision, use, revision.canRemoveUse(use));
+        return removalEligibility.allowed();
+    }
+
     private void remove() throws IOException {
         if (groupAnchor >= 0) { notice = "Press Esc to clear the selection before removing a layer."; return; }
+        if (authored()) {
+            var use = selectedRootUse();
+            if (use == null) { notice = "Select an authored layer directly in the model root."; return; }
+            var next = version.revision().withoutUse(use);
+            var siblings = root().children();
+            int index = child();
+            var neighbor = index + 1 < siblings.size() ? siblings.get(index + 1)
+                    : index > 0 ? siblings.get(index - 1) : null;
+            applyAuthored(next, neighbor == null ? null : neighbor.useId().orElse(null), null);
+            return;
+        }
         if (child() < 0 || !canWire(scope())) { notice = "Select a layer in a sequence or wired scope."; return; }
         replaceScope(ModelBuilderDraft.remove(scope(), child()));
     }
@@ -1283,20 +1315,39 @@ final class ModelBuilderScreen {
 
     private void history(ArrayDeque<Version> from, ArrayDeque<Version> to, String action) throws IOException {
         if (from.isEmpty()) return;
+        var previousRoot = root();
         var use = authored() ? selection().useId().orElse(null) : null;
         to.addLast(version);
         version = from.removeLast();
-        if (!authored()) {
+        boolean preserveSelection = false;
+        if (authored()) preserveSelection = restoreAuthoredScope(previousRoot);
+        else {
             version = new Version(version.revision(), version.dirty(), null, version.objective());
             scopePath = List.of();
-            selected = left = 0;
         }
+        if (!preserveSelection) selected = left = 0;
         groupAnchor = -1;
         notice = "";
         check();
-        if (use != null) selectUse(use);
+        if (preserveSelection && use != null) selectUse(use);
+        else if (authored() && !preserveSelection) selectFirstBlock();
         if (authored() && validation.isEmpty())
             notice = action + (dirty() ? " · Draft state restored" : " · Saved state restored");
+    }
+
+    private boolean restoreAuthoredScope(ModelStructure previousRoot) {
+        if (scopePath.isEmpty()) return true;
+        var path = new ArrayList<Integer>();
+        for (int depth = scopePath.size(); depth > 0; depth--) {
+            var id = ModelBuilderDraft.at(previousRoot, scopePath.subList(0, depth)).useId().orElse(null);
+            if (id != null && pathToUse(root(), id, path)) {
+                boolean sameScope = depth == scopePath.size();
+                scopePath = List.copyOf(path);
+                return sameScope;
+            }
+        }
+        scopePath = List.of();
+        return false;
     }
 
     private void prepareTraining() throws IOException {

@@ -316,6 +316,82 @@ class StudioWorkflowTest {
         }
     }
 
+    @Test void removesAnAuthoredLayerThroughStudioAndReopensTheBypass() throws Exception {
+        Path source = directory.resolve("remove-source.synmodel"), target = directory.resolve("remove-target.synmodel");
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2)
+                .named("positive").relu().named("head").linear(1).build();
+        var initial = model.initialState(Map.of(
+                "head/weight", HostValue.floats(Shape.of(1, 2), 2, 3).toByteArray(),
+                "head/bias", HostValue.floats(Shape.of(1), 5).toByteArray()));
+        var original = ModelPreparation.inference(model, initial);
+        Artifacts.save(source, original);
+        var before = ModelRevision.open(original).definition().children();
+        byte[] sourceBytes = Files.readAllBytes(source);
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\tx", "head: removal needs one connected data input");
+            io.send("\033[Z\r", "Edit positive");
+            io.send("/Remove layer\r\r", "Preflight passed");
+            io.send("\r", "Edit head");
+            io.send("\033", "MODEL BUILDER");
+            io.send("u", "Undo · Saved state restored");
+            io.send("\033[Z\r", "Edit positive");
+            io.send("\033", "MODEL BUILDER");
+            io.send("U", "Redo · Draft state restored");
+            io.send("\r", "Edit head");
+            io.send("\033", "MODEL BUILDER");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+            assertEquals(0, io.started.size(), "authoring must not start a Studio worker");
+        }
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", target.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Edit head");
+        }
+
+        assertArrayEquals(sourceBytes, Files.readAllBytes(source));
+        var saved = Artifacts.load(target);
+        var after = ModelRevision.open(saved).definition().children();
+        assertEquals(List.of("head"), after.stream().map(use -> use.layer().name()).toList());
+        assertEquals(before.getLast().useId(), after.getFirst().useId());
+        assertEquals(original.program().outputNames(), saved.program().outputNames());
+        assertSnapshotBytes(initial, saved.state());
+
+        List<HostValue> input = List.of(HostValue.floats(Shape.of(1, 2), -4, 2));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var baseline = Execution.on(runtime).load(original).compileInference();
+             var edited = Execution.on(runtime).load(saved).compileInference()) {
+            assertArrayEquals(new float[]{11}, baseline.run(input).getFirst().toFloatArray());
+            assertArrayEquals(new float[]{3}, edited.run(input).getFirst().toFloatArray());
+        }
+    }
+
+    @Test void authoredRemovalHistoryKeepsTheSurvivingCompositeOpen() throws Exception {
+        Path source = directory.resolve("remove-before-composite.synmodel");
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var body = Model.builder().inputExact(input).named("inner").tanh().named("finish").sigmoid().build();
+        var model = Model.builder().inputExact(input).named("positive").relu().then("surviving", body).build();
+        Artifacts.save(source, ModelPreparation.inference(model, model.initialState()));
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("x", "Preflight passed");
+            io.send("g", " /  surviving/model");
+            io.send("\r", "Edit surviving/inner");
+            io.send("\033", "MODEL BUILDER");
+            io.send("u", "Undo · Saved state restored");
+            io.send("\r", "Edit surviving/inner");
+            io.send("\033", "MODEL BUILDER");
+            io.send("U", "Redo · Draft state restored");
+            io.send("\r", "Edit surviving/inner");
+        }
+    }
+
     @Test void authoredGatherAxisCanBeCorrectedUndoneAndEditedAgainThroughStudio() throws Exception {
         Path source = directory.resolve("original.synmodel"), revised = directory.resolve("moved-axis.synmodel");
         var model = authoredModel();
