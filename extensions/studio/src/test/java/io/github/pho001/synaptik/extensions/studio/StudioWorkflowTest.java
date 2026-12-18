@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
@@ -28,11 +29,15 @@ import io.github.pho001.synaptik.nn.layers.transformer.Attention;
 import io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder;
 import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
+import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
+import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -40,6 +45,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.operation.Conv1dAttrs;
 import io.github.pho001.synaptik.tensor.operation.Conv2dAttrs;
+import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.LossReduction;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
@@ -139,20 +145,386 @@ class StudioWorkflowTest {
             io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
             io.send("\r", "Input shape");
             io.send("\r", "Preflight passed");
+            io.send("\r", "Edit model");
+            io.send("/Add model input\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\r", "New model input name");
+            io.send("\025denominator\r", "Preflight passed");
             io.send("a", "Activation ›");
             io.send(DOWN + "\r", "Add a layer / Activation");
             io.send("\033", "Activation ›");
             io.send("/divide\r", "Arithmetic / Divide");
-            io.send("\r", "Denominator");
+            io.send("\r", "Choose Divide denominator");
+            io.send("/input_0\r\r", "Preflight passed");
             io.send("\r", "Edit divide-1");
-            io.send("/denominator\r\r", "Source for layer denominator");
-            io.send("\r", "Preflight passed");
+            io.send("/Connect Denominator\r\r", "Connect divide-1 / Denominator");
+            io.send("/denominator\r\r", "Preflight passed");
+            io.send("\033[A\r", "Edit model");
+            io.send("/Add model output\r\r", "Source for new model output");
+            io.send("/denominator\r\r", "New model output name");
+            io.send("\025divisor\r", "Preflight passed");
             io.send("w", "Save new version as .synmodel");
             Path model = directory.resolve("divide.synmodel");
             io.send("\025" + model + "\r", "Selected N0");
-            var saved = ModelRevision.open(Artifacts.load(model));
-            assertEquals("", saved.importDiagnostic());
-            assertEquals("Divide", saved.definition().children().getFirst().layer().kind());
+            var saved = Artifacts.load(model);
+            assertEquals("Divide", saved.program().source().orElseThrow().structure().children().getFirst().layer().kind());
+            assertEquals(List.of("input_0", "denominator"), saved.program().inputNames());
+            assertEquals(List.of("output_0", "divisor"), saved.program().outputNames());
+            try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+                 var inference = Execution.on(runtime).load(saved).compileInference()) {
+                var numerator = HostValue.floats(Shape.of(1, 4), 8, 6, 12, 16);
+                var denominator = HostValue.floats(Shape.of(1, 4), 2, 3, 4, 8);
+                var values = inference.run(List.of(numerator, denominator));
+                assertArrayEquals(new float[]{4, 2, 3, 2}, values.getFirst().toFloatArray());
+                assertArrayEquals(denominator.toFloatArray(), values.getLast().toFloatArray());
+            }
+        }
+    }
+
+    @Test void nativeTopKPublishesValuesAndIndicesAndCanInsertOnTheValuesEdge() throws Exception {
+        Path target = directory.resolve("native-top-k.synmodel");
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("/TopK\r\r", "Choose topK output");
+            io.send("/values\r\r", "Preflight passed");
+            int inspector = io.output().length();
+            io.send("\r", "Edit topk-1");
+            io.await("Insert layer after", inspector);
+            assertFalse(io.output().substring(inspector).contains("Add block input"));
+            assertFalse(io.output().substring(inspector).contains("Remove last block input"));
+            io.send("/Insert layer after\r\r", "Add a layer");
+            io.send("/Identity\r\r", "Preflight passed");
+            io.send("\033[Z\033[Z\r", "Edit model");
+            io.send("/Add model output\r\r", "Source for new model output");
+            io.send("/topk-1/indices\r\r", "New model output name");
+            io.send("\025indices\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+        }
+        var saved = Artifacts.load(target);
+        assertEquals(List.of("output_0", "indices"), saved.program().outputNames());
+        assertTrue(saved.program().source().orElseThrow().structure().children().stream()
+                .anyMatch(use -> use.layer().name().equals("identity-2")));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            var result = inference.run(List.of(HostValue.floats(Shape.of(1, 4), 3, 5, 11, 7)));
+            assertArrayEquals(new float[]{11}, result.getFirst().toFloatArray());
+            assertArrayEquals(new long[]{2}, result.getLast().toLongArray());
+        }
+    }
+
+    @Test void nativePickersUseArtifactPortAliasesAroundADefaultedInput() throws Exception {
+        Path source = directory.resolve("named-ports.synmodel"), target = directory.resolve("named-result.synmodel");
+        var data = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
+        var offset = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("bias", StateRole.BUFFER, offset.descriptor())));
+        var adjust = Model.define(PrecisionPolicy.FLOAT32, List.of(data), schema, Map.of("bias", offset),
+                (inputs, state, mode) -> ForwardResult.of(inputs.getFirst().add(state.get("bias"))));
+        var model = Model.builder().inputExact(data).then("adjust", adjust).build();
+        var bias = HostValue.floats(Shape.scalar(), 10);
+        var block = Model.fromSource(model.source().orElseThrow(),
+                model.initialState(Map.of("adjust/bias", bias.toByteArray())));
+        var revision = ModelRevision.createNative(List.of(data, data), List.of("recipe_lhs", "recipe_rhs"), PrecisionPolicy.FLOAT32)
+                .withBlockAtPublication(0, "adjustment", block, 0, List.of());
+        var original = revision.build(true).artifact();
+        var defaults = List.of(new ModelProgram.InputDefault(1, "stats_override", "adjust/bias"));
+        var program = original.program().withPortNames(List.of("leftSignal", "rightSignal"), List.of("adjusted_scores", "raw_scores"))
+                .withInputDefaults(defaults);
+        Artifacts.save(source, new ModelArtifact(program, original.state()));
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("a", "Output 1 · raw_scores");
+            io.send("/raw_scores\r\r", "Add a layer");
+            io.send("/Add\r\r", "Choose Add right operand");
+            io.await("Input 2 · rightSignal", 0);
+            int inspector = io.output().length();
+            io.send("/leftSignal\r\r", "Preflight passed");
+            io.send("\r", "Edit add-1");
+            assertFalse(io.output().substring(inspector).contains("Add block input"));
+            assertFalse(io.output().substring(inspector).contains("Remove last block input"));
+            io.send("\033", "MODEL BUILDER");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+        }
+        var saved = Artifacts.load(target);
+        assertEquals(program.inputNames(), saved.program().inputNames());
+        assertEquals(program.outputNames(), saved.program().outputNames());
+        assertEquals(defaults, saved.program().inputDefaults());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            var left = HostValue.floats(data.shape(), 2, 3, 4, 8);
+            var right = HostValue.floats(data.shape(), 8, 6, 12, 16);
+            var inputs = List.of(left, right);
+            var results = inference.run(inputs);
+            assertArrayEquals(new float[]{12, 13, 14, 18}, results.getFirst().toFloatArray());
+            assertArrayEquals(new float[]{10, 9, 16, 24}, results.getLast().toFloatArray());
+            assertArrayEquals(new float[]{3, 4, 5, 9}, inference.run(inputs,
+                    Map.of("stats_override", HostValue.floats(Shape.scalar(), 1))).getFirst().toFloatArray());
+        }
+    }
+
+    @Test void nativeRotaryPaletteAcceptsPositionAndMaskShapesAcrossTimeNotHeads() {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3, 5, 8));
+        var positions = new TensorDescriptor(DataType.INT64, Shape.of(2, 5));
+        var mask = new TensorDescriptor(DataType.BOOL, Shape.of(2, 5));
+        var roles = NativeBuilderLayers.sides("RotaryPositions", List.of(input), PrecisionPolicy.FLOAT32);
+        assertTrue(roles.getFirst().compatible().test(positions));
+        assertTrue(roles.getLast().compatible().test(mask));
+        assertFalse(roles.getFirst().compatible().test(new TensorDescriptor(DataType.INT64, Shape.of(2, 3))));
+        var boundary = List.of(input, positions, mask);
+        assertEquals(boundary, NativeBuilderLayers.build("RotaryPositions", "rotate", boundary, PrecisionPolicy.FLOAT32)
+                .inputDescriptors());
+    }
+
+    @Test void nativeFlattenEditsTheAxisRangeInsteadOfALiteralShape() throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        var original = directory.resolve("flatten-draft.synmodel");
+        var target = directory.resolve("flatten-edited.synmodel");
+        Artifacts.save(original, ModelRevision.createNative(List.of(input), PrecisionPolicy.FLOAT32).build(true).artifact());
+        try (var io = new Session(CliOptions.parse("inspect", "--model", original.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("/Flatten\r\r", "Preflight passed");
+            io.send("\r", "Edit flatten-1");
+            io.send("/Axes\r\r", "Edit flatten-1 / Axes");
+            io.send("\025[0, -1]\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+        }
+        var reopened = Artifacts.load(target);
+        var source = reopened.program().source().orElseThrow();
+        assertEquals(Shape.of(6), source.structure().layer().outputs().getFirst().shape());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var inference = Execution.on(runtime).load(reopened).compileInference()) {
+            var output = inference.run(List.of(HostValue.floats(input.shape(), 3, 5, 7, 11, 13, 17))).getFirst();
+            assertArrayEquals(new float[]{3, 5, 7, 11, 13, 17}, output.toFloatArray());
+        }
+    }
+
+    @Test void nativeMergePickerUsesEachOperationsShapeContract() {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4));
+        var same = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4));
+        var differentColumns = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 3));
+        var differentRows = new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 4));
+        var broadcast = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
+        var stack = NativeBuilderLayers.sides("Stack", List.of(input), PrecisionPolicy.FLOAT32).getFirst().compatible();
+        var concat = NativeBuilderLayers.sides("Concat", List.of(input), PrecisionPolicy.FLOAT32).getFirst().compatible();
+        var divide = NativeBuilderLayers.sides("Divide", List.of(input), PrecisionPolicy.FLOAT32).getFirst().compatible();
+        assertTrue(stack.test(same));
+        assertFalse(stack.test(broadcast));
+        assertTrue(concat.test(differentColumns));
+        assertFalse(concat.test(differentRows));
+        assertTrue(divide.test(broadcast));
+        assertFalse(divide.test(differentColumns));
+    }
+
+    @Test void editsNonidentityNativePermuteTileAndPaddingAndReopensTheValues() throws Exception {
+        Path target = directory.resolve("shape-transforms.synmodel");
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\0252,3\r", "Preflight passed");
+
+            io.send("a", "Add a layer");
+            io.send("/Permute\r\r", "Preflight passed");
+            io.send("\r", "Edit permute-1");
+            io.send("/Axes\r\r", "Edit permute-1 / Axes");
+            io.send("\025[1, 0]\r", "Preflight passed");
+
+            io.send("a", "Add a layer");
+            io.send("/Tile\r\r", "Preflight passed");
+            io.send("\r", "Edit tile-2");
+            io.send("/Repeats\r\r", "Edit tile-2 / Repeats");
+            io.send("\025[1, 2]\r", "Preflight passed");
+
+            io.send("a", "Add a layer");
+            io.send("/Pad\r\r", "Preflight passed");
+            io.send("\r", "Edit pad-3");
+            io.send("/Padding\r\r", "Edit pad-3 / Padding before");
+            io.send("\025[0, 1]\r", "Edit pad-3 / Padding after");
+            io.send("\025[1, 0]\r", "Edit pad-3 / Padding value");
+            io.send("\025-1\r", "Preflight passed");
+
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+        }
+
+        var saved = Artifacts.load(target);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            var result = inference.run(List.of(HostValue.floats(Shape.of(2, 3), 1, 2, 3, 4, 5, 6))).getFirst();
+            assertEquals(Shape.of(4, 5), result.descriptor().shape());
+            assertArrayEquals(new float[]{-1, 1, 4, 1, 4, -1, 2, 5, 2, 5, -1, 3, 6, 3, 6, -1, -1, -1, -1, -1},
+                    result.toFloatArray());
+        }
+    }
+
+    @Test void resizesANativeLinearBeforeReluAndReportsMixedSavedAndNewWeights() throws Exception {
+        Path source = directory.resolve("old-width.synmodel"), target = directory.resolve("new-width.synmodel");
+        var data = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
+        var original = ModelRevision.createNative(List.of(data, data), PrecisionPolicy.FLOAT32)
+                .withBlockAtPublication(0, "first", Model.builder().inputExact(data).named("first").linear(32).build(), 0, List.of())
+                .withBlockAtPublication(1, "second", Model.builder().inputExact(data).named("second").linear(32).build(), 0, List.of())
+                .build(true).artifact();
+        Artifacts.save(source, original);
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("a", "Add layer / choose publication");
+            io.send("\r", "Add a layer");
+            io.send("/ReLU\r\r", "Preflight passed");
+            io.send("\033[Z\033[Z\r", "Edit first");
+            io.send("/outFeatures\r\r", "Edit first / outFeatures");
+            io.send("\0257\r", "Preflight passed");
+            int plan = io.output().length();
+            io.send("\033OS/Go to Training plan\r\r", "New training plan");
+            io.await("Saved and freshly initialized model weights", plan);
+            io.send("\033OS/Go to Model\r\r", "MODEL BUILDER");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+        }
+
+        var saved = Artifacts.load(target);
+        assertEquals(-1L, original.state().data("second/weight").mismatch(saved.state().data("second/weight")));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            var sample = HostValue.floats(data.shape(), 3, -2, 5, 1);
+            var results = inference.run(List.of(sample, sample));
+            assertEquals(Shape.of(1, 7), results.getFirst().descriptor().shape());
+            assertEquals(Shape.of(1, 32), results.getLast().descriptor().shape());
+            for (var value : results.getFirst().toFloatArray()) assertTrue(value >= 0);
+        }
+    }
+
+    @Test void newNativeDraftInsertsOnALinearEdgeAndTrainsBeforeFirstSave() throws Exception {
+        Path target = directory.resolve("native-training.synmodel");
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("/ReLU\r\r", "Preflight passed");
+            io.send("\r", "Edit relu-2");
+            io.send("/Insert layer before\r\r", "Add a layer");
+            io.send("/Tanh\r\r", "Preflight passed");
+            io.send("\r", "Edit tanh-3");
+            io.send("/Insert layer after\r\r", "Add a layer");
+            io.send("/Identity\r\r", "Preflight passed");
+            io.send("u", "Undo · Draft state restored");
+            io.send("U", "Redo · Draft state restored");
+            io.send("t", "Choose a loss for the new training program");
+            io.send("\r", "Initialize a new optimizer");
+            io.send("/SGD\r\r", "Learning rate");
+            io.send("\r", "New SGD program ready");
+            int plan = io.output().length();
+            io.send("\033OS/Go to Training plan\r\r", "New training plan");
+            io.await("Mean squared error · Output 0 · SGD", plan);
+            io.await("Edit training program...", plan);
+            io.await("Fresh weights and optimizer from the edited model definition", plan);
+            io.send("\033OS/Go to Model\r\r", "MODEL BUILDER");
+            assertFalse(Files.exists(target));
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+            assertTrue(io.started.isEmpty());
+        }
+
+        var saved = Artifacts.load(target);
+        var source = saved.program().source().orElseThrow();
+        assertInstanceOf(Sgd.class, saved.program().training().orElseThrow().optimizer());
+        assertEquals(List.of("linear-1", "tanh-3", "identity-4", "relu-2"), source.structure().children().stream()
+                .filter(use -> !use.layer().kind().equals("ScopeOutput")).map(use -> use.layer().name()).toList());
+        for (var operation : List.of(ElementwiseOperation.Tanh.class, ElementwiseOperation.Relu.class))
+            assertTrue(source.graph().nodes().stream().anyMatch(node ->
+                    node.operation() instanceof GraphOperation.Primitive primitive && operation.isInstance(primitive.operation())));
+        var expectedState = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4)))
+                .named("linear-1").linear(32).build().initialState();
+        for (var entry : expectedState.schema().entries())
+            assertEquals(-1L, expectedState.data(entry.name()).mismatch(saved.state().data(entry.name())), entry.name());
+        float[] sample = {1, -2, 3, -4};
+        var weights = HostValue.copyOf(saved.state().schema().entry("linear-1/weight").descriptor(),
+                saved.state().data("linear-1/weight").toArray(ValueLayout.JAVA_BYTE)).toFloatArray();
+        var biases = HostValue.copyOf(saved.state().schema().entry("linear-1/bias").descriptor(),
+                saved.state().data("linear-1/bias").toArray(ValueLayout.JAVA_BYTE)).toFloatArray();
+        var expected = new float[32];
+        for (int i = 0; i < expected.length; i++) {
+            float affine = biases[i];
+            for (int j = 0; j < sample.length; j++) affine += weights[i * sample.length + j] * sample[j];
+            expected[i] = (float) Math.max(0, Math.tanh(affine));
+        }
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            assertArrayEquals(expected, inference.run(List.of(HostValue.floats(Shape.of(1, 4), sample)))
+                    .getFirst().toFloatArray(), 1e-5f);
+        }
+    }
+
+    @Test void capturedReplacementKeepsTheNamedSignatureWithoutOverwritingOrInheritingState() throws Exception {
+        Path source = directory.resolve("captured.synmodel"), target = directory.resolve("replacement.synmodel");
+        Path hardlink = directory.resolve("captured-link.synmodel");
+        var features = new TensorDescriptor(DataType.FLOAT64, Shape.of(1, 2));
+        var codes = new TensorDescriptor(DataType.INT64, Shape.of(1, 1));
+        var revision = ModelRevision.createNative(List.of(features, codes), List.of("features", "codes"), PrecisionPolicy.FLOAT64)
+                .withBlockAtPublication(0, "original", Model.builder().inputExact(features).precision(PrecisionPolicy.FLOAT64)
+                        .named("original").linear(2).build(), 0, List.of());
+        var trained = revision.build(true).prepareTraining(0, features,
+                (value, targetValue) -> value.meanSquaredError(targetValue, LossReduction.NONE), new Sgd(.01));
+        var program = trained.program();
+        var captured = new ModelProgram(program.inference(), program.training(), program.dimensions())
+                .withPortNames(program.inputNames(), program.outputNames());
+        Artifacts.save(source, new ModelArtifact(captured, trained.state()));
+        assertEquals("Captured", ModelRevision.open(Artifacts.load(source)).definition().layer().kind());
+        Files.createLink(hardlink, source);
+        byte[] original = Files.readAllBytes(source);
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "MODEL BUILDER");
+            io.send("\r", "Edit captured");
+            io.send("/Start a fresh NN definition\r\r", "Keep input signatures");
+            io.send(DOWN + "\r", "New version / fresh weights");
+            int plan = io.output().length();
+            io.send("\033OS/Go to Training plan\r\r", "New training plan");
+            io.await("Not configured", plan);
+            io.await("Configure training program...", plan);
+            assertFalse(io.output().substring(plan).contains("Edit training program..."));
+            io.send("\033OS/Go to Model\r\r", "MODEL BUILDER");
+            io.send("u", "Undo · Saved state restored");
+            io.send("\r", "Edit captured");
+            io.send("\033", "MODEL BUILDER");
+            io.send("U", "Redo · Draft state restored");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + hardlink + "\r", "save as a different file");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+        }
+
+        assertArrayEquals(original, Files.readAllBytes(source));
+        assertArrayEquals(original, Files.readAllBytes(hardlink));
+        var saved = Artifacts.load(target);
+        assertEquals(List.of("features", "codes"), saved.program().inputNames());
+        var authored = saved.program().source().orElseThrow();
+        assertEquals(PrecisionPolicy.FLOAT64, authored.precision());
+        assertEquals(List.of(features, codes), authored.structure().layer().inputs());
+        assertFalse(saved.program().training().isPresent());
+        assertTrue(saved.state().schema().entries().isEmpty());
+        assertTrue(saved.runSection().isEmpty());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            var values = inference.run(List.of(HostValue.doubles(features.shape(), 3, -4), HostValue.longs(codes.shape(), 7)));
+            assertArrayEquals(new double[]{3, -4}, values.getFirst().toDoubleArray());
+            assertArrayEquals(new long[]{7}, values.getLast().toLongArray());
         }
     }
 
@@ -242,6 +614,116 @@ class StudioWorkflowTest {
         var other = authored.structure().children().stream().filter(use -> use.layer().name().equals("other")).findFirst().orElseThrow();
         var rawRight = new ModelStructure.Anchor(List.of(), authored.graph().inputs().get(authored.inputs().get(1).graphInputIndex()));
         return revision.withUseName(other.useId().orElseThrow(), "positive").withPublication(1, rawRight).build(true).artifact();
+    }
+
+    @Test void nativeOutputPickerDistinguishesEquallyNamedResults() throws Exception {
+        Path source = directory.resolve("duplicate-uses.synmodel"), target = directory.resolve("selected-use.synmodel");
+        var artifact = authoredWiredFixture();
+        Artifacts.save(source, artifact);
+        var results = artifact.program().source().orElseThrow().structure().children().stream()
+                .filter(use -> use.layer().name().equals("positive"))
+                .map(use -> use.anchor().orElseThrow().result().value()).toList();
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\033[A\r", "Edit model");
+            int choosing = io.output().length();
+            io.send("/Add model output\r\r", "Source for new model output");
+            io.await("value #" + results.getFirst(), choosing);
+            io.await("value #" + results.getLast(), choosing);
+            io.send("/value #" + results.getLast() + "\r\r", "New model output name");
+            io.send("\025secondPositive\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+        }
+
+        var saved = Artifacts.load(target);
+        assertEquals(List.of("features", "passthrough", "secondPositive"), saved.program().outputNames());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            var left = HostValue.floats(Shape.of(1, 2), -1, 2);
+            var right = HostValue.floats(Shape.of(1, 2), 3, -4);
+            var values = inference.run(List.of(left, right));
+            assertArrayEquals(new float[]{0, 2}, values.getFirst().toFloatArray());
+            assertArrayEquals(new float[]{3, 0}, values.getLast().toFloatArray());
+        }
+    }
+
+    @Test void insertsAfterARewiredPrimaryResultOfANativeBlockTuple() throws Exception {
+        Path source = directory.resolve("tuple.synmodel"), target = directory.resolve("activated-tuple.synmodel");
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 1, 2));
+        var gru = Recurrent.bidirectionalGru("bidir", input, 2, RecurrentInitialState.ZERO, SequenceLengths.FULL,
+                PrecisionPolicy.FLOAT32, InitializationOptions.defaults(53));
+        var artifact = ModelRevision.createNative(List.of(input), PrecisionPolicy.FLOAT32)
+                .withBlockAtPublication(0, "bidir", gru, 0, List.of()).build(true).artifact();
+        Artifacts.save(source, artifact);
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\033[A\r", "Edit model");
+            io.send("/Connect output 0\r\r", "Connect output 0 / output_0");
+            io.send("/BidirectionalGRU\r\r", "Preflight passed");
+            io.send("\t\r", "Edit bidir");
+            io.send("/Insert layer after\r\r", "Add a layer");
+            io.send("/Tanh\r\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+        }
+
+        var saved = Artifacts.load(target);
+        assertSnapshotBytes(artifact.state(), saved.state());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var before = Execution.on(runtime).load(artifact).compileInference();
+             var after = Execution.on(runtime).load(saved).compileInference()) {
+            var values = List.of(HostValue.floats(input.shape(), 3, -2, 5, 1));
+            var expected = before.run(values).getFirst().toFloatArray();
+            for (int i = 0; i < expected.length; i++) expected[i] = (float) Math.tanh(expected[i]);
+            assertArrayEquals(expected, after.run(values).getFirst().toFloatArray(), 1e-5f);
+        }
+    }
+
+    @Test void nativeInsertAfterDisambiguatesSameNamedConsumersAndEditsOnlyTheChosenInlet() throws Exception {
+        Path source = directory.resolve("duplicate-edges.synmodel"), target = directory.resolve("selected-edge.synmodel");
+        var data = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var revision = ModelRevision.createNative(List.of(data, data), PrecisionPolicy.FLOAT32)
+                .withBlockAtPublication(0, "common", Model.builder().inputExact(data).named("common").identity().build(), 0, List.of());
+        var shared = revision.definition().children().getFirst().anchor().orElseThrow();
+        revision = revision
+                .withBlock("left", Model.builder().inputExact(data).named("left").identity().build(), List.of(shared))
+                .withBlock("right", Model.builder().inputExact(data).named("right").identity().build(), List.of(shared));
+        var left = revision.definition().children().get(1);
+        var right = revision.definition().children().get(2);
+        int leftInlet = left.children().getFirst().anchor().orElseThrow().result().value();
+        int rightInlet = right.children().getFirst().anchor().orElseThrow().result().value();
+        revision = revision.withPublication(0, left.anchor().orElseThrow()).withPublication(1, right.anchor().orElseThrow())
+                .withUseName(left.useId().orElseThrow(), "branch").withUseName(right.useId().orElseThrow(), "branch");
+        Artifacts.save(source, revision.build(true).artifact());
+
+        try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Edit common");
+            int choices = io.output().length();
+            io.send("/Insert layer after\r\r", "Insert layer after / choose connection");
+            io.await("inlet #" + leftInlet + " / operand 0", choices);
+            io.await("inlet #" + rightInlet + " / operand 0", choices);
+            io.send("/inlet #" + rightInlet + " / operand 0\r\r", "Add a layer");
+            io.send("/Tanh\r\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + target + "\r", "Selected N0");
+        }
+
+        var saved = Artifacts.load(target);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var inference = Execution.on(runtime).load(saved).compileInference()) {
+            var sample = HostValue.floats(data.shape(), -1, 2);
+            var unused = HostValue.floats(data.shape(), 3, 4);
+            var results = inference.run(List.of(sample, unused));
+            assertArrayEquals(sample.toFloatArray(), results.getFirst().toFloatArray());
+            assertArrayEquals(new float[]{(float) Math.tanh(-1), (float) Math.tanh(2)}, results.getLast().toFloatArray(), 1e-5f);
+        }
     }
 
     @Test void reconnectsAPublicationByNameInTheAuthoredStudioInspector() throws Exception {
@@ -1331,13 +1813,18 @@ class StudioWorkflowTest {
             io.send("\r", "Preflight passed");
             io.send("a", "Add a layer");
             io.send("/Linear\r\r", "outFeatures");
+            io.send("\r", "Edit linear-1");
+            io.send("/outFeatures\r\r", "Edit linear-1 / outFeatures");
+            io.send("\0255\r", "Preflight passed");
             io.send("\033OS/Go to Training plan\r\r", "New training plan");
             io.await("Configure, save & review training...", 0);
             io.send("\r\r", "Choose a loss for the new training program");
             io.send("\r", "Initialize a new optimizer");
             io.send("\r", "Learning rate");
             io.send("\r", "Save new version as .synmodel");
+            int plan = io.output().length();
             io.send("\033", "Save model & review training...");
+            io.await("Fresh weights and optimizer from the edited model definition", plan);
             assertFalse(Files.exists(saved));
             io.send("\r\r", "Save new version as .synmodel");
             io.send("\025" + saved + "\r", "DATA / Shared");
@@ -1346,17 +1833,24 @@ class StudioWorkflowTest {
             var model = Artifacts.load(saved);
             assertTrue(model.program().training().isPresent());
             assertEquals("Linear", StudioArtifact.hierarchy(model).orElseThrow().children().getFirst().layer().kind());
+            assertEquals(Shape.of(1, 5), model.program().source().orElseThrow().structure().layer().outputs().getFirst().shape());
             assertEquals(0, io.started.size());
         }
     }
 
+    private CliOptions legacyStudioDraft(DataType type, long... shape) throws IOException {
+        var path = directory.resolve("legacy.synmodel");
+        var precision = type == DataType.FLOAT64 ? PrecisionPolicy.FLOAT64 : PrecisionPolicy.FLOAT32;
+        var draft = ModelRevision.create(List.of(new TensorDescriptor(type, Shape.of(shape))), precision);
+        Artifacts.save(path, draft.build(false).artifact());
+        return CliOptions.parse("inspect", "--model", path.toString());
+    }
+
     @Test void builderCreatesARepeatedLayerAndReopensItsWiring() throws Exception {
         Path target = directory.resolve("new-model.synmodel");
-        try (var io = new Session(null)) {
-            io.await("EXPERIMENT / Overview", 0);
-            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
-            io.send("\r", "Input shape");
-            io.send("\0251,32\r", "Preflight passed");
+        try (var io = new Session(legacyStudioDraft(DataType.FLOAT32, 1, 32))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
             io.send("a", "Add a layer");
             io.send("\r", "outFeatures");
             io.send("R", "×2");
@@ -1380,10 +1874,11 @@ class StudioWorkflowTest {
 
     @Test void builderLetsYouCorrectAnInvalidShapeAndEditACommittedInput() throws Exception {
         Path saved = directory.resolve("corrected-input.synmodel");
-        try (var io = new Session(null)) {
-            io.await("EXPERIMENT / Overview", 0);
-            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
-            io.send("\r", "Input shape");
+        try (var io = new Session(legacyStudioDraft(DataType.FLOAT32, 1, 4))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Edit model");
+            io.send("/Edit input 0 shape\r\r", "Input 0 shape");
             io.send("\0251,4x\r", "Dimension 2 needs a non-negative integer");
             io.send("\177\r", "Preflight passed");
             io.send("a", "Add a layer");
@@ -1443,11 +1938,9 @@ class StudioWorkflowTest {
 
     @Test void builderSetsAnEmbeddingInitializerAndModelSeed() throws Exception {
         Path saved = directory.resolve("embedding.synmodel");
-        try (var io = new Session(null)) {
-            io.await("EXPERIMENT / Overview", 0);
-            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
-            io.send("/INT64\r\r", "Input shape");
-            io.send("\r", "Preflight passed");
+        try (var io = new Session(legacyStudioDraft(DataType.INT64, 1, 4))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
             io.send("\r", "Edit model");
             io.send("/Initialization seed\r\r", "Initialization seed");
             io.send("\02542\r", "Preflight passed");
@@ -1474,11 +1967,9 @@ class StudioWorkflowTest {
         Path saved = directory.resolve("repeated-group.synmodel");
         Path edited = directory.resolve("edited-group.synmodel");
         String shiftUp = "\033[1;2A", shiftDown = "\033[1;2B";
-        try (var io = new Session(null)) {
-            io.await("EXPERIMENT / Overview", 0);
-            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
-            io.send("\r", "Input shape");
-            io.send("\r", "Preflight passed");
+        try (var io = new Session(legacyStudioDraft(DataType.FLOAT32, 1, 4))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
             io.send("a", "Add a layer");
             io.send("\r", "outFeatures");
             io.send("a", "Add a layer");
@@ -1525,11 +2016,9 @@ class StudioWorkflowTest {
 
     @Test void builderInsertsAProjectionBeforeAnExistingRepeatWithoutChangingTheModelOutput() throws Exception {
         Path saved = directory.resolve("repaired-repeat.synmodel");
-        try (var io = new Session(null)) {
-            io.await("EXPERIMENT / Overview", 0);
-            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
-            io.send("\r", "Input shape");
-            io.send("\r", "Preflight passed");
+        try (var io = new Session(legacyStudioDraft(DataType.FLOAT32, 1, 4))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
             io.send("a", "Add a layer");
             io.send("\r", "Preflight passed");
             io.send("a", "Add a layer");
@@ -1636,7 +2125,7 @@ class StudioWorkflowTest {
                 io.send("a", "Add a layer");
                 io.send("/ReLU\r\r", "Preflight passed");
             }
-            for (int edit = 0; edit < 32; edit++) io.send("u", "Preflight passed");
+            for (int edit = 0; edit < 32; edit++) io.send("u", "Undo · Draft state restored");
             io.send("q", "Leave the model draft?");
             io.send(DOWN + "\r", "EXPERIMENT / Overview");
         }

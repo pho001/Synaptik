@@ -436,7 +436,9 @@ class TuiApplicationTest {
             assertEquals(destination, io.started.getFirst().model());
             assertEquals(data, io.started.getFirst().data());
             assertEquals(9, io.started.getFirst().epochs());
-            assertTrue(StudioArtifact.loadModel(destination).program().training().isPresent());
+            var saved = StudioArtifact.loadModel(destination);
+            assertTrue(saved.program().source().isPresent());
+            assertTrue(saved.program().training().isPresent());
         }
     }
     @Test void sidebarIsReachableInsideAFormAndShiftF6CyclesInReverse() throws Exception {
@@ -594,6 +596,26 @@ class TuiApplicationTest {
             assertArrayEquals(before, Files.readAllBytes(loaded));
         }
     }
+    @Test void resumePlanDescribesTheSavedProgramInsteadOfAnUnrelatedNewDraft() throws Exception {
+        Path checkpoint = configuredCheckpoint();
+        try (var io = new Session(CliOptions.parse("inspect", "--run", checkpoint.toString()), new FakeRunSession())) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/New Model\r\r", "MODEL BUILDER / input data type");
+            io.send("\r", "Input shape");
+            io.send("\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("\r", "Preflight passed");
+            int mark = io.output().length();
+            io.go("Training plan", "Continue from training snapshot");
+            io.await("Captured program · AdamW", mark);
+            io.await("Saved weights, optimizer and data position from the selected snapshot", mark);
+            String resume = io.output().substring(mark);
+            assertFalse(resume.contains("Configure training program..."));
+            assertFalse(resume.contains("Edit training program..."));
+            assertTrue(io.started.isEmpty());
+        }
+    }
+
     @Test void submittingAnEditedPreflightReplacesOnlyTheUnstartedOwnerAndKeepsAStartedOwnerAlive() throws Exception {
         Path loaded = configuredCheckpoint();
         var prepared = new FakeRunSession(); prepared.ready = true; prepared.snapshot = null; prepared.finishOnStop = true;

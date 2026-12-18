@@ -543,7 +543,7 @@ final class TuiApplication {
                 else notice = "Model draft kept. Open Model to continue editing.";
                 throw jump;
             }
-            finally { buildingDraft = false; }
+            finally { buildingDraft = false; planEditor = null; }
             if (opened != null) {
                 var previousModel = model == null ? null : model.options().modelOrRun();
                 boolean sameFile = opened.options().modelOrRun().equals(previousModel);
@@ -617,6 +617,7 @@ final class TuiApplication {
     }
 
     private boolean canConfigureTrainingProgram() {
+        if (!plan.command().equals("train") || fineTuningPlan) return false;
         return builderDraft != null ? builderDraft.hasEditableDefinition()
                 : model != null && model.document().run() == null && hasDeclaredDefinition();
     }
@@ -635,8 +636,8 @@ final class TuiApplication {
     }
 
     private String trainingProgramAction() {
-        boolean configured = builderDraft != null && builderDraft.hasTrainingProgram()
-                || model != null && model.document().run() == null && model.document().model().program().training().isPresent();
+        boolean configured = usesTrainingDraft() ? builderDraft.hasTrainingProgram()
+                : model != null && model.document().run() == null && model.document().model().program().training().isPresent();
         return configured ? "Edit training program..." : "Configure training program...";
     }
 
@@ -684,7 +685,7 @@ final class TuiApplication {
                 "TRAINING / " + (fineTuningPlan ? "Fine-tuning with new data" : plan.command().equals("resume") ? "Continue from training snapshot" : "New training plan"),
                 List.of(ConfigurationEditor.Section.OPTIONS, ConfigurationEditor.Section.OUTPUTS, ConfigurationEditor.Section.POLICIES, ConfigurationEditor.Section.RUNTIME),
                 planActions()).primaryAction("$submit").summary(() -> List.of("File: " + (model == null ? "F2 opens model files and training snapshots" : modelName()),
-                        "Training program: " + (model == null ? "Choose a model" : ModelBuilderScreen.trainingSummary(model.document().model())),
+                        "Training program: " + trainingProgramSummary(),
                         "Training source: " + source(false), "Validation source: " + source(true), trainingState()))
                 .visibleActions(action -> switch (action) {
                     case "$actionProgress" -> training != null;
@@ -697,7 +698,7 @@ final class TuiApplication {
         if (predictionOnly()) return buttons("$submit", "Open Predict", "$actionProgress", "Open training progress",
                 "$actionResult", "Open training result");
         var actions = buttons("$actionData", "Edit shared data");
-        if (!fineTuningPlan && canConfigureTrainingProgram())
+        if (canConfigureTrainingProgram())
             actions.put("$actionTrainingProgram", trainingProgramAction());
         actions.putAll(buttons("$actionCheck", "Check plan", "$submit", trainingActionLabel(),
                 "$actionProgress", "Open training progress", "$actionResult", "Open training result"));
@@ -718,18 +719,27 @@ final class TuiApplication {
                 ? "Save model & review training..." : "Configure, save & review training...";
         return fineTuningPlan ? "Review fine-tuning plan..." : plan.command().equals("resume") ? "Review & resume..." : "Review & start...";
     }
+    private String trainingProgramSummary() {
+        if (usesTrainingDraft()) return builderDraft.trainingSummary();
+        return model == null ? "Choose a model" : ModelBuilderScreen.trainingSummary(model.document().model());
+    }
+
     private String trainingState() {
         if (fineTuningPlan) return "Stored model weights · " + (Boolean.TRUE.equals(fineTuningReset)
                 ? "fresh optimizer" : "optimizer from the starting model") + " · new data and epoch counters";
         if (plan.command().equals("resume")) return "Saved weights, optimizer and data position from the selected snapshot";
         if (needsTrainingModel()) {
-            boolean authored = builderDraft == null
-                    ? model.document().model().program().source().isPresent() : builderDraft.authored();
-            return authored ? "Saved model weights · optimizer and training counters start fresh"
+            if (builderDraft != null) return builderDraft.trainingWeights();
+            boolean retainsSavedWeights = model.document().model().program().source().isPresent();
+            return retainsSavedWeights ? "Saved model weights · optimizer and training counters start fresh"
                     : "Fresh weights and optimizer from the edited model definition";
         }
         return "Weights from the model file · optimizer and training counters start fresh";
     }
+    private boolean usesTrainingDraft() {
+        return builderDraft != null && needsTrainingModel();
+    }
+
     private boolean needsTrainingModel() {
         if (!plan.command().equals("train") || fineTuningPlan) return false;
         return builderDraft != null && (builderDraft.dirty() || model == null)

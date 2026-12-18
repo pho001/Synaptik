@@ -67,13 +67,15 @@ final class BuilderLayerCatalog {
         return TuiScreens.choose(console, "Insert activation before " + publication, ACTIVATIONS, Activation::label);
     }
 
+    static Activation activation(String kind) {
+        for (var activation : ACTIVATIONS)
+            if (activation.kind().equals(kind)) return activation;
+        return null;
+    }
+
     static void addLegacyActivationOptions(String kind, Map<String, String> options) {
-        for (var activation : ACTIVATIONS) {
-            if (activation.kind().equals(kind)) {
-                options.putAll(activation.legacyOptions());
-                return;
-            }
-        }
+        var activation = activation(kind);
+        if (activation != null) options.putAll(activation.legacyOptions());
     }
 
     static String choose(TuiConsole console) throws IOException {
