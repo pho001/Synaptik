@@ -76,6 +76,8 @@ tasks.withType<Test>().configureEach {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     inputs.files(fileTree("examples/audio-classification"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(fileTree("examples/gusty") { include("*.workflow.json", "*.synmodel", "*.synbatches") })
+        .withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(rootProject.file("artifact/src/test/resources/legacy/tone-classifier-v22.synmodel"))
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }

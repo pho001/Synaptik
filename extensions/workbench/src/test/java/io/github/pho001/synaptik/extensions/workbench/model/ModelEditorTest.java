@@ -179,7 +179,7 @@ class ModelEditorTest {
         });
     }
 
-    @Test void migratesShippedGustyV5WithoutLosingPortsWeightsPredictionOrEditing(@TempDir Path temp) throws Exception {
+    @Test void migratesArchivedGustyV5WithoutLosingPortsWeightsPredictionOrEditing(@TempDir Path temp) throws Exception {
         var legacy = Path.of("src/test/resources/legacy/gusty-forecast-v5.synmodel");
         var migrated = temp.resolve("forecast.synmodel");
         assertThrows(IOException.class, () -> ModelEditor.readSource(legacy, false));
@@ -1381,13 +1381,12 @@ class ModelEditorTest {
         });
     }
 
-    @Test void promotedWiredForecastShowsItsRealPublicationSource(@TempDir Path temp) throws Exception {
-        var archived = ArtifactMigration.load(Path.of("src/test/resources/legacy/gusty-forecast-v5.synmodel"));
-        var promoted = ArtifactMigration.promoteDefinition(archived);
-        var path = temp.resolve("authored-forecast.synmodel");
-        Artifacts.save(path, promoted);
-        var opened = (ModelEditor.Loaded) ModelEditor.readSource(path, false);
+    @Test void shippedGustyShowsAndRetainsItsRealPublicationSourceAfterRename(@TempDir Path temp) throws Exception {
+        var path = Path.of("examples/gusty/forecast.synmodel");
+        var opened = ModelFixtures.load(path);
         var source = opened.revision().authoredSource().orElseThrow();
+        var edited = temp.resolve("renamed-forecast.synmodel");
+        String renamed = "forecast-expm1";
 
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(path, opened, () -> {});
@@ -1396,8 +1395,21 @@ class ModelEditorTest {
                 var tail = displayedUse(canvas, opened, source.structure(), "transform/28");
                 button(canvas, "Output").doClick(0);
                 assertTrue(labels(editor.connections).contains("← " + tail.name()), labels(editor.connections)::toString);
+                button(canvas, tail.name()).doClick(0);
+                control(editor.parameters, JTextField.class, "Use name").setText(renamed);
+                button(editor.parameters, "Rename use").doClick(0);
+                assertTrue(editor.needsSave(), editor.status::getText);
+                button(canvas(editor), "Output").doClick(0);
+                assertTrue(labels(editor.connections).contains("← " + renamed), labels(editor.connections)::toString);
+                assertDoesNotThrow(() -> editor.save(edited));
             } finally { editor.close(); }
         });
+
+        var reopened = ModelFixtures.load(edited);
+        assertEquals(source.computation(), reopened.revision().authoredSource().orElseThrow().computation());
+        assertEquals(use(source.structure(), "transform/28").orElseThrow().useId(),
+                use(reopened.definition(), renamed).orElseThrow().useId());
+        assertSnapshot(opened.artifact().state(), reopened.artifact().state());
     }
 
     @Test void reconnectsAPromotedPrimitiveInletFromTheCanvas(@TempDir Path temp) throws Exception {
