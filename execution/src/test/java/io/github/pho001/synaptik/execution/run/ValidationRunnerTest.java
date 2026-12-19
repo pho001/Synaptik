@@ -127,6 +127,63 @@ class ValidationRunnerTest {
     }
 
     @Test
+    void appendingAtTheHistoryLimitDoesNotChangeThePublishedSnapshot() {
+        var input = new java.util.ArrayList<LossPoint>();
+        for (int epoch = 0; epoch < RunMetrics.MAX_LOSS_HISTORY; epoch++) {
+            input.add(new LossPoint(epoch, java.util.OptionalDouble.of(epoch), java.util.OptionalDouble.empty()));
+        }
+        var published = RunMetrics.trainingOnly().withLossHistory(input);
+        input.clear();
+        var addition = new LossPoint(RunMetrics.MAX_LOSS_HISTORY,
+                java.util.OptionalDouble.of(0.5), java.util.OptionalDouble.empty());
+        var next = published.withLossHistory(LossHistory.snapshot(published.lossHistory()).append(addition));
+        assertEquals(0, published.lossHistory().getFirst().epoch());
+        assertEquals(RunMetrics.MAX_LOSS_HISTORY - 1, published.lossHistory().getLast().epoch());
+        assertEquals(RunMetrics.MAX_LOSS_HISTORY, next.lossHistory().size());
+        assertEquals(published.lossHistory().subList(1, RunMetrics.MAX_LOSS_HISTORY),
+                next.lossHistory().subList(0, RunMetrics.MAX_LOSS_HISTORY - 1));
+        assertEquals(addition, next.lossHistory().getLast());
+        assertThrows(UnsupportedOperationException.class, () -> published.lossHistory().removeFirst());
+    }
+
+    @Test
+    void validatesHistoryAgainstTheListSnapshotRatherThanAnEarlierSize() {
+        var history = new java.util.concurrent.CopyOnWriteArrayList<LossPoint>() {
+            @Override
+            public <T> T[] toArray(T[] destination) {
+                add(new LossPoint(RunMetrics.MAX_LOSS_HISTORY,
+                        java.util.OptionalDouble.of(0.5), java.util.OptionalDouble.empty()));
+                return super.toArray(destination);
+            }
+        };
+        history.addAll(java.util.stream.IntStream.range(0, RunMetrics.MAX_LOSS_HISTORY)
+                .mapToObj(epoch -> new LossPoint(epoch, java.util.OptionalDouble.of(0.5), java.util.OptionalDouble.empty()))
+                .toList());
+        assertThrows(IllegalArgumentException.class, () -> RunMetrics.trainingOnly().withLossHistory(history));
+    }
+
+    @Test
+    void historyDoesNotShareStorageWithCallerSuppliedList() {
+        var retained = new java.util.concurrent.atomic.AtomicReference<LossPoint[]>();
+        var first = new LossPoint(0, java.util.OptionalDouble.of(2), java.util.OptionalDouble.empty());
+        var history = new java.util.AbstractList<LossPoint>() {
+            @Override public int size() { return 1; }
+            @Override public LossPoint get(int index) {
+                java.util.Objects.checkIndex(index, size());
+                return first;
+            }
+            @Override public <T> T[] toArray(T[] destination) {
+                var copy = super.toArray(destination);
+                retained.set(LossPoint[].class.cast(copy));
+                return copy;
+            }
+        };
+        var published = RunMetrics.trainingOnly().withLossHistory(history);
+        retained.get()[0] = new LossPoint(1, java.util.OptionalDouble.of(4), java.util.OptionalDouble.empty());
+        assertEquals(List.of(first), published.lossHistory());
+    }
+
+    @Test
     void extendingCompletedCheckpointPreservesHistoryWithoutDuplicatingLastEpoch() throws Exception {
         Path data = directory.resolve("extend.batches"), saved = directory.resolve("extend.synmodel");
         BatchFiles.save(data, List.of(batch(new double[]{1, 2}, new double[]{1, 1})));

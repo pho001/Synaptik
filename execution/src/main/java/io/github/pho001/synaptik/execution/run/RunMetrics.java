@@ -44,13 +44,7 @@ public record RunMetrics(RunStage stage, MetricProgress training,
      * @throws IllegalArgumentException if the documented scalar ranges, schema, count, or cross-field invariants are violated
      */
     public RunMetrics {
-        lossHistory = java.util.List.copyOf(lossHistory);
-        if (lossHistory.size() > MAX_LOSS_HISTORY) throw new IllegalArgumentException("loss history too large");
-        long previous = -1;
-        for (var point : lossHistory) {
-            if (point.epoch() <= previous) throw new IllegalArgumentException("loss epochs must increase");
-            previous = point.epoch();
-        }
+        lossHistory = LossHistory.snapshot(lossHistory);
         Objects.requireNonNull(stage, "stage");
         Objects.requireNonNull(training, "training");
         Objects.requireNonNull(validation, "validation");

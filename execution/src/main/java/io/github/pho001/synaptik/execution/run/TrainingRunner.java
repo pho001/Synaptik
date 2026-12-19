@@ -85,7 +85,7 @@ public final class TrainingRunner implements AutoCloseable {
     private long completedBatches;
     private long completedExamples;
     private long activeNanos;
-    private final ArrayList<LossPoint> lossHistory = new ArrayList<>();
+    private LossHistory lossHistory;
     private OptionalDouble lastLoss;
     private double epochLossSum;
     private long epochLossCount;
@@ -155,7 +155,7 @@ public final class TrainingRunner implements AutoCloseable {
         epochLossCount = progress.epochLossCount();
         stage = metrics.stage();
         lastEpoch = metrics.lastEpoch();
-        lossHistory.addAll(metrics.lossHistory());
+        lossHistory = LossHistory.snapshot(metrics.lossHistory());
         monitor = metrics.monitor();
         monitorMetricIndex = options.monitor().isEmpty() ? -1
                 : session.evaluationMetricNames().indexOf(options.monitor().orElseThrow().metric());
@@ -875,10 +875,8 @@ public final class TrainingRunner implements AutoCloseable {
         lastEpoch = Optional.of(new EpochMetrics(epoch, trainingMetrics.snapshot(),
                 validationSource == null ? Optional.empty() : Optional.of(validationMetrics.snapshot()),
                 epochLossCount == 0 ? OptionalDouble.empty() : OptionalDouble.of(epochLossSum / epochLossCount)));
-        if (lossHistory.isEmpty() || lossHistory.getLast().epoch() != epoch) {
-            if (lossHistory.size() == RunMetrics.MAX_LOSS_HISTORY) lossHistory.removeFirst();
-            lossHistory.add(LossPoint.from(lastEpoch.orElseThrow()));
-        }
+        if (lossHistory.isEmpty() || lossHistory.getLast().epoch() != epoch)
+            lossHistory = lossHistory.append(LossPoint.from(lastEpoch.orElseThrow()));
         observePlateau();
         observeValidation();
         if (monitorStopped() || epoch + 1 == options.epochs()) return true;
