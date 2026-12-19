@@ -866,6 +866,235 @@ class StructuredOpsExecutionTest {
         return scalars;
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void jacobianSelectsRaggedRowsFromFixedNestedSequences(String backend) throws Exception {
+        var row = type(DataType.FLOAT32, Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty())));
+        var rows = new ValueType.Sequence(row);
+        var batches = new ValueType.Sequence(rows);
+        var groups = new ValueType.Sequence(batches);
+        var x = new Port("x", FLOAT);
+        var history = new Port("history", groups);
+        var outer = new Port("outer", INDEX);
+        var middle = new Port("middle", INDEX);
+        var inner = new Port("inner", INDEX);
+        var group = StructuredOps.sequenceAt("group", history, outer);
+        var batch = StructuredOps.sequenceAt("batch", group.outputs().getFirst(), middle);
+        var member = StructuredOps.sequenceAt("member", batch.outputs().getFirst(), inner);
+        var length = StructuredOps.sequenceLength("length", batch.outputs().getFirst());
+        var objective = StructuredOps.kernel(List.of(x, member.outputs().getFirst(), length.outputs().getFirst()), List.of("loss"),
+                args -> List.of(args.getFirst().mul(args.get(1).sum().add(args.getLast().cast(DataType.FLOAT32)))));
+        var inputs = List.of(x, history, outer, middle, inner);
+        var original = new Block(inputs, List.of(group, batch, member, length, objective), objective.outputs());
+        var names = new AtomicInteger();
+        var jacobian = StructuredAdjoints.sequenceJacobianAt(original, List.of(0), List.of("dx"),
+                () -> "nested_input_" + names.getAndIncrement());
+        var saved = directory.resolve("nested-fixed-input.synmodel");
+        Artifacts.save(saved, artifact(new Block(inputs, jacobian.steps(), jacobian.outputs())));
+        var empty = HostValue.floats(Shape.of(0));
+        var one = SequenceValue.of(row, List.of(HostValue.floats(Shape.of(2), 2, 3), empty, HostValue.floats(Shape.of(1), 5)));
+        var lone = SequenceValue.of(row, List.of(empty));
+        var value = SequenceValue.of(batches, List.of(SequenceValue.of(rows, List.of(lone)), SequenceValue.of(rows, List.of()),
+                SequenceValue.of(rows, List.of(SequenceValue.of(row, List.of()), one, lone))));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(Artifacts.load(saved)).compileInference()) {
+            var point = scalar(2);
+            var zero = HostValue.longs(SCALAR, 0);
+            var last = HostValue.longs(SCALAR, -1);
+            var nextToLast = HostValue.longs(SCALAR, -2);
+            assertArrayEquals(new float[]{8}, assertInstanceOf(HostValue.class,
+                    session.runValues(List.of(point, value, last, nextToLast, zero)).getFirst()).toFloatArray());
+            assertArrayEquals(new float[]{1}, assertInstanceOf(HostValue.class,
+                    session.runValues(List.of(point, value, zero, zero, last)).getFirst()).toFloatArray());
+            assertThrows(IllegalArgumentException.class, () -> session.runValues(List.of(point, value, nextToLast, zero, zero)));
+        }
+    }
+
+    @Test void fixedNestedSequenceReplayKeepsHostOperationsAndLeafContracts() {
+        var row = type(DataType.FLOAT32, Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty())));
+        var rows = new ValueType.Sequence(row);
+        var groups = new ValueType.Sequence(rows);
+        var history = new Port("history", groups);
+        var x = new Port("x", FLOAT);
+        var position = new Port("position", INDEX);
+        var narrowed = new Port("narrow", new ValueType.Sequence(type(DataType.FLOAT32, Shape.of(2))));
+        var select = new StructuredGraph.Builtin(StructuredGraph.Kind.SEQUENCE_AT, List.of(history.name(), position.name()),
+                List.of(narrowed), 0, false);
+        var erase = StructuredOps.sequenceErase("erased", history, Optional.of(position));
+        var subtree = StructuredOps.sequenceAt("subtree", history, position);
+        var schema = new AtomicInteger();
+        var input = List.of(x, history, position);
+        // Share one host tensor whose 2049 logical copies would not fit a packed host tensor.
+        int lanes = 1 << 18;
+        var leaf = HostValue.floats(Shape.of(lanes), new float[lanes]);
+        var group = SequenceValue.of(row, List.of(leaf));
+        var manyGroups = SequenceValue.of(rows, java.util.Collections.nCopies(2049, group));
+        var manyRows = SequenceValue.of(rows, List.of(SequenceValue.of(row, java.util.Collections.nCopies(2049, leaf))));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            for (var operation : List.of(select, erase, subtree)) {
+                var count = StructuredOps.sequenceLength("count", operation.outputs().getFirst());
+                var loss = StructuredOps.kernel(List.of(x, count.outputs().getFirst()), List.of("loss"),
+                        args -> List.of(args.getFirst().mul(args.getLast().cast(DataType.FLOAT32))));
+                var program = new Block(input, List.of(operation, count, loss), loss.outputs());
+                if (operation != subtree) assertTrue(StructuredAdjoints.packedSequenceRow(program, ignored -> null, List::of).isEmpty());
+                var derivative = StructuredAdjoints.jacobianAt(program, input, List.of(0), List.of("dx"),
+                        () -> "host_nested_" + schema.getAndIncrement()).orElseThrow();
+                try (var run = Execution.on(runtime).load(artifact(new Block(input, derivative.steps(), derivative.outputs())))
+                        .compileInference()) {
+                    var first = HostValue.longs(SCALAR, 0);
+                    if (operation == select) {
+                        var good = SequenceValue.of(rows, List.of(SequenceValue.of(row, List.of(HostValue.floats(Shape.of(2), 3, 5)))));
+                        var bad = SequenceValue.of(rows, List.of(SequenceValue.of(row, List.of(HostValue.floats(Shape.of(3), 3, 5, 7)))));
+                        assertArrayEquals(new float[]{1}, assertInstanceOf(HostValue.class,
+                                run.runValues(List.of(scalar(2), good, first)).getFirst()).toFloatArray());
+                        assertThrows(IllegalArgumentException.class, () -> run.runValues(List.of(scalar(2), bad, first)));
+                    } else {
+                        var dataset = operation == erase ? manyGroups : manyRows;
+                        assertArrayEquals(new float[]{operation == erase ? 2048 : 2049}, assertInstanceOf(HostValue.class,
+                                run.runValues(List.of(scalar(2), dataset, first)).getFirst()).toFloatArray());
+                    }
+                }
+            }
+            var square = StructuredOps.kernel(List.of(x), List.of("square"), args -> {
+                var value = args.getFirst();
+                return List.of(value.mul(value));
+            });
+            var derivative = StructuredAdjoints.jacobianAt(new Block(input, List.of(square), square.outputs()), input,
+                    List.of(0), List.of("dx"), () -> "unused_nested_" + schema.getAndIncrement()).orElseThrow();
+            try (var run = Execution.on(runtime).load(artifact(derivative)).compileInference()) {
+                assertArrayEquals(new float[]{6}, assertInstanceOf(HostValue.class,
+                        run.runValues(List.of(scalar(3), manyRows, HostValue.longs(SCALAR, 0))).getFirst()).toFloatArray());
+            }
+        }
+        var incompatible = new Port("other", new ValueType.Sequence(new ValueType.Sequence(type(DataType.FLOAT32, Shape.of(3)))));
+        assertThrows(IllegalArgumentException.class, () -> StructuredValueReplay.rebind(select, Map.of(history.name(), history)::get,
+                List.of(incompatible, position), List.of("actual")));
+
+        var batch = new Port("batch", rows);
+        var wrapped = StructuredOps.sequence("wrapped", List.of(batch));
+        assertTrue(StructuredAdjoints.packedSequenceRow(new Block(List.of(batch), List.of(wrapped), wrapped.outputs()),
+                ignored -> null, List::of).isEmpty());
+        assertThrows(IllegalArgumentException.class, () -> StructuredAdjoints.sequenceJacobianAt(List.of(history), List.of(x),
+                List.of(1), List.of("dx"), (views, tensors) -> tensors.getFirst(), () -> "callback_" + schema.getAndIncrement()));
+    }
+
+    @Test void erasingAnEntryFromANestedSequenceChecksOnlySurvivingRows() {
+        var row = type(DataType.FLOAT32, Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty())));
+        var rows = new ValueType.Sequence(row);
+        var history = new Port("history", new ValueType.Sequence(rows));
+        var x = new Port("x", FLOAT);
+        var position = new Port("position", INDEX);
+        var first = StructuredOps.kernel(List.of(), List.of("first"), _ -> List.of(Tensor.scalar(ScalarValue.int64(0))));
+        var selected = StructuredOps.sequenceAt("selected", history, first.outputs().getFirst());
+        var survivors = new Port("survivors", new ValueType.Sequence(type(DataType.FLOAT32, Shape.of(2))));
+        var erase = new StructuredGraph.Builtin(StructuredGraph.Kind.SEQUENCE_ERASE,
+                List.of(selected.outputs().getFirst().name(), position.name()), List.of(survivors), 0, false);
+        var count = StructuredOps.sequenceLength("count", survivors);
+        var objective = StructuredOps.kernel(List.of(x, count.outputs().getFirst()), List.of("loss"),
+                args -> List.of(args.getFirst().mul(args.getLast().cast(DataType.FLOAT32))));
+        var inputs = List.of(x, history, position);
+        var primal = new Block(inputs, List.of(first, selected, erase, count, objective), objective.outputs());
+        assertTrue(StructuredAdjoints.packedSequenceRow(primal, ignored -> null, List::of).isEmpty());
+        var names = new AtomicInteger();
+        var gradient = StructuredAdjoints.jacobianAt(primal, inputs, List.of(0), List.of("dx"),
+                () -> "erase_nested_" + names.getAndIncrement()).orElseThrow();
+        var two = HostValue.floats(Shape.of(2), 3, 5);
+        var three = HostValue.floats(Shape.of(3), 7, 11, 13);
+        var value = SequenceValue.of(rows, List.of(SequenceValue.of(row, List.of(two, three))));
+        var good = List.of(scalar(2), value, HostValue.longs(SCALAR, 1));
+        var bad = List.of(scalar(2), value, HostValue.longs(SCALAR, 0));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var run = Execution.on(runtime).load(artifact(primal)).compileInference();
+             var grad = Execution.on(runtime).load(artifact(gradient)).compileInference()) {
+            assertArrayEquals(new float[]{2}, assertInstanceOf(HostValue.class, run.runValues(good).getFirst()).toFloatArray());
+            assertArrayEquals(new float[]{1}, assertInstanceOf(HostValue.class, grad.runValues(good).getFirst()).toFloatArray());
+            assertThrows(IllegalArgumentException.class, () -> run.runValues(bad));
+            assertThrows(IllegalArgumentException.class, () -> grad.runValues(bad));
+        }
+    }
+
+    @Test void packedNestedReplayPreservesPublishedAndSelectedLeafShapes() {
+        var row = type(DataType.FLOAT32, Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty())));
+        var rows = new ValueType.Sequence(row);
+        var groups = new ValueType.Sequence(rows);
+        var history = new Port("history", groups);
+        var x = new Port("x", FLOAT);
+        var choose = new Port("choose", BOOL);
+        var position = new Port("position", INDEX);
+        var fixed = type(DataType.FLOAT32, Shape.of(2));
+        var limited = new Port("limited", new ValueType.Sequence(new ValueType.Sequence(fixed)));
+        var identity = new StructuredGraph.Builtin(StructuredGraph.Kind.IDENTITY, List.of(history.name()), List.of(limited), 0, false);
+        var extract = new StructuredGraph.Builtin(StructuredGraph.Kind.OPTIONAL_GET_ELEMENT, List.of(history.name()), List.of(limited), 0, false);
+        var arm = new Block(List.of(), List.of(), List.of(history));
+        var branch = new StructuredGraph.If(choose.name(), arm, arm, List.of(limited));
+        var sub = StructuredOps.sequenceAt("sub", history, position);
+        var narrowRows = new Port("narrow_rows", new ValueType.Sequence(fixed));
+        var forward = new StructuredGraph.Builtin(StructuredGraph.Kind.IDENTITY, List.of(sub.outputs().getFirst().name()),
+                List.of(narrowRows), 0, false);
+        var inputs = List.of(x, history, choose, position);
+        var good = SequenceValue.of(rows, List.of(SequenceValue.of(row, List.of(HostValue.floats(Shape.of(2), 3, 5)))));
+        var bad = SequenceValue.of(rows, List.of(SequenceValue.of(row, List.of(HostValue.floats(Shape.of(3), 3, 5, 7)))));
+        var goodPoint = List.of(scalar(2), good, bool(true), HostValue.longs(SCALAR, 0));
+        var badPoint = List.of(scalar(2), bad, bool(true), HostValue.longs(SCALAR, 0));
+        var names = new AtomicInteger();
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            for (var operation : List.of(identity, extract, branch, forward)) {
+                var count = StructuredOps.sequenceLength("count", operation.outputs().getFirst());
+                var objective = StructuredOps.kernel(List.of(x, count.outputs().getFirst()), List.of("loss"),
+                        args -> List.of(args.getFirst().mul(args.getLast().cast(DataType.FLOAT32))));
+                List<StructuredGraph.Step> steps = operation == forward
+                        ? List.of(sub, operation, count, objective) : List.of(operation, count, objective);
+                var primal = new Block(inputs, steps, objective.outputs());
+                assertTrue(StructuredAdjoints.packedSequenceRow(primal, ignored -> null, List::of).isEmpty());
+                var derivative = StructuredAdjoints.jacobianAt(primal, inputs, List.of(0), List.of("dx"),
+                        () -> "forward_nested_" + names.getAndIncrement()).orElseThrow();
+                try (var run = Execution.on(runtime).load(artifact(primal)).compileInference();
+                     var grad = Execution.on(runtime).load(artifact(derivative)).compileInference()) {
+                    assertArrayEquals(new float[]{2}, assertInstanceOf(HostValue.class, run.runValues(goodPoint).getFirst()).toFloatArray());
+                    assertThrows(IllegalArgumentException.class, () -> run.runValues(badPoint));
+                    assertArrayEquals(new float[]{1}, assertInstanceOf(HostValue.class, grad.runValues(goodPoint).getFirst()).toFloatArray());
+                    assertThrows(IllegalArgumentException.class, () -> grad.runValues(badPoint));
+                }
+            }
+            var leaf = new Port("leaf", fixed);
+            var element = new StructuredGraph.Builtin(StructuredGraph.Kind.SEQUENCE_AT,
+                    List.of(sub.outputs().getFirst().name(), position.name()), List.of(leaf), 0, false);
+            var objective = StructuredOps.kernel(List.of(x, leaf), List.of("loss"),
+                    args -> List.of(args.getFirst().mul(args.getLast().sum())));
+            var derivative = StructuredAdjoints.sequenceJacobianAt(new Block(inputs, List.of(sub, element, objective), objective.outputs()),
+                    List.of(0), List.of("dx"), () -> "checked_nested_" + names.getAndIncrement());
+            try (var run = Execution.on(runtime).load(artifact(derivative)).compileInference()) {
+                assertArrayEquals(new float[]{8}, assertInstanceOf(HostValue.class, run.runValues(goodPoint).getFirst()).toFloatArray());
+                assertThrows(IllegalArgumentException.class, () -> run.runValues(badPoint));
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void jacobianKeepsAFixedNestedSequenceCapturedByASelectedBranch(String backend) {
+        var rows = new ValueType.Sequence(FLOAT);
+        var history = new Port("history", new ValueType.Sequence(rows));
+        var x = new Port("x", FLOAT);
+        var select = new Port("select", BOOL);
+        var count = StructuredOps.sequenceLength("count", history);
+        var scale = StructuredOps.kernel(List.of(x, count.outputs().getFirst()), List.of("scaled"),
+                args -> List.of(args.getFirst().mul(args.getLast().cast(DataType.FLOAT32))));
+        var branch = StructuredOps.conditional(select, new Block(List.of(), List.of(count, scale), scale.outputs()),
+                new Block(List.of(), List.of(), List.of(x)), List.of("value"));
+        var inputs = List.of(x, history, select);
+        var names = new AtomicInteger();
+        var derivative = StructuredAdjoints.jacobianAt(new Block(inputs, List.of(branch), branch.outputs()), inputs,
+                List.of(0), List.of("dx"), () -> "nested_capture_" + names.getAndIncrement()).orElseThrow();
+        var values = SequenceValue.of(rows, List.of(SequenceValue.of(FLOAT, List.of()), SequenceValue.of(FLOAT, List.of(scalar(11)))));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var run = Execution.on(runtime).load(artifact(derivative)).compileInference()) {
+            for (var chosen : List.of(true, false))
+                assertArrayEquals(new float[]{chosen ? 2 : 1}, assertInstanceOf(HostValue.class,
+                        run.runValues(List.of(scalar(3), values, bool(chosen))).getFirst()).toFloatArray());
+        }
+    }
+
     @Test void packedSequenceRowDifferentiatesAnOptionalCarryOnlyThroughTheSelectedBranch() {
         var sequence = new ValueType.Sequence(FLOAT);
         var maybe = new ValueType.OptionalValue(sequence);

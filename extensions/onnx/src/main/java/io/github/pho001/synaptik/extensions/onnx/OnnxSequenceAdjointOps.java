@@ -37,6 +37,7 @@ final class OnnxSequenceAdjointOps {
                 name + " requires " + resultArity + " named outputs");
         require(node.getAttributeCount() == 0, name + " does not accept attributes");
         var sequence = (ValueType.Sequence) inputs.getFirst();
+        require(sequence.element() instanceof ValueType.Tensor, name + " requires a sequence of dense tensors");
         String input = node.getInput(0), output = node.getOutput(0);
         var annotation = declared.get(output);
         var step = switch (name) {

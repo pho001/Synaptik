@@ -103,8 +103,12 @@ final class PackedRowReplay {
             for (int i = 0; i < outputs.size(); i++) scope.put(step.outputs().get(i).name(), outputs.get(i));
         }
         var outputs = new ArrayList<Port>();
-        for (int i = 0; i < original.outputs().size(); i++)
-            outputs.addAll(promote(get(scope, original.outputs().get(i).name()), resultTypes.get(i), steps).fields());
+        for (int i = 0; i < original.outputs().size(); i++) {
+            var declared = original.outputs().get(i);
+            var actual = get(scope, declared.name());
+            requireSequenceCoverage(declared.type(), actual.type());
+            outputs.addAll(promote(actual, resultTypes.get(i), steps).fields());
+        }
         return new Block(inputs, steps, outputs);
     }
 
@@ -128,6 +132,7 @@ final class PackedRowReplay {
         var type = step.outputs().getFirst().type();
         if (step.kind() == StructuredGraph.Kind.IDENTITY) {
             var value = values.getFirst();
+            requireSequenceCoverage(type, value.type());
             if (!(type instanceof ValueType.Tensor target)) return value;
             value.only();
             var source = value.fields().getFirst();
@@ -138,19 +143,47 @@ final class PackedRowReplay {
             return new Group(checked.type(), List.of(checked));
         }
         if (step.kind() == StructuredGraph.Kind.OPTIONAL && !values.isEmpty()) return promote(values.getFirst(), type, steps);
-        if (step.kind() == StructuredGraph.Kind.OPTIONAL_GET_ELEMENT && !(values.getFirst().type() instanceof ValueType.OptionalValue))
-            return values.getFirst();
+        if (step.kind() == StructuredGraph.Kind.OPTIONAL_GET_ELEMENT) {
+            var value = values.getFirst();
+            requireSequenceCoverage(type, value.type());
+            if (!(value.type() instanceof ValueType.OptionalValue)) return value;
+        }
         if (step.kind() == StructuredGraph.Kind.OPTIONAL_HAS_ELEMENT && !values.isEmpty()
                 && values.getFirst().type() instanceof ValueType.OptionalValue) return new Group(type, List.of(values.getFirst().fields().getLast()));
         var args = ports(values);
         var output = fresh(type);
+        var source = values.isEmpty() ? null : values.getFirst().type();
+        boolean nested = CollectionAdjoints.sequenceDepth(source) > 1;
+        if (nested || CollectionAdjoints.sequenceDepth(type) > 1) {
+            switch (step.kind()) {
+                case SEQUENCE_AT -> {
+                    // A fixed narrowed selection can be checked by host replay.
+                    // Packed lenses must not drop a leaf constraint if only length is live.
+                    if (!(source instanceof ValueType.Sequence sequence) || !coversLeaves(type, sequence.element()))
+                        throw new Unsupported();
+                }
+                case SEQUENCE_LENGTH -> {}
+                default -> throw new Unsupported();
+            }
+        }
         Function<List<Tensor>, List<Tensor>> expression = switch (step.kind()) {
             case SEQUENCE_EMPTY -> ignored -> fields(PackedSequenceOps.empty(member(type).descriptor()));
             case SEQUENCE_CONSTRUCT -> in -> fields(PackedSequenceOps.construct(member(type).descriptor(), in));
             case SEQUENCE_INSERT -> in -> fields(PackedSequenceOps.insert(packed(in), in.get(4), optional(in, 5)));
-            case SEQUENCE_ERASE -> in -> fields(PackedSequenceOps.erase(packed(in), optional(in, 4)));
-            case SEQUENCE_AT -> in -> List.of(PackedSequenceOps.at(packed(in), in.get(4), rank(type)));
-            case SEQUENCE_LENGTH -> in -> List.of(PackedSequenceOps.length(in.get(1)));
+            case SEQUENCE_ERASE -> {
+                requireSequenceCoverage(type, source);
+                yield in -> fields(PackedSequenceOps.erase(packed(in), optional(in, 4)));
+            }
+            case SEQUENCE_AT -> {
+                if (nested) yield in -> PackedSequenceOps.selectSequence(in.subList(0, in.size() - 1), in.getLast());
+                var member = ((ValueType.Sequence) source).element();
+                boolean proven = coversLeaves(type, member);
+                yield in -> {
+                    var value = PackedSequenceOps.at(packed(in), in.get(4), rank(type));
+                    return List.of(proven ? value : checkedRow(value, type));
+                };
+            }
+            case SEQUENCE_LENGTH -> in -> List.of(PackedSequenceOps.length(nested ? in.getLast() : in.get(1)));
             case CONCAT_FROM_SEQUENCE -> in -> List.of(PackedSequenceOps.concat(packed(in), step.axis(), step.flag()));
             case SPLIT_TO_SEQUENCE -> in -> fields(SplitSequenceAdjoints.pack(in.getFirst(), optional(in, 1), step.axis(), step.flag()));
             case OPTIONAL -> ignored -> withPresence(PackedSequenceOps.empty(member(type).descriptor()), false);
@@ -184,7 +217,9 @@ final class PackedRowReplay {
         for (int i = 0; i < loop.initial().size(); i++) {
             var carried = loop.body().inputs().get(i + 2).type();
             var start = promote(get(scope, loop.initial().get(i)), carried, steps);
-            if (arity(carried) != arity(loop.outputs().get(i).type())) throw new Unsupported();
+            var published = loop.outputs().get(i).type();
+            if (arity(carried) != arity(published)) throw new Unsupported();
+            requireSequenceCoverage(published, carried);
             start.fields().forEach(p -> initial.add(p.name()));
             types.add(carried);
         }
@@ -377,6 +412,23 @@ final class PackedRowReplay {
         return RuntimeShapeOps.reshape(value, RuntimeShapeOps.shape(value), true, expected);
     }
 
+    private static void requireSequenceCoverage(ValueType expected, ValueType actual) {
+        var target = expected instanceof ValueType.OptionalValue optional ? optional.element() : expected;
+        var source = actual instanceof ValueType.OptionalValue optional ? optional.element() : actual;
+        if ((target instanceof ValueType.Sequence || source instanceof ValueType.Sequence) && !coversLeaves(target, source))
+            throw new Unsupported();
+    }
+
+    private static boolean coversLeaves(ValueType expected, ValueType actual) {
+        while (expected instanceof ValueType.Sequence left && actual instanceof ValueType.Sequence right) {
+            expected = left.element();
+            actual = right.element();
+        }
+        return expected instanceof ValueType.Tensor left && actual instanceof ValueType.Tensor right
+                && left.descriptor().hasSameElementType(right.descriptor())
+                && coversShape(left.descriptor().shape(), right.descriptor().shape());
+    }
+
     private static boolean coversShape(Shape expected, Shape actual) {
         if (!expected.isRanked()) return true;
         if (!actual.isRanked() || actual.rank() != expected.rank()) return false;
@@ -455,11 +507,14 @@ final class PackedRowReplay {
     }
 
     private Group promote(Group value, ValueType target, List<Step> steps) {
+        requireSequenceCoverage(target, value.type());
         var from = value.type() instanceof ValueType.Tensor dense ? dense : member(value.type());
         var to = target instanceof ValueType.Tensor dense ? dense : member(target);
         if (!from.descriptor().hasSameElementType(to.descriptor())) throw new Unsupported();
         if (arity(value.type()) == arity(target)) {
-            if (optionalTensor(value.type()) != optionalTensor(target)) throw new Unsupported();
+            if (optionalTensor(value.type()) != optionalTensor(target)
+                    || (value.type() instanceof ValueType.OptionalValue) != (target instanceof ValueType.OptionalValue))
+                throw new Unsupported();
             return new Group(target, value.fields());
         }
         if (optionalTensor(target) && value.type() instanceof ValueType.Tensor) {
@@ -482,8 +537,12 @@ final class PackedRowReplay {
         if (type instanceof ValueType.Tensor tensor) return new Group(type, List.of(new Port(name(), tensor)));
         var data = member(type).descriptor();
         var index = new TensorDescriptor(DataType.INT64, Shape.scalar());
-        var fields = new ArrayList<>(List.of(vector(data), vector(index), vector(index), vector(index)));
-        if (type instanceof ValueType.OptionalValue) fields.add(new Port(name(), new ValueType.Tensor(new TensorDescriptor(DataType.BOOL, Shape.scalar()))));
+        int count = arity(type);
+        var fields = new ArrayList<Port>(count);
+        boolean optional = type instanceof ValueType.OptionalValue;
+        fields.add(vector(data));
+        for (int i = 1, limit = optional ? count - 1 : count; i < limit; i++) fields.add(vector(index));
+        if (optional) fields.add(new Port(name(), new ValueType.Tensor(new TensorDescriptor(DataType.BOOL, Shape.scalar()))));
         return new Group(type, List.copyOf(fields));
     }
 
@@ -496,8 +555,8 @@ final class PackedRowReplay {
 
     private static ValueType.Tensor member(ValueType type) {
         var payload = type instanceof ValueType.OptionalValue optional ? optional.element() : type;
-        var candidate = payload instanceof ValueType.Sequence sequence ? sequence.element() : payload;
-        if (candidate instanceof ValueType.Tensor member) return member;
+        while (payload instanceof ValueType.Sequence sequence) payload = sequence.element();
+        if (payload instanceof ValueType.Tensor member) return member;
         throw new Unsupported();
     }
 
@@ -512,8 +571,14 @@ final class PackedRowReplay {
 
     private static int arity(ValueType type) {
         if (type instanceof ValueType.Tensor) return 1;
-        member(type);
-        return type instanceof ValueType.OptionalValue ? 5 : 4;
+        if (type instanceof ValueType.OptionalValue optional) {
+            int depth = CollectionAdjoints.sequenceDepth(optional.element());
+            if (depth < 0 || depth > 1) throw new Unsupported();
+            return 5;
+        }
+        int depth = CollectionAdjoints.sequenceDepth(type);
+        if (depth < 1) throw new Unsupported();
+        return 3 + depth;
     }
 
     private static int rank(ValueType type) {

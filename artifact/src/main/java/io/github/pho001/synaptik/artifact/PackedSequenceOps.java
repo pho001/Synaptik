@@ -234,6 +234,29 @@ public final class PackedSequenceOps {
         return RuntimeShapeOps.reshape(lanes, shape, true);
     }
 
+    static List<Tensor> selectSequence(List<Tensor> fields, Tensor position) {
+        var index = position(position, length(fields.getLast()), false);
+        var one = integer(1);
+        var result = new ArrayList<Tensor>(fields.subList(0, fields.size() - 1));
+        var first = index;
+        var last = index.add(one);
+        for (int level = fields.size() - 1; level >= 4; level--) {
+            var offsets = fields.get(level);
+            var begin = offsets.gather(first, 0);
+            var end = offsets.gather(last, 0);
+            if (level != fields.size() - 1) result.set(level, slice(offsets, first, last.add(one)).sub(begin));
+            first = begin;
+            last = end;
+        }
+        for (int column = 0; column <= 2; column += 2) {
+            var offsets = fields.get(column + 1);
+            var begin = offsets.gather(first, 0);
+            result.set(column, slice(fields.get(column), begin, offsets.gather(last, 0)));
+            result.set(column + 1, slice(offsets, first, last.add(one)).sub(begin));
+        }
+        return result;
+    }
+
     /** Flattens a member in logical row-major order, preserving empty and scalar members. */
     public static Tensor flatten(Tensor member) {
         return flatten(member, null);

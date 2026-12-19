@@ -60,6 +60,15 @@ public final class StructuredValueReplay {
      */
     public static Optional<Step> rebind(Step original, Function<String, Port> formals, List<Port> operands, List<String> outputs) {
         var operation = original instanceof Annotated annotated ? annotated.operation() : original;
+        if (operation instanceof Builtin collection && sequenceDeclaration(collection, formals) instanceof ValueType.Sequence declaration) {
+            checkArity(collection.inputs().size(), collection.outputs().size(), operands, outputs);
+            var actual = StructuredOps.rebindCollection(collection, operands, outputs.getFirst());
+            if (!declaration.accepts(actual.outputs().getFirst().type()))
+                throw new IllegalArgumentException(collection.kind() + " declaration differs from the replacement sequence type");
+            // The host checks a narrowed subtree even when its leaves aren't read.
+            return Optional.of(new Builtin(collection.kind(), actual.inputs(), List.of(new Port(outputs.getFirst(), declaration)),
+                    actual.axis(), actual.flag()));
+        }
         if (operation instanceof ValueOperation value
                 && (value.kind() == ValueKind.ML_DICT_VECTORIZER || value.kind() == ValueKind.ML_CAST_MAP)) {
             checkArity(value.inputs().size(), value.outputs().size(), operands, outputs);
@@ -194,7 +203,7 @@ public final class StructuredValueReplay {
             var actual = point.get(i);
             declared.put(formal.name(), formal);
             if (!active.get(i)) fixed.put(formal.name(), actual);
-            if (numeric.test(formal.type())) {
+            if (numeric.test(formal.type()) || !active.get(i) && CollectionAdjoints.sequenceDepth(formal.type()) > 1) {
                 ordinals[i] = cuts.size();
                 cuts.add(formal);
                 actuals.add(actual);
@@ -215,13 +224,12 @@ public final class StructuredValueReplay {
                 var original = step.outputs().get(i);
                 var actual = rebound.outputs().get(i);
                 fixed.put(original.name(), actual);
-                if (numeric.test(actual.type())) {
+                if (numeric.test(actual.type()) || CollectionAdjoints.sequenceDepth(actual.type()) > 1) {
                     cuts.add(new Port(original.name(), actual.type()));
                     actuals.add(actual);
                 }
             }
         }
-        if (prelude.isEmpty() && cuts.size() == point.size()) return null;
         return new Prepared(new Block(cuts, body, source.outputs()), actuals,
                 targets.stream().map(index -> ordinals[index]).toList(), prelude);
     }
@@ -231,6 +239,8 @@ public final class StructuredValueReplay {
         for (var step : source.steps().reversed()) {
             switch (operation(step)) {
                 case ValueOperation value when value.kind() != ValueKind.VALUE_GRID_SAMPLE -> arguments.addAll(value.inputs());
+                case Builtin collection when fixedSequenceGeometry(collection) || forwardsSequence(collection) ->
+                        arguments.addAll(collection.inputs());
                 case If branch when branch.outputs().stream().anyMatch(port -> !numeric.test(port.type())) ->
                         arguments.add(branch.condition());
                 case Kernel kernel when kernel.outputs().stream().anyMatch(port -> arguments.contains(port.name())) ->
@@ -256,7 +266,8 @@ public final class StructuredValueReplay {
             case ValueOperation host when host.kind() != ValueKind.VALUE_GRID_SAMPLE -> host.inputs();
             case Builtin collection when collection.kind() != StructuredGraph.Kind.DEFAULT_INPUT
                     && collection.kind() != StructuredGraph.Kind.STATE_VALUE
-                    && (collection.inputs().stream().anyMatch(name -> !numeric.test(declared.get(name).type()))
+                    && (fixedSequenceGeometry(collection) || sequenceDeclaration(collection, declared::get) != null
+                        || collection.inputs().stream().anyMatch(name -> !numeric.test(declared.get(name).type()))
                         || collection.outputs().stream().anyMatch(port -> !numeric.test(port.type()))) -> collection.inputs();
             default -> null;
         };
@@ -271,6 +282,31 @@ public final class StructuredValueReplay {
                     step.outputs().stream().map(_ -> temporary.get()).toList(), temporary).orElse(null);
         }
         return null;
+    }
+
+    private static boolean forwardsSequence(Builtin collection) {
+        return collection.outputs().getFirst().type() instanceof ValueType.Sequence
+                && switch (collection.kind()) {
+                    case IDENTITY, OPTIONAL_GET_ELEMENT, SEQUENCE_AT, SEQUENCE_ERASE -> true;
+                    default -> false;
+                };
+    }
+
+    private static ValueType sequenceDeclaration(Builtin collection, Function<String, Port> formals) {
+        if (!forwardsSequence(collection)) return null;
+        var source = formals.apply(collection.inputs().getFirst());
+        if (source == null) return null;
+        var inferred = switch (collection.kind()) {
+            case SEQUENCE_AT -> ((ValueType.Sequence) source.type()).element();
+            case OPTIONAL_GET_ELEMENT -> source.type() instanceof ValueType.OptionalValue optional ? optional.element() : source.type();
+            default -> source.type();
+        };
+        var declared = collection.outputs().getFirst().type();
+        return declared.equals(inferred) ? null : declared;
+    }
+
+    private static boolean fixedSequenceGeometry(Builtin collection) {
+        return collection.kind() == StructuredGraph.Kind.SEQUENCE_LENGTH || collection.kind() == StructuredGraph.Kind.SEQUENCE_ERASE;
     }
 
     private static boolean portableHostRegion(Step step) {

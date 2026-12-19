@@ -657,12 +657,26 @@ public final class StructuredAdjoints {
             if (program.inputs().stream().allMatch(port -> supportedPoint(port.type()))
                     && program.steps().stream().noneMatch(ValueOperation.class::isInstance)) break;
             var fixed = StructuredValueReplay.prepare(program, point, targets, differentiated, StructuredAdjoints::supportedPoint, fresh);
-            if (fixed == null) break;
-            program = PackedReplaySlice.gradient(fixed.block(), fresh).orElse(null);
-            if (program == null) return Optional.empty();
+            var required = targetSlots(fixed.point().size(), fixed.targets());
+            var projected = PackedReplaySlice.gradient(fixed.block(), required, fresh).orElse(null);
+            if (projected == null) return Optional.empty();
+            if (fixed.steps().isEmpty() && projected.inputs().size() == program.inputs().size()) break;
+            program = projected;
             steps.addAll(fixed.steps());
-            point = fixed.point();
-            targets = fixed.targets();
+            if (program.inputs().size() == fixed.point().size()) {
+                point = fixed.point();
+                targets = fixed.targets();
+            } else {
+                var actuals = new ArrayList<Port>(program.inputs().size());
+                var ordinals = new int[fixed.point().size()];
+                for (int i = 0; i < fixed.point().size() && actuals.size() < program.inputs().size(); i++) {
+                    if (!fixed.block().inputs().get(i).name().equals(program.inputs().get(actuals.size()).name())) continue;
+                    ordinals[i] = actuals.size();
+                    actuals.add(fixed.point().get(i));
+                }
+                point = actuals;
+                targets = fixed.targets().stream().map(index -> ordinals[index]).toList();
+            }
             differentiated = targetSlots(point.size(), targets);
         }
         if (PackedReplaySlice.hasEditedSelection(program)) {
@@ -958,8 +972,11 @@ public final class StructuredAdjoints {
         var steps = new ArrayList<Step>();
         var offsets = new int[points.size()];
         for (int i = 0; i < sequences.size(); i++) {
+            var sequence = sequences.get(i);
+            if (CollectionAdjoints.sequenceDepth(sequence.type()) != 1)
+                throw new IllegalArgumentException("The packed Jacobian callback requires sequences of dense tensors");
             offsets[i] = formals.size();
-            addSequenceFields(sequences.get(i), formals, steps, temporary);
+            addSequenceFields(sequence, formals, steps, temporary);
         }
         int fields = formals.size();
         for (int i = 0; i < tensors.size(); i++) {
@@ -999,8 +1016,10 @@ public final class StructuredAdjoints {
         if (!(input.type() instanceof ValueType.Sequence type))
             throw new IllegalArgumentException("Expected a dense sequence: " + input.name());
         var data = CollectionAdjoints.packSequence(input.name(), type, temporary.get());
-        var layout = CollectionAdjoints.sequenceLayout(input.name(), type,
-                List.of(temporary.get(), temporary.get(), temporary.get()));
+        int fields = CollectionAdjoints.sequenceDepth(type) + 2;
+        var names = new ArrayList<String>(fields);
+        for (int i = 0; i < fields; i++) names.add(temporary.get());
+        var layout = CollectionAdjoints.sequenceLayout(input.name(), type, names);
         steps.add(data);
         steps.add(layout);
         formals.add(data.outputs().getFirst());

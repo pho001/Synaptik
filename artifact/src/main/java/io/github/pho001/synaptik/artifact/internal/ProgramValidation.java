@@ -421,7 +421,7 @@ public final class ProgramValidation {
             require(switch (op.kind()) {
                 case VALUE_SPLIT -> !op.outputs().isEmpty();
                 case TEXT_SPLIT -> op.outputs().size() == 2;
-                case SEQUENCE_LAYOUT -> op.outputs().size() == 3;
+                case SEQUENCE_LAYOUT -> op.outputs().size() >= 3;
                 case VALUE_UNIQUE -> op.outputs().size() <= 4 && !op.outputs().isEmpty();
                 default -> op.outputs().size() == 1;
             }, "Invalid " + op.kind() + " output arity");
@@ -562,7 +562,15 @@ public final class ProgramValidation {
         }
 
         private static void sequenceAdjoint(StructuredGraph.ValueOperation op, ValueType argument, ValueType output, Scope scope) {
-            var member = tensor(element(argument));
+            var memberType = element(argument);
+            int depth = 1;
+            if (op.kind() == StructuredGraph.ValueKind.SEQUENCE_PACK || op.kind() == StructuredGraph.ValueKind.SEQUENCE_LAYOUT) {
+                while (memberType instanceof ValueType.Sequence nested) {
+                    memberType = nested.element();
+                    depth++;
+                }
+            }
+            var member = tensor(memberType);
             if (op.kind() == StructuredGraph.ValueKind.SEQUENCE_ADDRESSES
                     || op.kind() == StructuredGraph.ValueKind.SEQUENCE_UNPACK_GRADIENT)
                 require(member.dataType().isFloating() && !member.hasLogicalFormat(),
@@ -574,6 +582,7 @@ public final class ProgramValidation {
                             "SequencePack requires a rank-one output matching the sequence dtype");
                 }
                 case SEQUENCE_LAYOUT -> {
+                    require(op.outputs().size() == depth + 2, "SequenceLayout output arity differs from the sequence nesting depth");
                     for (var port : op.outputs()) {
                         var vector = tensor(port.type());
                         require(vector.hasSameElementType(INT64.descriptor()) && vector.shape().isRanked() && vector.shape().rank() == 1,

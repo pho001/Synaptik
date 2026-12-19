@@ -248,17 +248,31 @@ public final class CollectionAdjoints {
 
     /** The vector type shared by packed sequence values and flattened routed lanes. */
     public static ValueType.Tensor packedSequenceType(ValueType.Sequence type) {
+        while (type.element() instanceof ValueType.Sequence nested) type = nested;
         return vector(denseMember(type));
     }
 
-    /** Returns member lane offsets, flattened member dimensions, and member dimension offsets. */
+    /**
+     * Returns leaf lane offsets, flattened leaf dimensions, and leaf dimension offsets,
+     * followed by a child-count prefix for each enclosing sequence level, innermost first.
+     */
     public static ValueOperation sequenceLayout(String input, ValueType.Sequence type, List<String> outputs) {
-        denseMember(type);
-        require(outputs.size() == 3, "SequenceLayout needs three results");
-        var memberBoundaries = vector(INDEX);
-        return new ValueOperation(ValueKind.SEQUENCE_LAYOUT, List.of(input),
-                List.of(new Port(outputs.get(0), memberBoundaries), new Port(outputs.get(1), vector(INDEX)),
-                        new Port(outputs.get(2), memberBoundaries)), List.of(), List.of());
+        int depth = sequenceDepth(type);
+        require(depth >= 1 && outputs.size() == depth + 2, "SequenceLayout result count differs from the sequence nesting depth");
+        var boundaries = vector(INDEX);
+        var ports = new ArrayList<Port>(outputs.size());
+        for (int i = 0; i < outputs.size(); i++)
+            ports.add(new Port(outputs.get(i), i == 0 || i == 2 ? boundaries : vector(INDEX)));
+        return new ValueOperation(ValueKind.SEQUENCE_LAYOUT, List.of(input), ports, List.of(), List.of());
+    }
+
+    static int sequenceDepth(ValueType type) {
+        int depth = 0;
+        while (type instanceof ValueType.Sequence sequence) {
+            depth++;
+            type = sequence.element();
+        }
+        return type instanceof ValueType.Tensor ? depth : -1;
     }
 
     /**

@@ -30,6 +30,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.IntPredicate;
 import java.util.function.Supplier;
 
 /** Selects a pure typed result cone before unsupported value types are converted to packed fields. */
@@ -63,6 +64,16 @@ final class PackedReplaySlice {
 
     /** Keeps user formals in place; unused synthetic inputs do not need a forward publication. */
     static Optional<Block> gradient(Block prefix, int userInputs, Replay replayed, Supplier<String> temporary) {
+        return gradient(prefix, userInputs == prefix.inputs().size() ? null : index -> index < userInputs, replayed, temporary);
+    }
+
+    /** After moving fixed host operations, keep differentiated formals and only those with a live use. */
+    static Optional<Block> gradient(Block prefix, BitSet mandatory, Supplier<String> temporary) {
+        return gradient(prefix, mandatory::get, Replay.NONE, temporary);
+    }
+
+    private static Optional<Block> gradient(Block prefix, IntPredicate keep, Replay replayed,
+                                            Supplier<String> temporary) {
         var cuts = new HashSet<String>();
         for (var input : prefix.inputs())
             if (!cuts.add(input.name())) throw new IllegalArgumentException("Duplicate Gradient formal " + input.name());
@@ -74,11 +85,15 @@ final class PackedReplaySlice {
         if (closed == null || !cuts.containsAll(closed.dependencies()) || StructuredOps.hasRandomUpdates(closed.block()))
             return Optional.empty();
         var block = closed.block();
-        if (userInputs == block.inputs().size()) return Optional.of(block);
-        var inputs = new ArrayList<>(block.inputs().subList(0, userInputs));
-        for (var port : block.inputs().subList(userInputs, block.inputs().size()))
-            if (closed.dependencies().contains(port.name())) inputs.add(port);
-        return Optional.of(new Block(inputs, block.steps(), block.outputs()));
+        if (keep == null) return Optional.of(block);
+        ArrayList<Port> retained = null;
+        for (int i = 0; i < block.inputs().size(); i++) {
+            var port = block.inputs().get(i);
+            if (keep.test(i) || closed.dependencies().contains(port.name())) {
+                if (retained != null) retained.add(port);
+            } else if (retained == null) retained = new ArrayList<>(block.inputs().subList(0, i));
+        }
+        return Optional.of(retained == null ? block : new Block(retained, block.steps(), block.outputs()));
     }
 
     private static Optional<Kernel> projectKernel(Kernel kernel, BitSet used, Set<String> cuts) {

@@ -450,6 +450,10 @@ final class OnnxStructuredExport {
     private void emitOperation(GraphProto.Builder graph, ValueOperation step, Map<String, String> names,
                                Map<String, ValueType> types, List<String> output) {
         var input = step.inputs().stream().map(names::get).toList();
+        if ((step.kind() == ValueKind.SEQUENCE_PACK || step.kind() == ValueKind.SEQUENCE_LAYOUT)
+                && types.get(step.inputs().getFirst()) instanceof ValueType.Sequence sequence
+                && sequence.element() instanceof ValueType.Sequence)
+            throw new IllegalArgumentException("ONNX sequence layout cannot represent a sequence of sequences: " + step.inputs().getFirst());
         if (!input.isEmpty() && types.get(step.inputs().getFirst()) instanceof ValueType.Sequence sequence
                 && historicalSequence(sequence)) {
             var fragment = switch (step.kind()) {
