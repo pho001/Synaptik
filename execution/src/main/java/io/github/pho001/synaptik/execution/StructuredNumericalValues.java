@@ -216,37 +216,20 @@ final class StructuredNumericalValues {
     }
 
     static Value concat(List<Value> inputs, long axis, boolean newAxis) {
-        require(!inputs.isEmpty(), "Concatenation requires at least one input");
-        var first = inputs.getFirst();
-        var sample = shape(first);
-        int rank = sample.rank();
-        int joined = axis(axis, rank + (newAxis ? 1 : 0), "Concat");
-        var dims = new long[rank + (newAxis ? 1 : 0)];
-        for (int i = 0; i < rank; i++) {
-            if (newAxis) dims[i < joined ? i : i + 1] = extent(sample, i);
-            else if (i != joined) dims[i] = extent(sample, i);
-        }
-        if (newAxis) dims[joined] = inputs.size();
-        for (var value : inputs) {
-            sameElement(first, value, "Concat");
-            var current = shape(value);
-            require(current.rank() == rank, "Concat ranks differ");
-            for (int i = 0; i < rank; i++) {
-                long size = extent(current, i);
-                if (!newAxis && i == joined) dims[joined] = Math.addExact(dims[joined], size);
-                else require(size == extent(sample, i), "Concat non-joined dimensions differ");
-            }
-        }
-        var target = Shape.of(dims);
-        if (inputs.size() == 1) return view(first, target);
-        var result = new Remap(first, target);
+        var geometry = SequenceGeometry.concatenate(inputs, axis, newAxis, "Concat", (first, member) -> {
+            sameElement(first, member, "Concat");
+            return shape(member);
+        });
+        var first = geometry.first();
+        if (inputs.size() == 1) return view(first, geometry.shape());
+        var result = new Remap(first, geometry.shape());
         if (result.count != 0) {
-            int inner = Math.toIntExact(product(dims, joined + 1, dims.length));
-            int row = Math.toIntExact(inner * dims[joined]);
+            int inner = geometry.innerElements();
+            int row = geometry.rowWidth(inner);
             int outer = result.count / row;
             int offset = 0;
             for (var input : inputs) {
-                int width = newAxis ? inner : Math.toIntExact(inner * extent(shape(input), joined));
+                int width = geometry.memberWidth(inner, shape(input));
                 if (width != 0) for (int x = 0; x < outer; x++) {
                     result.copy(input, x * width, x * row + offset, width);
                 }
@@ -257,48 +240,21 @@ final class StructuredNumericalValues {
     }
 
     static SequenceValue split(Value input, HostValue split, int axis, boolean keepdims, ValueType element) {
-        var dims = shape(input).toLongArray();
-        int along = axis(axis, dims.length, "SplitToSequence");
-        long extent = dims[along];
-        long uniform = 1;
-        Integers sizes = null;
-        if (split != null) {
-            var specified = integers(split, false, "SplitToSequence split sizes");
-            switch (specified.shape.rank()) {
-                case 0 -> uniform = specified.at(0);
-                case 1 -> sizes = specified;
-                default -> throw new IllegalArgumentException("SplitToSequence split sizes must be scalar or rank one");
-            }
-        }
-        int count;
-        if (sizes == null) {
-            require(uniform > 0, "SplitToSequence scalar split must be positive");
-            count = Math.toIntExact(extent / uniform + (extent % uniform == 0 ? 0 : 1));
-        } else {
-            count = Math.toIntExact(sizes.shape.elementCount());
-            long remaining = extent;
-            for (int i = 0; i < count; i++) {
-                long size = sizes.at(i);
-                require(size >= 0 && size <= remaining, "SplitToSequence split sizes must sum to the axis extent");
-                remaining -= size;
-            }
-            require(remaining == 0, "SplitToSequence split sizes must sum to the axis extent");
-        }
+        var shape = shape(input);
+        var geometry = SequenceGeometry.split(shape, split, axis, keepdims);
+        int count = geometry.count();
         if (count == 0) return SequenceValue.of(element, List.of());
-        boolean squeeze = split == null && !keepdims;
-        if (count == 1) return SequenceValue.of(element, List.of(squeeze ? squeeze(input, new long[]{along}) : input));
-        var chunk = new long[dims.length - (squeeze ? 1 : 0)];
-        System.arraycopy(dims, 0, chunk, 0, along);
-        System.arraycopy(dims, along + 1, chunk, along + (squeeze ? 0 : 1), dims.length - along - 1);
-        boolean empty = shape(input).elementCount() == 0;
-        int inner = empty ? 0 : Math.toIntExact(product(dims, along + 1, dims.length));
-        int row = Math.toIntExact(inner * extent);
+        if (count == 1) {
+            var target = geometry.chunkShape(geometry.extent());
+            return SequenceValue.of(element, List.of(target == shape ? input : view(input, target)));
+        }
+        int inner = shape.elementCount() == 0 ? 0 : geometry.innerElements();
+        int row = geometry.rowWidth(inner);
         long offset = 0;
         var values = new ArrayList<Value>(count);
         for (int i = 0; i < count; i++) {
-            long size = sizes == null ? Math.min(uniform, extent - offset) : sizes.at(i);
-            if (!squeeze) chunk[along] = size;
-            var result = new Remap(input, Shape.of(chunk));
+            long size = geometry.size(i, offset);
+            var result = new Remap(input, geometry.chunkShape(size));
             if (result.count != 0) {
                 int width = Math.toIntExact(inner * size);
                 int start = Math.toIntExact(inner * offset);

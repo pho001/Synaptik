@@ -4,11 +4,11 @@ import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 
 import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
+import java.util.List;
 
 /** Dense host operations at the structured boundary; lane bytes are copied without conversion. */
 final class StructuredTensors {
@@ -54,7 +54,7 @@ final class StructuredTensors {
         return integerAt(actual.data(), integerKind(actual, operation), 0);
     }
 
-    private static DataType integerKind(HostValue tensor, String operation) {
+    static DataType integerKind(HostValue tensor, String operation) {
         var descriptor = tensor.descriptor();
         var kind = descriptor.dataType();
         if (descriptor.hasLogicalFormat() || kind != DataType.INT32 && kind != DataType.INT64) {
@@ -63,50 +63,32 @@ final class StructuredTensors {
         return kind;
     }
 
-    private static long integerAt(MemorySegment data, DataType kind, int index) {
+    static long integerAt(MemorySegment data, DataType kind, int index) {
         return kind == DataType.INT32 ? data.getAtIndex(ValueLayout.JAVA_INT_UNALIGNED, index)
                 : data.getAtIndex(ValueLayout.JAVA_LONG_UNALIGNED, index);
     }
 
     static HostValue concatenate(SequenceValue source, int axis, boolean newAxis) {
-        if (source.size() == 0) throw new IllegalArgumentException("ConcatFromSequence requires a nonempty sequence");
         var elements = source.elements();
-        var first = tensor(elements.getFirst(), "ConcatFromSequence");
-        var descriptor = first.descriptor();
-        long[] shape = descriptor.shape().toLongArray();
-        axis = axis(axis, shape.length + (newAxis ? 1 : 0), "ConcatFromSequence");
-        long[] result;
-        if (newAxis) {
-            result = new long[shape.length + 1];
-            System.arraycopy(shape, 0, result, 0, axis);
-            System.arraycopy(shape, axis, result, axis + 1, shape.length - axis);
-            result[axis] = source.size();
-        } else {
-            result = shape.clone();
-            result[axis] = 0;
-        }
-        for (var element : elements) {
-            var current = tensor(element, "ConcatFromSequence").descriptor();
-            if (!current.hasSameElementType(descriptor) || current.shape().rank() != shape.length) {
-                throw new IllegalArgumentException("ConcatFromSequence element dtypes and ranks must agree");
+        var geometry = SequenceGeometry.concatenate(elements, axis, newAxis, "ConcatFromSequence", (first, member) -> {
+            var descriptor = tensor(member, "ConcatFromSequence").descriptor();
+            if (!descriptor.hasSameElementType(((HostValue) first).descriptor())) {
+                throw new IllegalArgumentException("ConcatFromSequence element dtypes must agree");
             }
-            for (int i = 0; i < shape.length; i++) {
-                long size = extent(current.shape(), i);
-                if (!newAxis && i == axis) result[axis] = Math.addExact(result[axis], size);
-                else if (shape[i] != size) throw new IllegalArgumentException("ConcatFromSequence element shapes differ");
-            }
-        }
-        var output = descriptor.withShape(Shape.of(result));
-        if (source.size() == 1) return first.reshape(output.shape());
+            return descriptor.shape();
+        });
+        var first = (HostValue) geometry.first();
+        if (source.size() == 1) return first.reshape(geometry.shape());
+        var output = first.descriptor().withShape(geometry.shape());
         var bytes = new byte[HostValue.byteLength(output)];
         if (bytes.length > 0) {
-            int inner = blockBytes(output, axis);
-            int row = Math.toIntExact(inner * result[axis]);
+            int inner = Math.multiplyExact(geometry.innerElements(), output.dataType().bitWidth() / Byte.SIZE);
+            int row = geometry.rowWidth(inner);
             int rows = bytes.length / row;
             int offset = 0;
             for (var element : elements) {
                 var tensor = (HostValue) element;
-                int width = newAxis ? inner : Math.toIntExact(inner * extent(tensor.descriptor().shape(), axis));
+                int width = geometry.memberWidth(inner, tensor.descriptor().shape());
                 if (width > 0) {
                     if (rows == 1) tensor.copyBytes(0, bytes, offset, width);
                     else for (int i = 0; i < rows; i++) tensor.copyBytes(i * width, bytes, i * row + offset, width);
@@ -119,57 +101,19 @@ final class StructuredTensors {
 
     static SequenceValue split(HostValue input, HostValue split, int axis, boolean keepdims, ValueType element) {
         var descriptor = input.descriptor();
-        var shape = descriptor.shape().toLongArray();
-        axis = axis(axis, shape.length, "SplitToSequence");
-        long extent = shape[axis];
-        long uniform = 1;
-        int count;
-        DataType kind = null;
-        MemorySegment lengths = null;
-        boolean specified = split != null;
-        if (specified) {
-            kind = integerKind(split, "SplitToSequence split input");
-            var splitShape = split.descriptor().shape();
-            var data = split.data();
-            switch (splitShape.rank()) {
-                case 0 -> uniform = integerAt(data, kind, 0);
-                case 1 -> lengths = data;
-                default -> throw new IllegalArgumentException("SplitToSequence split input must be scalar or rank one");
-            }
-        }
-        if (lengths == null) {
-            if (uniform <= 0) throw new IllegalArgumentException("SplitToSequence scalar split must be positive");
-            count = Math.toIntExact(extent / uniform + (extent % uniform == 0 ? 0 : 1));
-        } else {
-            count = Math.toIntExact(split.descriptor().shape().elementCount());
-            long remaining = extent;
-            for (int i = 0; i < count; i++) {
-                long size = integerAt(lengths, kind, i);
-                if (size < 0 || size > remaining) {
-                    throw new IllegalArgumentException("SplitToSequence chunk lengths must be nonnegative and sum to the axis extent");
-                }
-                remaining -= size;
-            }
-            if (remaining != 0) throw new IllegalArgumentException("SplitToSequence chunk lengths do not sum to the axis extent");
-        }
-        if (count == 0) return SequenceValue.of(element, java.util.List.of());
-        boolean squeeze = !specified && !keepdims;
-        long[] chunkShape;
-        if (squeeze) {
-            chunkShape = new long[shape.length - 1];
-            System.arraycopy(shape, 0, chunkShape, 0, axis);
-            System.arraycopy(shape, axis + 1, chunkShape, axis, shape.length - axis - 1);
-        } else chunkShape = shape.clone();
-        if (count == 1) return SequenceValue.of(element, java.util.List.of(squeeze ? input.reshape(Shape.of(chunkShape)) : input));
+        var geometry = SequenceGeometry.split(descriptor.shape(), split, axis, keepdims);
+        int count = geometry.count();
+        if (count == 0) return SequenceValue.of(element, List.of());
+        if (count == 1) return SequenceValue.of(element, List.of(input.reshape(geometry.chunkShape(geometry.extent()))));
         var values = new ArrayList<HostValue>(count);
         int inputSize = HostValue.byteLength(descriptor);
-        int inner = inputSize == 0 ? 0 : blockBytes(descriptor, axis);
-        int row = Math.toIntExact(inner * extent);
+        int inner = inputSize == 0 ? 0
+                : Math.multiplyExact(geometry.innerElements(), descriptor.dataType().bitWidth() / Byte.SIZE);
+        int row = geometry.rowWidth(inner);
         long offset = 0;
         for (int i = 0; i < count; i++) {
-            long size = lengths == null ? Math.min(uniform, extent - offset) : integerAt(lengths, kind, i);
-            if (!squeeze) chunkShape[axis] = size;
-            var chunk = descriptor.withShape(Shape.of(chunkShape));
+            long size = geometry.size(i, offset);
+            var chunk = descriptor.withShape(geometry.chunkShape(size));
             var bytes = new byte[HostValue.byteLength(chunk)];
             if (bytes.length > 0) {
                 int width = Math.toIntExact(inner * size);
@@ -183,19 +127,4 @@ final class StructuredTensors {
         }
         return SequenceValue.of(element, values);
     }
-
-    private static int axis(int axis, int rank, String operation) {
-        int resolved = axis < 0 ? axis + rank : axis;
-        if (resolved < 0 || resolved >= rank) throw new IllegalArgumentException(operation + " axis outside rank " + rank + ": " + axis);
-        return resolved;
-    }
-
-    private static int blockBytes(TensorDescriptor descriptor, int axis) {
-        int result = descriptor.dataType().bitWidth() / Byte.SIZE;
-        var shape = descriptor.shape();
-        for (int i = axis + 1; i < shape.rank(); i++) result = Math.toIntExact(result * extent(shape, i));
-        return result;
-    }
-
-    private static long extent(Shape shape, int axis) { return ((StaticDimension) shape.dimension(axis)).size(); }
 }
