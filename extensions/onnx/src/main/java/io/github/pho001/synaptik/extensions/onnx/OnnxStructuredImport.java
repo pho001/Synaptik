@@ -427,16 +427,17 @@ final class OnnxStructuredImport {
 
     private record DenseCapture(Region scope, Map<String, Tensor> expressions, boolean unpinned) {}
 
-    private record MaskPlan(Step forward, Function<Set<String>, ? extends Step> retain) {
+    private record MaskPlan(Step forward, Function<Set<String>, ? extends Step> retain,
+                            Function<Step, List<Step>> initializers) {
         static MaskPlan record(Step step, Function<String, ValueType> enclosingType, Supplier<String> names) {
             return switch (MaskObservation.operation(step)) {
                 case Loop loop -> {
                     var masks = StructuredAdjoints.recordLoopMasks(loop, enclosingType, names);
-                    yield new MaskPlan(masks.forward(), masks::retaining);
+                    yield new MaskPlan(masks.forward(), masks::retaining, selected -> masks.initializers((Loop) selected));
                 }
                 case Scan scan -> {
                     var masks = StructuredAdjoints.recordScanMasks(scan, enclosingType, names);
-                    yield new MaskPlan(masks.forward(), masks::retaining);
+                    yield new MaskPlan(masks.forward(), masks::retaining, _ -> List.of());
                 }
                 default -> throw new AssertionError(step);
             };
@@ -1931,16 +1932,22 @@ final class OnnxStructuredImport {
             }
             List<Step> observed = forward;
             var additions = new LinkedHashMap<Integer, MaskObservation>();
+            int copied = 0;
             for (int i = 0; i < forward.size(); i++) {
                 var candidate = candidates.get(forward.get(i));
                 if (candidate == null) continue;
                 var masks = candidate.masks() == null
                         ? MaskPlan.record(candidate.original(), region.values::get, region::freshGradientValue) : candidate.masks();
                 if (masks.forward() == MaskObservation.operation(candidate.published())) continue;
-                if (observed == forward) observed = new ArrayList<>(forward);
-                observed.set(i, candidate.atSite(masks.forward()));
+                if (observed == forward) observed = new ArrayList<>(forward.size());
+                observed.addAll(forward.subList(copied, i));
+                for (var init : masks.initializers().apply(masks.forward()))
+                    if (!region.values.containsKey(init.outputs().getFirst().name())) observed.add(init);
+                observed.add(candidate.atSite(masks.forward()));
+                copied = i + 1;
                 additions.put(i, new MaskObservation(candidate.original(), masks, candidate.published()));
             }
+            if (observed != forward) observed.addAll(forward.subList(copied, forward.size()));
             if (!sampleCuts.isEmpty()) {
                 cuts = new ArrayList<>(cuts);
                 cuts.addAll(sampleCuts);
@@ -1953,17 +1960,24 @@ final class OnnxStructuredImport {
             if (!additions.isEmpty()) {
                 var used = new HashSet<String>();
                 for (var input : adjoint.orElseThrow().inputs()) used.add(input.name());
-                additions.forEach((i, candidate) -> {
-                    int originals = candidate.original().outputs().size();
+                for (var addition : additions.sequencedEntrySet().reversed()) {
+                    int i = addition.getKey();
+                    var candidate = addition.getValue();
                     var published = candidate.published().outputs();
-                    for (var port : published.subList(originals, published.size())) used.add(port.name());
-                    var retained = candidate.atSite(candidate.masks().retain().apply(used));
-                    if (retained.outputs().size() == published.size()) return;
+                    var originals = new HashSet<>(candidate.original().outputs());
+                    for (var port : published) if (!originals.contains(port)) used.add(port.name());
+                    var operation = candidate.masks().retain().apply(used);
+                    var retained = candidate.atSite(operation);
+                    if (retained.outputs().size() == published.size()) continue;
                     region.observedRegions.put(candidate.original(), new MaskObservation(candidate.original(), candidate.masks(), retained));
                     region.steps.set(i, retained);
-                    for (var port : retained.outputs().subList(originals, retained.outputs().size()))
-                        region.values.put(port.name(), port.type());
-                });
+                    for (var init : candidate.masks().initializers().apply(operation)) {
+                        var port = init.outputs().getFirst();
+                        if (region.values.putIfAbsent(port.name(), port.type()) == null) region.steps.add(i++, init);
+                    }
+                    for (var port : retained.outputs())
+                        if (!originals.contains(port)) region.values.put(port.name(), port.type());
+                }
             }
             return publishAdjoint(adjoint, region, null, null);
         }

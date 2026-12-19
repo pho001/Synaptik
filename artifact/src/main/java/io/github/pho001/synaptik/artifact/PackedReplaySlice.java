@@ -36,8 +36,19 @@ import java.util.function.Supplier;
 final class PackedReplaySlice {
     private PackedReplaySlice() {}
 
-    record Replay(Set<Kernel> kernels, Map<Scan, Integer> scanInputs) {
-        static final Replay NONE = new Replay(Set.of(), Map.of());
+    record Replay(Set<Kernel> kernels, Map<Scan, Integer> scanInputs, Map<Step, List<Port>> loopTrips) {
+        static final Replay NONE = new Replay(Set.of(), Map.of(), Map.of());
+
+        Step selectTripCount(Step fallback, Set<String> needed) {
+            var histories = loopTrips.get(fallback);
+            if (histories == null) return fallback;
+            for (var history : histories) {
+                if (!needed.contains(history.name())) continue;
+                return history == histories.getFirst() ? fallback
+                        : RecordedLoopMasks.tripCount(history, fallback.outputs().getFirst().name());
+            }
+            return fallback;
+        }
     }
 
     static Block close(Block block, Function<String, ValueType> lexicalType) {
@@ -278,7 +289,7 @@ final class PackedReplaySlice {
             }
             if (used.isEmpty()) continue;
             if (!publishesCut) {
-                steps.add(project(step, used, needed, types, replayed));
+                steps.add(project(replayed.selectTripCount(step, needed), used, needed, types, replayed));
                 continue;
             }
             var projected = withoutCutPublications(step, used, needed, types, cuts, replayed, temporary);

@@ -479,10 +479,12 @@ public final class StructuredAdjoints {
     }
 
     /**
-     * Plans private, stacked observations for supported dropout inside conditional arms or fixed-length,
-     * unbatched scans nested in a structured loop. Use {@link LoopMasks#forward()} to
-     * construct a {@link #jacobianFromLoopMasks}, then
-     * publish the observed loop or just its selected histories. An unsupported loop has no new observations.
+     * Plans private dropout observations for a structured loop. Conditional arms and
+     * fixed-length unbatched scans use stacked histories; direct masks with varying
+     * extents use sequences of exact rows. Use {@link LoopMasks#forward()} and its
+     * {@link LoopMasks#initializers(Loop) initializers} to construct a
+     * {@link #jacobianFromLoopMasks}, then publish only the needed histories.
+     * An unsupported loop has no new observations.
      *
      * @param loop forward loop to observe
      * @param temporary supplies fresh names in the enclosing scope
@@ -500,17 +502,17 @@ public final class StructuredAdjoints {
      * @return the candidate observations
      */
     public static LoopMasks recordLoopMasks(Loop loop, Function<String, ValueType> enclosingType, Supplier<String> temporary) {
-        return new LoopMasks(loop, RecordedLoopMasks.recordConditionals(loop, enclosingType, temporary));
+        return new LoopMasks(RecordedLoopMasks.recordLoop(loop, enclosingType, temporary));
     }
 
     /** Candidate observations of a typed loop; only retained histories need be published by the forward. */
     public static final class LoopMasks {
-        private final Loop original;
+        private final RecordedLoopMasks.Plan plan;
         private final Loop observed;
 
-        private LoopMasks(Loop original, Loop observed) {
-            this.original = original;
-            this.observed = observed;
+        private LoopMasks(RecordedLoopMasks.Plan plan) {
+            this.plan = plan;
+            this.observed = plan.select(_ -> true);
         }
 
         /**
@@ -522,12 +524,21 @@ public final class StructuredAdjoints {
         }
 
         /**
+         * Returns the empty sequence declarations required immediately before a selected loop.
+         * @param loop the candidate from {@link #forward()} or {@link #retaining(Set)}
+         * @return the declarations, empty when all selected histories are stacked
+         */
+        public List<Step> initializers(Loop loop) {
+            return plan.initializers(loop);
+        }
+
+        /**
          * Keeps the original outputs and only the named private histories, without changing the draws.
          * @param names requested history names from {@link #forward()}
          * @return the loop to publish at the forward site
          */
         public Loop retaining(Set<String> names) {
-            return RecordedLoopMasks.retain(original, observed, names);
+            return plan.retain(observed, names);
         }
     }
 
@@ -581,8 +592,8 @@ public final class StructuredAdjoints {
 
     /**
      * Builds a same-point Jacobian using dropout masks, branch selections or samples already
-     * published by the executed loops or scans. The fragment reads their stacked histories
-     * in the enclosing scope.
+     * published by the executed loops or scans. The fragment reads their histories in the
+     * enclosing scope, stacked or as sequences for direct Loop masks with varying extents.
      * It never reads or advances the private stream. Unsupported effects or unavailable
      * observations produce an empty result.
      */

@@ -148,6 +148,132 @@ class OnnxDropoutLoopGradientTest {
         assertTrue(failure.getMessage().contains("Private RNG"), failure::getMessage);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void variableLoopMaskRowsUseTheForwardDrawButReplacementUsesItsEntry(String backend) throws IOException {
+        var source = writeVariableSource();
+        OnnxConformance.checkPortableRoundTrip(source, source);
+        var model = loadNative(source);
+        var forwardRows = List.of(HostValue.floats(Shape.of(1, 4), 1, 2, 3, 5),
+                HostValue.floats(Shape.of(2, 2), 7, 11, 13, 17), HostValue.floats(Shape.of(0, 2)),
+                HostValue.floats(Shape.of(3, 1), 19, 23, 29));
+        var replacementRows = List.of(HostValue.floats(Shape.of(2, 1), 2, 3),
+                HostValue.floats(Shape.of(0, 3)), HostValue.floats(Shape.of(1, 3), 5, 7, 11));
+        var forwardPoint = raggedPoint(forwardRows);
+        var replacementPoint = raggedPoint(replacementRows);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(model).compileInference()) {
+            for (long[] limits : new long[][]{{0, 0}, {0, 3}, {9, 0}, {9, 3}}) {
+                var before = rng(session.snapshot(), backend);
+                var result = session.run(variableInputs(forwardPoint, replacementPoint, limits[0], limits[1]));
+                float forward = weightedKeeps(forwardRows, limits[0] == 0 ? 0 : 4, before[1]);
+                float replacement = weightedKeeps(replacementRows, (int) limits[1], before[1]);
+                assertArrayEquals(new float[]{9 * forward}, result.get(0).toFloatArray(), backend);
+                assertArrayEquals(new float[]{6 * forward}, result.get(1).toFloatArray(), backend);
+                assertArrayEquals(new float[]{14 * replacement}, result.get(2).toFloatArray(), backend);
+                assertArrayEquals(new long[]{before[0], before[1] + (limits[0] == 0 ? 0 : 11)}, rng(session.snapshot(), backend));
+            }
+            var before = rng(session.snapshot(), backend);
+            assertThrows(IllegalArgumentException.class,
+                    () -> session.run(variableInputs(forwardPoint, replacementPoint, 9, 4)));
+            assertArrayEquals(before, rng(session.snapshot(), backend), backend + " failed replacement rolls back the forward draw");
+            assertArrayEquals(new int[]{1, 2}, measureConditionalDraws(model, runtime,
+                    sample -> variableInputs(forwardPoint, replacementPoint, 9, 3L * sample)));
+        }
+    }
+
+    private static final Shape RAGGED_PAYLOAD = Shape.of(4, 4);
+    private static final Shape RAGGED_SHAPES = Shape.of(4, 2);
+
+    private record RaggedPoint(HostValue payload, HostValue shapes) {}
+
+    private static RaggedPoint raggedPoint(List<HostValue> rows) {
+        var payload = new float[16];
+        var shapes = new long[8];
+        for (int i = 0; i < 4; i++) {
+            if (i >= rows.size()) {
+                // Any missing row is intentionally malformed: five requested elements, four available.
+                shapes[2 * i] = 5;
+                shapes[2 * i + 1] = 1;
+                continue;
+            }
+            var row = rows.get(i);
+            var lanes = row.toFloatArray();
+            System.arraycopy(lanes, 0, payload, 4 * i, lanes.length);
+            var shape = row.descriptor().shape().toLongArray();
+            shapes[2 * i] = shape[0];
+            shapes[2 * i + 1] = shape[1];
+        }
+        return new RaggedPoint(HostValue.floats(RAGGED_PAYLOAD, payload), HostValue.longs(RAGGED_SHAPES, shapes));
+    }
+
+    private static List<HostValue> variableInputs(RaggedPoint forward, RaggedPoint replacement, long steps, long pointSteps) {
+        return List.of(HostValue.floats(SCALAR, 3), HostValue.longs(SCALAR, steps), forward.payload(), forward.shapes(),
+                HostValue.floats(SCALAR, 7), HostValue.longs(SCALAR, pointSteps), replacement.payload(), replacement.shapes());
+    }
+
+    private static float weightedKeeps(List<HostValue> rows, int steps, long cursor) {
+        float total = 0;
+        for (int i = 0; i < steps; i++) for (float value : rows.get(i).toFloatArray())
+            if (splitmix(SEED, cursor++) < 0) total += 2 * value;
+        return total;
+    }
+
+    private Path writeVariableSource() throws IOException {
+        var scalar = FLOAT.descriptor(SCALAR);
+        var index = INT.descriptor(SCALAR);
+        var condition = BOOL.descriptor(SCALAR);
+        var sums = new ValueType.Sequence(new ValueType.Tensor(scalar));
+        var body = GraphProto.newBuilder().setName("ragged_dropout_body")
+                .addInput(valueInfo("i", index))
+                .addInput(valueInfo("active", condition))
+                .addInput(OnnxValueTypes.port("history", sums))
+                .addNode(node("Gather", "row_payload", "payload", "i"))
+                .addNode(node("Gather", "row_shape", "shapes", "i"))
+                .addNode(node("ReduceProd", "row_size", "row_shape"))
+                .addNode(node("Slice", "row_flat", "row_payload", "start", "row_size"))
+                .addNode(node("Reshape", "row", "row_flat", "row_shape").addAttribute(integer("allowzero", 1)))
+                .addNode(node("Mul", "weighted", "row", "scale"))
+                .addNode(node("Dropout", "drawn", "weighted", "", "enter").addAttribute(integer("seed", SEED)))
+                .addNode(node("ReduceSum", "sum", "drawn").addAttribute(integer("keepdims", 0)))
+                .addNode(node("SequenceInsert", "next", "history", "sum"))
+                .addNode(node("Less", "again", "i", "last"))
+                .addOutput(valueInfo("again", condition)).addOutput(OnnxValueTypes.port("next", sums));
+        var graph = GraphProto.newBuilder().setName("ragged_dropout_gradient")
+                .addInput(valueInfo("x", scalar)).addInput(valueInfo("steps", index))
+                .addInput(valueInfo("payload", FLOAT.descriptor(RAGGED_PAYLOAD))).addInput(valueInfo("shapes", INT.descriptor(RAGGED_SHAPES)))
+                .addInput(valueInfo("point", scalar)).addInput(valueInfo("point_steps", index))
+                .addInput(valueInfo("point_payload", FLOAT.descriptor(RAGGED_PAYLOAD)))
+                .addInput(valueInfo("point_shapes", INT.descriptor(RAGGED_SHAPES)))
+                .addInitializer(tensor("enter", BOOL, SCALAR).addInt32Data(1))
+                .addInitializer(tensor("zero", FLOAT, SCALAR).addFloatData(0))
+                .addInitializer(tensor("start", INT, Shape.of(1)).addInt64Data(0))
+                .addInitializer(tensor("last", INT, SCALAR).addInt64Data(3))
+                .addNode(node("Mul", "scale", "x", "x"))
+                .addNode(node("SequenceConstruct", "initial", "zero"))
+                .addNode(node("Loop", "sums", "steps", "enter", "initial").addAttribute(branch("body", body)))
+                .addNode(node("ConcatFromSequence", "flat", "sums")
+                        .addAttribute(integer("axis", 0)).addAttribute(integer("new_axis", 1)))
+                .addNode(node("ReduceSum", "loss", "flat").addAttribute(integer("keepdims", 0)))
+                .addNode(variableGradient("dx", "x", "steps", "payload", "shapes"))
+                .addNode(variableGradient("point_dx", "point", "point_steps", "point_payload", "point_shapes"))
+                .addOutput(valueInfo("loss", scalar)).addOutput(valueInfo("dx", scalar)).addOutput(valueInfo("point_dx", scalar));
+        return Files.write(directory.resolve("ragged-loop.onnx"), ModelProto.newBuilder().setIrVersion(9).setGraph(graph)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(19))
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
+    }
+
+    private static NodeProto.Builder variableGradient(String result, String point, String steps, String payload, String shapes) {
+        return node("Gradient", result, point, steps, payload, shapes).setDomain(TRAINING)
+                .addAttribute(AttributeProto.newBuilder().setName("y").setType(AttributeType.STRING)
+                        .setS(ByteString.copyFromUtf8("loss")))
+                .addAttribute(AttributeProto.newBuilder().setName("xs").setType(AttributeType.STRINGS)
+                        .addStrings(ByteString.copyFromUtf8("x")))
+                .addAttribute(AttributeProto.newBuilder().setName("zs").setType(AttributeType.STRINGS)
+                        .addStrings(ByteString.copyFromUtf8("steps")).addStrings(ByteString.copyFromUtf8("payload"))
+                        .addStrings(ByteString.copyFromUtf8("shapes")));
+    }
+
     private static List<HostValue> nestedInputs(long steps, byte... gate) {
         var inputs = new ArrayList<>(conditionalInputs(steps));
         inputs.add(HostValue.copyOf(BOOL.descriptor(Shape.of(gate.length)), gate));
@@ -330,7 +456,7 @@ class OnnxDropoutLoopGradientTest {
     /**
      * Counts native probe hits, not graph nodes or session commits. Each replay uses the same
      * entry cursor and probes just one site, so a first-error ABI cannot hide another site.
-     * Both flag patterns select at most one iteration for any site in this fixture.
+     * A site is counted when any of its iterations advances, not once per iteration.
      */
     private static final class DrawProbe {
         private int remaining;

@@ -2967,6 +2967,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredAdjoints.DenseRo
 APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredAdjoints.DenseRow#captures():java.util.List<java.lang.String> abstract public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredAdjoints.DenseRow#readState(java.util.function.Supplier<java.lang.String>):java.util.Optional<io.github.pho001.synaptik.artifact.StructuredGraph.Kernel> default public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredAdjoints.LoopMasks#forward():io.github.pho001.synaptik.artifact.StructuredGraph.Loop public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredAdjoints.LoopMasks#initializers(io.github.pho001.synaptik.artifact.StructuredGraph.Loop):java.util.List<io.github.pho001.synaptik.artifact.StructuredGraph.Step> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredAdjoints.LoopMasks#retaining(java.util.Set<java.lang.String>):io.github.pho001.synaptik.artifact.StructuredGraph.Loop public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredAdjoints.MapPoint#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.StructuredAdjoints.MapPoint#hashCode():int final public

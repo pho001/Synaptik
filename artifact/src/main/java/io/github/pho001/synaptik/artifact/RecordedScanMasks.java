@@ -48,7 +48,7 @@ final class RecordedScanMasks {
     private static Scan record(Scan scan, StaticDimension time, Function<String, ValueType> visible, Supplier<String> fresh) {
         var body = scan.body();
         int axis = scan.batched() ? 1 : 0;
-        var recorded = recordBody(body, true, scan.batched(), visible, fresh);
+        var recorded = recordBody(body, scan.batched(), visible, fresh);
         if (recorded == null || recorded.outputs().size() == body.outputs().size()) return scan;
         var outputs = new ArrayList<>(scan.outputs());
         var axes = new ArrayList<>(scan.outputAxes());
