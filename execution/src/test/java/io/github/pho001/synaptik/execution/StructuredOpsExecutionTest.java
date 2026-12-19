@@ -1373,7 +1373,9 @@ class StructuredOpsExecutionTest {
         }
     }
 
-    @Test void nestedCarryOnlyScanDoesNotUseTheExtentOfAShadowedStream() {
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void nestedCarryOnlyScanDoesNotUseTheExtentOfAShadowedStream(String backend) {
         var dynamic = type(DataType.FLOAT32, Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty())));
         var data = new Port("data", dynamic);
         var limit = new Port("steps", INDEX);
@@ -1388,14 +1390,46 @@ class StructuredOpsExecutionTest {
         var scan = StructuredOps.scan(Optional.empty(), false, List.of(carry, local.outputs().getFirst()),
                 List.of(0), List.of(false), List.of(), List.of(),
                 new Block(List.of(carry, row), List.of(draw, add), add.outputs()), List.of("result"));
-        var loop = StructuredOps.loop(Optional.of(limit), Optional.empty(), List.of(new Port("initial", FLOAT)),
+        var initial = StructuredOps.kernel(List.of(), List.of("initial"), _ -> List.of(Tensor.scalar(ScalarValue.float32(0))));
+        var loop = StructuredOps.loop(Optional.of(limit), Optional.empty(), initial.outputs(),
                 new Block(List.of(new Port("iteration", INDEX), active, carry), List.of(local, scan),
                         List.of(active, scan.outputs().getFirst())), List.of("total"));
         var fixed = type(DataType.FLOAT32, Shape.of(2));
         var index = new AtomicInteger();
-        var tape = StructuredAdjoints.recordLoopMasks(loop, name -> name.equals("stream") ? fixed : null,
-                () -> "shadow_tape_" + index.getAndIncrement());
-        assertSame(loop, tape.forward(), "the local stream has no fixed time extent");
+        java.util.function.Supplier<String> fresh = () -> "shadow_tape_" + index.getAndIncrement();
+        var tape = StructuredAdjoints.recordLoopMasks(loop, name -> name.equals("stream") ? fixed : null, fresh);
+        var forward = tape.forward();
+        var steps = new java.util.ArrayList<StructuredGraph.Step>(List.of(initial));
+        steps.addAll(tape.initializers(forward));
+        steps.add(forward);
+        var points = List.of(data, limit);
+        var total = loop.outputs().getFirst();
+        var gradient = StructuredAdjoints.jacobianFromLoopMasks(new Block(points, steps, List.of(total)), List.of(0),
+                List.of("dx"), fresh).orElseThrow();
+        steps.addAll(gradient.steps());
+        var root = new Block(points, steps, List.of(total, forward.outputs().getLast(), gradient.outputs().getFirst()));
+        var schema = new StateSchema(List.of(rng));
+        var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)),
+                StateSnapshot.of(schema, Map.of(rng.name(), HostValue.longs(Shape.of(2), 19, 0).toByteArray())));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(model).compileInference()) {
+            var values = new float[]{2, 3, 5};
+            var results = session.runValues(List.of(HostValue.floats(Shape.of(3), values), HostValue.longs(SCALAR, 1)));
+            var masks = assertInstanceOf(SequenceValue.class, results.get(1)).elements();
+            assertEquals(1, masks.size());
+            var mask = assertInstanceOf(HostValue.class, masks.getFirst());
+            assertEquals(Shape.of(3), mask.descriptor().shape());
+            var bytes = mask.toByteArray();
+            float[] expected = new float[values.length];
+            float sum = 0;
+            for (int i = 0; i < values.length; i++) if (bytes[i] != 0) {
+                expected[i] = 2;
+                sum += 2 * values[i];
+            }
+            assertArrayEquals(new float[]{sum}, assertInstanceOf(HostValue.class, results.getFirst()).toFloatArray());
+            assertArrayEquals(expected, assertInstanceOf(HostValue.class, results.getLast()).toFloatArray());
+            assertArrayEquals(new long[]{19, 3}, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
+        }
     }
 
     @ParameterizedTest

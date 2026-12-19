@@ -1,7 +1,9 @@
 package io.github.pho001.synaptik.extensions.onnx;
 
 import com.google.protobuf.ByteString;
+import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
+import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
@@ -15,7 +17,6 @@ import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -34,6 +35,7 @@ import static io.github.pho001.synaptik.extensions.onnx.OnnxStructuredGradientTe
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 class OnnxNestedScanDropoutGradientTest {
     private static final String TRAINING = "ai.onnx.preview.training";
@@ -86,8 +88,9 @@ class OnnxNestedScanDropoutGradientTest {
         }
     }
 
-    @Test
-    void carryOnlyInnerScanGetsItsFixedExtentFromACapturedModelInput() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void carryOnlyInnerScanKeepsItsActualExtent(boolean variable) throws Exception {
         var inner = GraphProto.newBuilder().setName("captured_stream").setDocString("Observe a nested carry-only Scan")
                 .addInput(valueInfo("running", FLOAT.descriptor(SCALAR))).addInput(valueInfo("row", FLOAT.descriptor(SCALAR)))
                 .addNode(dropout("kept")).addNode(node("Add", "next", "running", "kept"))
@@ -95,42 +98,60 @@ class OnnxNestedScanDropoutGradientTest {
         var outer = GraphProto.newBuilder().setName("outer_loop")
                 .addInput(valueInfo("iteration", OnnxTensor.INT64.descriptor(SCALAR)))
                 .addInput(valueInfo("continue", OnnxTensor.BOOL.descriptor(SCALAR)))
-                .addInput(valueInfo("sum", FLOAT.descriptor(SCALAR)))
-                .addNode(node("Scan", "chunk_sum", "sum", "x").addAttribute(integer("num_scan_inputs", 1))
+                .addInput(valueInfo("sum", FLOAT.descriptor(SCALAR)));
+        if (variable) outer.addInitializer(tensor("start", OnnxTensor.INT64, Shape.of(1)).addInt64Data(0))
+                .addNode(node("Unsqueeze", "end", "iteration", "start"))
+                .addNode(node("Slice", "prefix", "x", "start", "end"));
+        outer.addNode(node("Scan", "chunk_sum", "sum", variable ? "prefix" : "x").addAttribute(integer("num_scan_inputs", 1))
                         .addAttribute(AttributeProto.newBuilder().setName("body").setType(AttributeType.GRAPH).setG(inner)))
                 .addOutput(valueInfo("continue", OnnxTensor.BOOL.descriptor(SCALAR))).addOutput(valueInfo("chunk_sum", FLOAT.descriptor(SCALAR)));
-        var shape = Shape.of(3);
+        var declared = variable ? Shape.ofDimensions(OnnxValueTypes.unknown()) : Shape.of(3);
         var graph = GraphProto.newBuilder().setName("captured_scan")
-                .addInput(valueInfo("x", FLOAT.descriptor(shape))).addInput(valueInfo("ratio", FLOAT.descriptor(SCALAR)))
+                .addInput(valueInfo("x", FLOAT.descriptor(declared))).addInput(valueInfo("ratio", FLOAT.descriptor(SCALAR)))
                 .addInput(valueInfo("training", OnnxTensor.BOOL.descriptor(SCALAR)))
                 .addInput(valueInfo("steps", OnnxTensor.INT64.descriptor(SCALAR)))
                 .addInitializer(tensor("zero", FLOAT, SCALAR).addFloatData(0))
                 .addNode(node("Loop", "final_sum", "steps", "", "zero")
                         .addAttribute(AttributeProto.newBuilder().setName("body").setType(AttributeType.GRAPH).setG(outer)))
                 .addNode(gradient("final_sum"))
-                .addOutput(valueInfo("final_sum", FLOAT.descriptor(SCALAR))).addOutput(valueInfo("dx", FLOAT.descriptor(shape)));
+                .addOutput(valueInfo("final_sum", FLOAT.descriptor(SCALAR))).addOutput(valueInfo("dx", FLOAT.descriptor(declared)));
         var wire = directory.resolve("captured-scan.onnx");
         Files.write(wire, ModelProto.newBuilder().setIrVersion(9).setGraph(graph)
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(19))
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
-        var model = Onnx.read(wire);
+        OnnxConformance.checkPortableRoundTrip(wire, wire);
+        var nativeFile = directory.resolve("captured-scan.synmodel");
+        Artifacts.save(nativeFile, Onnx.read(wire));
+        var model = Artifacts.load(nativeFile);
         var steps = model.program().structuredInference().orElseThrow().root().steps();
-        var forward = steps.stream().filter(step -> step.outputs().getFirst().name().equals("final_sum")).findFirst().orElseThrow();
+        var operation = steps.stream().filter(step -> step.outputs().getFirst().name().equals("final_sum")).findFirst().orElseThrow();
+        var forward = operation instanceof StructuredGraph.Annotated annotated ? annotated.operation() : operation;
         assertEquals(2, forward.outputs().size(), "the carry-only loop needs a private history, not a local stochastic replay");
+        var history = forward.outputs().getLast().type();
+        if (variable) assertInstanceOf(ValueType.Sequence.class, history);
+        else {
+            var stacked = assertInstanceOf(ValueType.Tensor.class, history).descriptor().shape();
+            assertEquals(2, stacked.rank());
+            assertEquals(new StaticDimension(3), stacked.dimension(1), "the captured fixed extent must keep the inner history rectangular");
+        }
+        var derivative = steps.stream().filter(StructuredGraph.Kernel.class::isInstance).map(StructuredGraph.Kernel.class::cast)
+                .filter(kernel -> kernel.outputs().stream().anyMatch(port -> port.name().equals("dx"))).findFirst().orElseThrow();
+        assertFalse(derivative.graph().schema().entries().stream().anyMatch(entry -> entry.role() == StateRole.RNG));
         var rng = model.state().schema().entries().stream().filter(entry -> entry.role() == StateRole.RNG).findFirst().orElseThrow();
         var data = new float[]{2, 3, 5};
+        int limit = variable ? 4 : 2;
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
                 var session = Execution.on(runtime).load(model).compileInference()) {
             var cursor = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             var expected = new float[data.length];
             float sum = 0;
-            for (int step = 0; step < 2; step++) for (int i = 0; i < data.length; i++) {
+            for (int step = 0; step < limit; step++) for (int i = 0; i < (variable ? step : data.length); i++) {
                 if (splitmix(SEED, cursor[1]++) >= 0) continue;
                 expected[i] += 2;
                 sum += 2 * data[i];
             }
-            var results = session.run(List.of(HostValue.floats(shape, data), HostValue.floats(SCALAR, .5f),
-                    HostValue.copyOf(OnnxTensor.BOOL.descriptor(SCALAR), new byte[]{1}), HostValue.longs(SCALAR, 2)));
+            var results = session.run(List.of(HostValue.floats(Shape.of(data.length), data), HostValue.floats(SCALAR, .5f),
+                    HostValue.copyOf(OnnxTensor.BOOL.descriptor(SCALAR), new byte[]{1}), HostValue.longs(SCALAR, limit)));
             assertArrayEquals(new float[]{sum}, results.getFirst().toFloatArray(), backend);
             assertArrayEquals(expected, results.getLast().toFloatArray(), backend);
             assertArrayEquals(cursor, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED), backend);

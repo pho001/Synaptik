@@ -236,7 +236,7 @@ final class RecordedLoopMasks {
                         recorded = record(branch, predicate, directMasks, batched, visible, fresh);
                         observations.add(predicate);
                     }
-                    case Scan scan when !batched -> recorded = RecordedScanMasks.recordNested(scan, visible, fresh);
+                    case Scan scan when !batched -> recorded = RecordedScanMasks.recordNested(scan, directMasks == DirectMasks.RAGGED, visible, fresh);
                     case Loop loop when !batched -> recorded = recordNested(loop, directMasks, visible, fresh);
                     case Kernel kernel -> recorded = record(kernel, directMasks, fresh);
                     default -> { return null; }
@@ -859,7 +859,7 @@ final class RecordedLoopMasks {
         return first;
     }
 
-    private static boolean matchingRows(Port history, TensorDescriptor member, int axes) {
+    static boolean matchingRows(Port history, TensorDescriptor member, int axes) {
         return history.type() instanceof ValueType.Sequence
                 ? axes == 1 && exactSequenceRows(history, member) : exactRows(history, member, axes);
     }

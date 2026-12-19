@@ -20,6 +20,7 @@ import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.exactRows;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.freezeBody;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.freshNames;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.localNames;
+import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.matchingRows;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.recordBody;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.retainBody;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.stackable;
@@ -35,12 +36,11 @@ final class RecordedScanMasks {
         return record(scan, null, enclosing, freshNames(localNames(body), names));
     }
 
-    static Scan recordNested(Scan scan, Function<String, ValueType> visible, Supplier<String> fresh) {
+    static Scan recordNested(Scan scan, boolean raggedParent, Function<String, ValueType> visible, Supplier<String> fresh) {
         if (scan.batched() || scan.lengths().isPresent()) return null;
-        // The enclosing recurrence stacks these whole streams. Without a fixed
-        // inner extent, their shapes could differ at each enclosing iteration.
         var time = fixedTime(scan, visible);
-        if (time == null) return null;
+        // Only a sequence tape can hold whole Scan streams of different lengths.
+        if (time == null && !raggedParent) return null;
         var observed = record(scan, time, visible, fresh);
         return observed == scan ? null : observed;
     }
@@ -120,9 +120,9 @@ final class RecordedScanMasks {
     static Scan freezeNested(Scan scan, Map<String, Port> enclosing, PackedReplaySlice.Replay replay,
                              RecordedLoopMasks.Rows parent, List<Step> parentSteps, Supplier<String> names) {
         return freeze(scan, replay, history -> {
-            var stacked = enclosing.get(history.name());
-            return stacked != null && stackable(history)
-                    && exactRows(stacked, ((ValueType.Tensor) history.type()).descriptor(), parent.axes());
+            var stream = enclosing.get(history.name());
+            return stream != null && history.type() instanceof ValueType.Tensor tensor
+                    && matchingRows(stream, tensor.descriptor(), parent.axes());
         }, history -> parent.read(enclosing.get(history.name()), ((ValueType.Tensor) history.type()).descriptor(), parentSteps),
                 false, names);
     }
