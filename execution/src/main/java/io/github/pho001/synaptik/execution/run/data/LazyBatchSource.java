@@ -10,7 +10,6 @@ import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -29,7 +28,6 @@ import java.util.concurrent.CancellationException;
  */
 public final class LazyBatchSource implements BatchSource {
     private static final String KIND = "synaptik.lazy-samples.v1.splitmix64.v1.samplecontext.v1";
-    private static final int PAYLOAD_VERSION = 1;
     private final List<TensorDescriptor> descriptors;
     private final String identity;
     private final Pending[] pending;
@@ -152,9 +150,8 @@ public final class LazyBatchSource implements BatchSource {
     @Override public BatchSourceState snapshot() {
         ensureOpen();
         var state = sampler.snapshot();
-        byte[] payload = ByteBuffer.allocate(13).putInt(PAYLOAD_VERSION).putLong(state.seed())
-                .put((byte) (state.shuffled() ? 1 : 0)).array();
-        return new BatchSourceState(KIND, identity, state.epoch(), state.position(), payload);
+        return new BatchSourceState(KIND, identity, state.epoch(), state.position(),
+                SamplerStateCodec.encode(state.seed(), state.shuffled()));
     }
 
     /** {@inheritDoc} */
@@ -172,15 +169,8 @@ public final class LazyBatchSource implements BatchSource {
         if (!KIND.equals(state.kind()) || !identity.equals(state.identity())) {
             throw new IllegalArgumentException("Source provider, dataset or batching plan differs");
         }
-        byte[] payload = state.payload();
-        if (payload.length != 13) throw new IllegalArgumentException("Invalid lazy source state size");
-        var input = ByteBuffer.wrap(payload);
-        if (input.getInt() != PAYLOAD_VERSION) throw new IllegalArgumentException("Unsupported lazy source version");
-        long seed = input.getLong();
-        int shuffled = input.get() & 0xff;
-        if (shuffled > 1) throw new IllegalArgumentException("Noncanonical shuffle flag");
         // Validate and allocate the complete replacement before touching the live queue or cache.
-        return candidate(new BatchSampler.State(seed, shuffled == 1, state.epoch(), state.position()));
+        return candidate(SamplerStateCodec.decode(state));
     }
 
     private BatchSampler candidate(BatchSampler.State state) {

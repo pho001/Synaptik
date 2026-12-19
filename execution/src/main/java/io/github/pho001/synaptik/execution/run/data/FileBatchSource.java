@@ -8,7 +8,6 @@ import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import java.io.DataInputStream;
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
@@ -28,7 +27,6 @@ import java.util.Objects;
 public final class FileBatchSource implements BatchSource {
     private static final String KIND = "synaptik.fixed-batches.v1.splitmix64.v1";
     private static final String VARIABLE_KIND = "synaptik.variable-batches.v2.splitmix64.v1";
-    private static final int SAMPLER_VERSION = 1;
     private final FileChannel channel;
     private final BatchFiles.Metadata metadata;
     private final BatchFileLimits limits;
@@ -172,9 +170,7 @@ public final class FileBatchSource implements BatchSource {
      */
     @Override public BatchSourceState snapshot() {
         ensureOpen();
-        byte[] payload = ByteBuffer.allocate(13).putInt(SAMPLER_VERSION).putLong(seed)
-                .put((byte) (shuffle ? 1 : 0)).array();
-        return new BatchSourceState(kind(), metadata.identity, epoch, position, payload);
+        return new BatchSourceState(kind(), metadata.identity, epoch, position, SamplerStateCodec.encode(seed, shuffle));
     }
 
     /** {@inheritDoc} */
@@ -185,14 +181,8 @@ public final class FileBatchSource implements BatchSource {
             throw new IllegalArgumentException("Source state provider or dataset identity differs");
         }
         if (state.position() > metadata.count) throw new IllegalArgumentException("Source cursor exceeds epoch");
-        byte[] payload = state.payload();
-        if (payload.length != 13) throw new IllegalArgumentException("Invalid sampler state size");
-        ByteBuffer sampler = ByteBuffer.wrap(payload);
-        if (sampler.getInt() != SAMPLER_VERSION) throw new IllegalArgumentException("Unsupported sampler version");
-        long savedSeed = sampler.getLong();
-        int savedShuffle = sampler.get() & 0xff;
-        if (savedShuffle > 1) throw new IllegalArgumentException("Noncanonical sampler shuffle flag");
-        int[] savedPermutation = permutation(savedSeed, savedShuffle == 1, state.epoch());
+        var saved = SamplerStateCodec.decode(state);
+        int[] savedPermutation = permutation(saved.seed(), saved.shuffled(), saved.epoch());
         // Reverify the borrowed file before admitting a restored cursor, not merely its pathname.
         try {
             BatchFiles.Metadata verified = BatchFiles.scan(channel, limits);
@@ -201,10 +191,10 @@ public final class FileBatchSource implements BatchSource {
             throw new IllegalArgumentException("Cannot verify restored dataset", failure);
         }
         return () -> {
-            seed = savedSeed;
-            shuffle = savedShuffle == 1;
-            epoch = state.epoch();
-            position = (int) state.position();
+            seed = saved.seed();
+            shuffle = saved.shuffled();
+            epoch = saved.epoch();
+            position = (int) saved.position();
             permutation = savedPermutation;
             current = null;
         };

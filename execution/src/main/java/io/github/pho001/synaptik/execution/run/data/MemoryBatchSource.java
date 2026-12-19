@@ -6,7 +6,6 @@ import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -20,7 +19,6 @@ import java.util.Objects;
  */
 public final class MemoryBatchSource implements BatchSource {
     private static final String KIND = "synaptik.memory-samples.v1.splitmix64.v1";
-    private static final int SAMPLER_VERSION = 1;
     private final List<TensorDescriptor> descriptors;
     private final String identity;
     private final HostValue[] scratch;
@@ -122,9 +120,8 @@ public final class MemoryBatchSource implements BatchSource {
     @Override public BatchSourceState snapshot() {
         ensureOpen();
         var state = sampler.snapshot();
-        byte[] payload = ByteBuffer.allocate(13).putInt(SAMPLER_VERSION).putLong(state.seed())
-                .put((byte) (state.shuffled() ? 1 : 0)).array();
-        return new BatchSourceState(KIND, identity, state.epoch(), state.position(), payload);
+        return new BatchSourceState(KIND, identity, state.epoch(), state.position(),
+                SamplerStateCodec.encode(state.seed(), state.shuffled()));
     }
 
     /** {@inheritDoc} */
@@ -142,15 +139,9 @@ public final class MemoryBatchSource implements BatchSource {
         if (!KIND.equals(state.kind()) || !identity.equals(state.identity())) {
             throw new IllegalArgumentException("Source provider, sample content or batching plan differs");
         }
-        byte[] payload = state.payload();
-        if (payload.length != 13) throw new IllegalArgumentException("Invalid sampler state size");
-        var input = ByteBuffer.wrap(payload);
-        if (input.getInt() != SAMPLER_VERSION) throw new IllegalArgumentException("Unsupported sampler version");
-        long seed = input.getLong();
-        int shuffled = input.get() & 0xff;
-        if (shuffled > 1) throw new IllegalArgumentException("Noncanonical shuffle flag");
+        var saved = SamplerStateCodec.decode(state);
         var candidate = new BatchSampler(sampler.sampleCount(), sampler.batchSize(), sampler.lastBatch(), 0, false);
-        candidate.restore(new BatchSampler.State(seed, shuffled == 1, state.epoch(), state.position()));
+        candidate.restore(saved);
         return candidate;
     }
 

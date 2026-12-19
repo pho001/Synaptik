@@ -1,9 +1,11 @@
 package io.github.pho001.synaptik.execution.run.data;
 
+import io.github.pho001.synaptik.data.Dataset;
 import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.*;
+import io.github.pho001.synaptik.execution.run.internal.BucketCursor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -45,17 +47,80 @@ class BucketBatchSourceTest {
         }
     }
 
-    @Test void malformedChildPayloadRejectsBeforeDiscardingAnyLivePeek() throws Exception {
-        try (var source = source(1, 2, 3, 2, new AtomicInteger())) {
-            var current = source.peek();
-            var before = source.snapshot();
-            byte[] damaged = before.payload(); damaged[damaged.length - 1] = 2;
-            var invalid = new BatchSourceState(before.kind(), before.identity(), before.epoch(), before.position(), damaged);
-            assertThrows(IllegalArgumentException.class, () -> source.restore(invalid));
-            assertEquals(before, source.snapshot()); assertSame(current, source.peek());
-            assertThrows(IllegalArgumentException.class, () -> source.restore(new BatchSourceState(
-                    before.kind(), before.identity(), 0, 1, before.payload())));
-            assertEquals(before, source.snapshot()); assertSame(current, source.peek());
+    @Test void malformedLaterChildPayloadPreservesLivePrefetchAndAllowsRestoreAtBucketSwitch() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var aheadReads = new AtomicInteger();
+        var interrupts = new AtomicInteger();
+        var dataset = Datasets.indexed(4, "blocked-restore-bucket", (index, context) -> {
+            if (context.epoch() == 1 && index == 1) {
+                aheadReads.incrementAndGet();
+                entered.countDown();
+                try { release.await(); }
+                catch (InterruptedException interrupted) {
+                    interrupts.incrementAndGet();
+                    throw new IOException("Ahead read interrupted", interrupted);
+                }
+            }
+            return List.of(HostValue.longs(Shape.of(1), index));
+        });
+        var first = lazyChild(1, dataset).prefetch(1).build();
+        var second = child(2, 3, 0, new AtomicInteger());
+        try (var source = BatchSources.bucketed(List.of(first, second)).ordered().build()) {
+            for (long i = 0; i < first.batchesPerEpoch(); i++) {
+                source.peek();
+                source.advance();
+            }
+            var saved = source.snapshot();
+            var expected = source.peek();
+            do { source.advance(); } while (source.peek() != null);
+            source.nextEpoch();
+
+            var cursor = BucketCursor.decode(saved.payload(), 2);
+            var later = cursor.children().getLast();
+            byte[] damaged = later.payload();
+            damaged[damaged.length - 1] = 2;
+            var badChild = new BatchSourceState(later.kind(), later.identity(), later.epoch(), later.position(), damaged);
+            var invalid = new BatchSourceState(saved.kind(), saved.identity(), saved.epoch(), saved.position(),
+                    new BucketCursor(cursor.seed(), cursor.shuffle(), List.of(cursor.children().getFirst(), badChild)).encode());
+
+            try {
+                var current = source.peek();
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                var before = source.snapshot();
+                var firstBefore = first.snapshot();
+                var secondBefore = second.snapshot();
+
+                assertThrows(IllegalArgumentException.class, () -> source.restore(invalid));
+                assertEquals(before, source.snapshot());
+                assertEquals(firstBefore, first.snapshot());
+                assertEquals(secondBefore, second.snapshot());
+                assertSame(current, source.peek());
+                assertSame(current, first.peek());
+
+                assertThrows(IllegalArgumentException.class, () -> source.restore(new BatchSourceState(
+                        before.kind(), before.identity(), before.epoch(), before.position() + 1, before.payload())));
+                assertEquals(before, source.snapshot());
+                assertSame(current, source.peek());
+            } finally {
+                release.countDown();
+            }
+
+            source.advance();
+            var ahead = source.peek().inputs().getFirst();
+            assertArrayEquals(new long[] {1}, ahead.toLongArray());
+            assertEquals(1, aheadReads.get(), "The blocked ahead read must be reused, not retried");
+            assertEquals(0, interrupts.get(), "Rejection must not cancel the ahead read");
+
+            source.restore(saved);
+            assertEquals(saved, source.snapshot());
+            var actual = source.peek();
+            var expectedInput = expected.inputs().getFirst();
+            var actualInput = actual.inputs().getFirst();
+            assertNotEquals(ahead.descriptor(), actualInput.descriptor());
+            assertEquals(expected.examples(), actual.examples());
+            assertEquals(expectedInput.descriptor(), actualInput.descriptor());
+            assertArrayEquals(expectedInput.toLongArray(), actualInput.toLongArray());
         }
     }
 
@@ -95,8 +160,7 @@ class BucketBatchSourceTest {
             }
             return List.of(HostValue.longs(Shape.of(1), index));
         });
-        var blocked = BatchSources.lazy(dataset).sampleDescriptors(List.of(new TensorDescriptor(DataType.INT64, Shape.of(1))))
-                .batchSize(1).lastBatch(LastBatch.REQUIRE_FULL).prefetch(1).build();
+        var blocked = lazyChild(1, dataset).prefetch(1).build();
         var other = child(2, 7, 0, new AtomicInteger());
         var source = BatchSources.bucketed(List.of(blocked, other)).ordered().build();
         try {
@@ -119,8 +183,11 @@ class BucketBatchSourceTest {
             long[] values = new long[width]; Arrays.fill(values, context.random(0).nextLong()); values[0] = width * 100L + index;
             return List.of(HostValue.longs(Shape.of(width), values));
         });
+        return lazyChild(width, dataset).shuffle(seed).prefetch(ahead).build();
+    }
+    private static BatchSources.LazyBuilder lazyChild(int width, Dataset<? extends List<HostValue>> dataset) {
         return BatchSources.lazy(dataset).sampleDescriptors(List.of(new TensorDescriptor(DataType.INT64, Shape.of(width))))
-                .batchSize(1).lastBatch(LastBatch.REQUIRE_FULL).shuffle(seed).prefetch(ahead).build();
+                .batchSize(1).lastBatch(LastBatch.REQUIRE_FULL);
     }
     private static List<String> drain(BatchSource source) throws IOException {
         var result = new ArrayList<String>();
