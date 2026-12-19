@@ -479,9 +479,10 @@ public final class StructuredAdjoints {
     }
 
     /**
-     * Plans private dropout observations for a structured loop. Conditional arms and
-     * fixed-length unbatched scans use stacked histories; direct masks with varying
-     * extents use sequences of exact rows. Use {@link LoopMasks#forward()} and its
+     * Plans private stochastic observations for a structured loop. Fixed-shape samples,
+     * masks and branch selections use stacked histories, including in conditional arms
+     * and fixed-length unbatched scans. Direct masks with varying extents use sequences
+     * of exact rows. Use {@link LoopMasks#forward()} and its
      * {@link LoopMasks#initializers(Loop) initializers} to construct a
      * {@link #jacobianFromLoopMasks}, then publish only the needed histories.
      * An unsupported loop has no new observations.
@@ -543,9 +544,9 @@ public final class StructuredAdjoints {
     }
 
     /**
-     * Plans private mask and branch streams for supported dropout, including within nested
-     * conditional arms. Unbatched scans can also observe fixed-length unbatched scans in their bodies.
-     * Batched scans also support fixed-shape samples.
+     * Plans private streams for fixed-shape samples, dropout masks and branch selections,
+     * including within nested conditional arms. Unbatched scans can also observe fixed-length
+     * unbatched scans in their bodies.
      * @param scan forward scan to observe
      * @param temporary supplies fresh names in the enclosing scope
      * @return the candidate observations, with stable names for repeated derivative requests
@@ -575,13 +576,13 @@ public final class StructuredAdjoints {
             this.observed = observed;
         }
 
-        /** @return the original scan plus all candidate mask histories */
+        /** @return the original scan plus all candidate observation histories */
         public Scan forward() {
             return observed;
         }
 
         /**
-         * Preserves all original results and publishes only the requested mask streams.
+         * Preserves all original results and publishes only the requested observation streams.
          * @param names requested history names from {@link #forward()}
          * @return the scan to publish at the forward site
          */

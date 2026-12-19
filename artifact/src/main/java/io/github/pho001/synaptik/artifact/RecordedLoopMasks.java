@@ -189,8 +189,6 @@ final class RecordedLoopMasks {
             var local = locals.get(name);
             return local == null ? enclosing.apply(name) : local;
         };
-        boolean direct = false;
-        boolean ragged = false;
         for (var step : body.steps()) {
             Step recorded;
             if (!StructuredOps.hasRandomUpdates(step)) {
@@ -204,13 +202,7 @@ final class RecordedLoopMasks {
                         observations.add(predicate);
                     }
                     case Scan scan when !batched -> recorded = RecordedScanMasks.recordNested(scan, visible, fresh);
-                    case Kernel kernel -> {
-                        recorded = record(kernel, directMasks, batched, fresh);
-                        if (recorded == null) return null;
-                        direct = true;
-                        for (var port : recorded.outputs().subList(kernel.outputs().size(), recorded.outputs().size()))
-                            ragged |= raggedMask(((ValueType.Tensor) port.type()).descriptor());
-                    }
+                    case Kernel kernel -> recorded = record(kernel, directMasks, fresh);
                     default -> { return null; }
                 }
                 if (recorded == null) return null;
@@ -220,8 +212,6 @@ final class RecordedLoopMasks {
             steps.add(recorded);
             step.outputs().forEach(port -> locals.put(port.name(), port.type()));
         }
-        // Static direct draws keep their existing public scan-output observation path.
-        if (directMasks == DirectMasks.RAGGED && direct && !ragged) return null;
         return withOutputs(body, steps, observations);
     }
 
@@ -239,7 +229,7 @@ final class RecordedLoopMasks {
         return descriptor.dataType() == DataType.BOOL && shape.isRanked() && shape.rank() < 32 && !shape.isFullyStatic();
     }
 
-    private static Kernel record(Kernel kernel, DirectMasks mode, boolean samples, Supplier<String> fresh) {
+    private static Kernel record(Kernel kernel, DirectMasks mode, Supplier<String> fresh) {
         var stateful = kernel.graph();
         var captured = stateful.graph();
         var graph = captured.graph();
@@ -263,7 +253,6 @@ final class RecordedLoopMasks {
             if (!(node.operation() instanceof GraphOperation.Primitive primitive)) return null;
             int slot = observationSlot(primitive);
             if (slot >= 0) {
-                if (slot == 0 && !samples) return null;
                 var operands = node.inputs();
                 if (!cursors.contains(operands.getLast()) || operands.subList(0, operands.size() - 1).stream().anyMatch(cursors::contains))
                     return null;
@@ -286,6 +275,7 @@ final class RecordedLoopMasks {
     private static int observationSlot(GraphOperation.Primitive primitive) {
         return switch (primitive.operation()) {
             case StructuredOperation.DropoutWithMode ignored -> 1;
+            // Law parameters are operation metadata; the optional Like operand supplies only extents.
             case StructuredOperation.RandomDraw _, StructuredOperation.RandomUniform _, StructuredOperation.RandomNormal _ -> 0;
             default -> -1;
         };
@@ -565,8 +555,7 @@ final class RecordedLoopMasks {
         if (consumed.isEmpty()) return null;
         var history = loop.outputs().stream().filter(port -> consumed.contains(port.name())).findFirst().orElseThrow();
         var tripCount = tripCount(history, fresh.get());
-        if (consumed.size() > 1 && loop.outputs().stream().anyMatch(port ->
-                port.type() instanceof ValueType.Sequence && consumed.contains(port.name())))
+        if (consumed.size() > 1)
             replay.loopTrips().put(tripCount, loop.outputs().stream().filter(port -> consumed.contains(port.name())).toList());
         // When closing the cone backwards, choose a length source after seeing
         // the live rows and resolving any of their outer-scope aliases.
@@ -809,10 +798,10 @@ final class RecordedLoopMasks {
             int slot = observationSlot(primitive);
             if (slot < 0) return null;
             var observation = saved.get(node.outputs().get(slot));
-            if (slot == 0) return List.of(observation, args.getLast());
+            if (slot == 0) return List.of(fixedFloating(observation), args.getLast());
             // With its mask fixed, dropout is a diagonal linear map; the same
             // native scaling applies to its primal data and to its cotangent.
-            return List.of(RandomOps.dropoutPullback(args.getFirst(), observation, fixedRatio(args.get(1)), args.get(2)),
+            return List.of(RandomOps.dropoutPullback(args.getFirst(), observation, fixedFloating(args.get(1)), args.get(2)),
                     observation, args.getLast());
         });
         var outputs = publications.stream().map(id -> values[id.value()]).toList();
@@ -823,18 +812,19 @@ final class RecordedLoopMasks {
         return frozen;
     }
 
-    private static Tensor fixedRatio(Tensor ratio) {
-        // Preserve the scalar's exact bits. The dropout VJP has no edge to the ratio.
-        var floating = ratio.descriptor();
+    private static Tensor fixedFloating(Tensor value) {
+        // Preserve exact bits, but do not differentiate the observed value.
+        var floating = value.descriptor();
         var type = floating.dataType();
         if (type == DataType.FLOAT32 || type == DataType.FLOAT64) {
             var word = type == DataType.FLOAT32 ? DataType.INT32 : DataType.INT64;
-            var bits = new TensorProducer(new ElementwiseOperation.BitCast(word), List.of(ratio)).output(0);
+            var bits = new TensorProducer(new ElementwiseOperation.BitCast(word), List.of(value)).output(0);
             return new TensorProducer(new ElementwiseOperation.BitCast(type), List.of(bits)).output(0);
         }
-        var word = new TensorDescriptor(type.bitWidth() == 8 ? NarrowInteger.INT8 : NarrowInteger.INT16, floating.shape());
-        var bits = new TensorProducer(new IndexOperation.LogicalBitCast(floating, word), List.of(ratio)).output(0);
-        return new TensorProducer(new IndexOperation.LogicalBitCast(word, floating), List.of(bits)).output(0);
+        var element = floating.withShape(Shape.scalar());
+        var word = new TensorDescriptor(type.bitWidth() == 8 ? NarrowInteger.INT8 : NarrowInteger.INT16, Shape.scalar());
+        var bits = new TensorProducer(new IndexOperation.LogicalBitCast(element, word), List.of(value)).output(0);
+        return new TensorProducer(new IndexOperation.LogicalBitCast(word, element), List.of(bits)).output(0);
     }
 
     private static Step replace(Step original, Step replacement) {
