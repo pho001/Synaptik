@@ -9,6 +9,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -270,13 +271,24 @@ class DataSplitsTest {
     }
 
     @Test void overlongBucketSampleIsReportedBeforeLaterInvalidUtf8() throws Exception {
-        Path config = bucketedText("REQUIRE_FULL", 3, 1, 2, 1);
-        Files.write(directory.resolve("text1"), new byte[]{(byte) 0xff});
-        var request = request(config, true, "invalid-first-sample", .5, List.of());
+        Path config = bucketedText("REQUIRE_FULL", 1, 3, 2, 1);
+        Files.write(directory.resolve("text2"), new byte[]{(byte) 0xff});
+        var request = request(config, true, "invalid-bucket-sample", .5, List.of());
         var preview = assertThrows(IOException.class, () -> DataSplits.plan(request));
-        assertTrue(preview.getMessage().contains("sample[0]"), preview::getMessage);
+        assertTrue(preview.getMessage().contains("sample[1]"), preview::getMessage);
         var open = assertThrows(IllegalArgumentException.class, () -> PipelineConfig.load(config).open());
-        assertTrue(open.getMessage().contains("Text sample exceeds largest bucket: 0"), open::getMessage);
+        assertTrue(open.getMessage().contains("Text sample exceeds largest bucket: 1"), open::getMessage);
+        assertFalse(Files.exists(request.destination()));
+    }
+
+    @Test void previewRejectsOverlongFixedTextAtItsManifestIndex() throws Exception {
+        Path config = bucketedText("REQUIRE_FULL", 1, 2, 3, 1);
+        Files.writeString(config, Files.readString(config).replace("text.buckets=1,2", "text.length=2"));
+        var request = new DataSplits.Request(config, true, directory.resolve("invalid-fixed-sample"),
+                .5, 41, DataSplits.Order.ORDERED, List.of());
+        var preview = assertThrows(IOException.class, () -> DataSplits.plan(request));
+        assertTrue(preview.getMessage().contains("sample[2]"), preview::getMessage);
+        assertTrue(preview.getMessage().contains("Text sample exceeds text.length: 2"), preview::getMessage);
         assertFalse(Files.exists(request.destination()));
     }
 
@@ -328,6 +340,97 @@ class DataSplitsTest {
         assertEquals(Map.of(1, List.of(2L, 4L), 2, List.of(1L, 7L)), textSamplesByWidth(result.validation()));
         assertEquals(List.of("100", "103", "105", "106"), manifestTargets(result.training()));
         assertEquals(List.of("101", "102", "104", "107"), manifestTargets(result.validation()));
+    }
+
+    @Test void fixedTextSplitPreviewMatchesPublishedPaddingTruncationAndTargets() throws Exception {
+        assertTextSplitRows(false);
+    }
+
+    @Test void bucketedTextSplitPreviewMatchesPublishedPaddingTruncationAndTargets() throws Exception {
+        assertTextSplitRows(true);
+    }
+
+    private void assertTextSplitRows(boolean bucketed) throws Exception {
+        Files.writeString(directory.resolve("vocabulary.txt"), "a\nb\nc\nd\ne\n");
+        var texts = List.of("a", "b", "a b c d", "e d c b", "c", "d", "b c d e", "d c b a");
+        var manifest = new StringBuilder();
+        for (int i = 0; i < texts.size(); i++) {
+            Files.writeString(directory.resolve("text" + i), texts.get(i));
+            manifest.append("text").append(i).append('\t').append(100 + i).append('\n');
+        }
+        Files.writeString(directory.resolve("text.tsv"), manifest);
+        Path config = directory.resolve("text.properties");
+        int shortWidth = bucketed ? 2 : 3;
+        for (String side : List.of("LEFT", "RIGHT")) {
+            Files.writeString(config, """
+                    reader=text
+                    manifest=text.tsv
+                    batch.size=2
+                    batch.last=DROP
+                    target.dtype=INT64
+                    target.shape=
+                    text.vocabulary=vocabulary.txt
+                    %s
+                    text.padding=%s
+                    text.truncate=%s
+                    """.formatted(bucketed ? "text.buckets=2,3" : "text.length=3", side, side));
+            var request = new DataSplits.Request(config, true, directory.resolve("split-" + side),
+                    .5, 41, DataSplits.Order.ORDERED, List.of());
+            var plan = DataSplits.plan(request);
+            assertEquals(2, plan.batchSize());
+            assertEquals(4, plan.trainingSamples());
+            assertEquals(4, plan.validationSamples());
+            assertEquals(Shape.of(2, shortWidth), plan.descriptors().getFirst().shape());
+
+            var inspection = PipelineConfig.load(config).inspectForSplit(() -> false);
+            var expectedWidths = new int[]{shortWidth, shortWidth, 3, 3, shortWidth, shortWidth, 3, 3};
+            for (int i = 0; i < expectedWidths.length; i++) {
+                assertEquals(expectedWidths[i], inspection.width(i), "manifest index " + i);
+            }
+            var result = DataSplits.create(plan, () -> false, ignored -> {});
+            assertEquals(plan.trainingSamples(), result.trainingSamples());
+            assertEquals(plan.validationSamples(), result.validationSamples());
+            boolean left = side.equals("LEFT");
+            assertPublishedTextRows(result.training(), Map.of(
+                    100L, paddedToken(2, shortWidth, left), 101L, paddedToken(3, shortWidth, left),
+                    102L, left ? new long[]{3, 4, 5} : new long[]{2, 3, 4},
+                    103L, left ? new long[]{5, 4, 3} : new long[]{6, 5, 4}));
+            assertPublishedTextRows(result.validation(), Map.of(
+                    104L, paddedToken(4, shortWidth, left), 105L, paddedToken(5, shortWidth, left),
+                    106L, left ? new long[]{4, 5, 6} : new long[]{3, 4, 5},
+                    107L, left ? new long[]{4, 3, 2} : new long[]{5, 4, 3}));
+        }
+    }
+
+    private static long[] paddedToken(long token, int width, boolean left) {
+        if (width == 2) return left ? new long[]{0, token} : new long[]{token, 0};
+        return left ? new long[]{0, 0, token} : new long[]{token, 0, 0};
+    }
+
+    private static void assertPublishedTextRows(Path path, Map<Long, long[]> expected) throws Exception {
+        var remaining = new HashMap<>(expected);
+        try (var source = PipelineConfig.load(path).open()) {
+            assertEquals(4, source.examplesPerEpoch());
+            assertEquals(2, source.batchesPerEpoch());
+            for (var batch = source.peek(); batch != null; source.advance(), batch = source.peek()) {
+                assertEquals(2, batch.examples());
+                assertEquals(2, batch.inputs().size());
+                var tokens = batch.inputs().getFirst();
+                var targets = batch.inputs().getLast();
+                assertEquals(Shape.of(2), targets.descriptor().shape());
+                var ids = tokens.toLongArray();
+                var labels = targets.toLongArray();
+                for (int lane = 0; lane < labels.length; lane++) {
+                    var row = remaining.remove(labels[lane]);
+                    assertNotNull(row, "unexpected or repeated target " + labels[lane]);
+                    int width = row.length;
+                    assertEquals(Shape.of(2, width), tokens.descriptor().shape());
+                    assertArrayEquals(row, Arrays.copyOfRange(ids, lane * width, (lane + 1) * width),
+                            "target " + labels[lane]);
+                }
+            }
+        }
+        assertTrue(remaining.isEmpty(), () -> "missing targets " + remaining.keySet());
     }
 
     private static List<String> manifestTargets(Path pipeline) throws IOException {

@@ -1,8 +1,11 @@
 package io.github.pho001.synaptik.execution.run.data.pipeline;
 
+import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -116,19 +119,56 @@ class PipelineConfigTest {
     @Test void textFixedWidthHasOrderedIdsMaskLengthsAndExactTargets() throws Exception {
         write("vocabulary.txt", "alpha\nbeta\ngamma\n");
         write("a.txt", "alpha unknown beta gamma");
-        write("rows.tsv", "a.txt\t9007199254740993\n");
-        String text = "text.vocabulary=vocabulary.txt\ntext.length=3\ntext.padding=LEFT\ntext.truncate=LEFT\ntext.mask=true\ntext.lengths=true\n";
-        try (BatchSource source = PipelineConfig.load(write("fixed.properties", common("text") + text)).open()) {
-            var values = source.peek().inputs();
-            assertArrayEquals(new long[] {1,3,4}, values.get(0).toLongArray());
-            assertArrayEquals(new byte[] {1,1,1}, values.get(1).toByteArray());
-            assertArrayEquals(new long[] {3}, values.get(2).toLongArray());
-            assertArrayEquals(new long[] {9007199254740993L}, values.get(3).toLongArray());
+        write("b.txt", "beta");
+        write("c.txt", "");
+        write("rows.tsv", "a.txt\t9007199254740993\nb.txt\t-4\nc.txt\t17\n");
+        String settings = common("text").replace("batch.size=1", "batch.size=3") + """
+                text.vocabulary=vocabulary.txt
+                text.length=3
+                text.lengths=true
+                """;
+        var tokenShape = Shape.of(3, 3);
+        for (String side : List.of("LEFT", "RIGHT")) {
+            boolean left = side.equals("LEFT");
+            for (boolean mask : new boolean[]{true, false}) {
+                var config = PipelineConfig.load(write("fixed.properties", settings
+                        + "text.padding=" + side + "\ntext.truncate=" + side + "\ntext.mask=" + mask + "\n"));
+                assertEquals(mask ? List.of("token IDs", "token mask", "token lengths", "labels/targets")
+                        : List.of("token IDs", "token lengths", "labels/targets"), config.inputNames());
+                var inputs = new ArrayList<HostValue>();
+                inputs.add(HostValue.longs(tokenShape, left
+                        ? new long[]{1, 3, 4, 0, 0, 3, 0, 0, 0}
+                        : new long[]{2, 1, 3, 3, 0, 0, 0, 0, 0}));
+                if (mask) {
+                    inputs.add(HostValue.copyOf(new TensorDescriptor(DataType.BOOL, tokenShape), left
+                            ? new byte[]{1, 1, 1, 0, 0, 1, 0, 0, 0}
+                            : new byte[]{1, 1, 1, 1, 0, 0, 0, 0, 0}));
+                }
+                inputs.add(HostValue.longs(Shape.of(3), 3, 1, 0));
+                inputs.add(HostValue.longs(Shape.of(3), 9007199254740993L, -4, 17));
+                try (BatchSource source = config.open()) {
+                    same(new TrainingBatch(inputs, 3), source.peek());
+                }
+            }
         }
-        write("a.txt", "beta");
-        try (BatchSource source = PipelineConfig.load(directory.resolve("fixed.properties")).open()) {
-            assertArrayEquals(new long[] {0,0,3}, source.peek().inputs().getFirst().toLongArray());
-            assertArrayEquals(new byte[] {0,0,1}, source.peek().inputs().get(1).toByteArray());
+    }
+
+    @Test void fixedWidthRejectsOverlongTextAtItsManifestIndex() throws Exception {
+        write("vocabulary.txt", "alpha\nbeta\n");
+        write("a.txt", "alpha");
+        write("b.txt", "alpha beta");
+        write("rows.tsv", "a.txt\t42\nb.txt\t11\n");
+        Path config = write("reject-fixed.properties", common("text") + """
+                text.vocabulary=vocabulary.txt
+                text.length=1
+                text.padding=RIGHT
+                text.truncate=REJECT
+                """);
+        try (BatchSource source = PipelineConfig.load(config).open()) {
+            assertArrayEquals(new long[]{42}, source.peek().inputs().getLast().toLongArray());
+            source.advance();
+            var failure = assertThrows(IOException.class, source::peek);
+            assertTrue(failure.getMessage().contains("Text sample exceeds text.length: 1"), failure::getMessage);
         }
     }
 

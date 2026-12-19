@@ -8,6 +8,9 @@ import io.github.pho001.synaptik.data.image.ImageReaders;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.data.sequence.LengthBucket;
 import io.github.pho001.synaptik.data.sequence.LengthBuckets;
+import io.github.pho001.synaptik.data.sequence.PaddingSide;
+import io.github.pho001.synaptik.data.sequence.TruncationSide;
+import io.github.pho001.synaptik.data.sequence.internal.SequenceRow;
 import io.github.pho001.synaptik.data.text.TextReadLimits;
 import io.github.pho001.synaptik.data.text.TextReaders;
 import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
@@ -196,8 +199,8 @@ public final class PipelineConfig {
     private final boolean bucketed;
     private final boolean textMask;
     private final boolean textLengths;
-    private final boolean leftPadding;
-    private final String truncation;
+    private final PaddingSide padding;
+    private final TruncationSide truncation;
     private final boolean resize;
     private final int imageWidth;
     private final int imageHeight;
@@ -252,6 +255,8 @@ public final class PipelineConfig {
         samples = List.copyOf(paths);
         targets = List.copyOf(labels);
         WhitespaceTokenizer tokens = null;
+        PaddingSide pad = null;
+        TruncationSide truncate = null;
         int[] lengths = null;
         TensorDescriptor numeric = null;
         boolean doResize = false;
@@ -291,8 +296,9 @@ public final class PipelineConfig {
             if (!p.getProperty("text.tokenizer", "whitespace").equals("whitespace")) throw invalid("Only text.tokenizer=whitespace is supported");
             if (p.containsKey("text.length") == p.containsKey("text.buckets")) throw invalid("Specify exactly one of text.length and text.buckets");
             lengths = p.containsKey("text.length") ? new int[] {integer(p, "text.length", 1, 1_000_000)} : widths(required(p, "text.buckets"));
-            choice(p, "text.padding", "LEFT", "RIGHT");
-            choice(p, "text.truncate", "REJECT", "LEFT", "RIGHT");
+            pad = PaddingSide.valueOf(choice(p, "text.padding", "LEFT", "RIGHT"));
+            String mode = choice(p, "text.truncate", "REJECT", "LEFT", "RIGHT");
+            truncate = mode.equals("REJECT") ? null : TruncationSide.valueOf(mode);
             Path vocab = resolve(base, required(p, "text.vocabulary"));
             protectedPaths.add(vocab);
             vocabulary = readBounded(vocab, 16 * MIB);
@@ -304,8 +310,8 @@ public final class PipelineConfig {
         bucketed = p.containsKey("text.buckets");
         textMask = bool(p, "text.mask", false);
         textLengths = bool(p, "text.lengths", false);
-        leftPadding = "LEFT".equals(p.getProperty("text.padding"));
-        truncation = p.getProperty("text.truncate");
+        padding = pad;
+        truncation = truncate;
         resize = doResize;
         imageWidth = width;
         imageHeight = height;
@@ -335,8 +341,8 @@ public final class PipelineConfig {
                 output.writeBoolean(bucketed);
                 output.writeInt(widths.length);
                 for (int width : widths) output.writeInt(width);
-                output.writeBoolean(leftPadding);
-                output.writeUTF(truncation);
+                output.writeBoolean(padding == PaddingSide.LEFT);
+                output.writeUTF(truncation == null ? "REJECT" : truncation.name());
                 output.writeBoolean(textMask);
                 output.writeBoolean(textLengths);
                 output.writeInt(tokenizer.ordinaryTokens().size());
@@ -775,9 +781,8 @@ public final class PipelineConfig {
 
     private int bucketLength(int length, int index) {
         int max = widths[widths.length - 1];
-        if (length <= max) return length;
-        if (truncation.equals("REJECT")) throw invalid("Text sample exceeds largest bucket: " + index);
-        return max;
+        if (length > max && truncation == null) throw invalid("Text sample exceeds largest bucket: " + index);
+        return SequenceRow.retainedLength(length, max);
     }
 
     private BatchSource lazy(Dataset<? extends List<HostValue>> dataset, int width, long childSeed) throws IOException {
@@ -798,26 +803,27 @@ public final class PipelineConfig {
     }
 
     private void validateFixedTextLength(int length, int width, int index) throws IOException {
-        if (length > width && truncation.equals("REJECT")) {
+        if (length > width && truncation == null) {
             throw new IOException("Text sample exceeds text.length: " + index);
         }
     }
 
     private Dataset<List<HostValue>> text(Dataset<String> files, String identity, int width) {
+        Shape shape = Shape.of(width);
+        TensorDescriptor maskDescriptor = textMask ? new TensorDescriptor(DataType.BOOL, shape) : null;
         return files.map(identity + ":width=" + width, (sample, ctx) -> {
             long[] ids = tokenizer.encode(sample);
             validateFixedTextLength(ids.length, width, ctx.index());
-            int count = Math.min(ids.length, width);
+            var layout = SequenceRow.layout(ids.length, width, padding, truncation);
+            int count = layout.retainedLength(), start = layout.validStart();
             long[] padded = new long[width];
-            int start = leftPadding ? width - count : 0;
-            int source = ids.length > width && truncation.equals("LEFT") ? ids.length - count : 0;
-            System.arraycopy(ids, source, padded, start, count);
+            System.arraycopy(ids, layout.sourceStart(), padded, start, count);
             var values = new ArrayList<HostValue>();
-            values.add(HostValue.longs(Shape.of(width), padded));
-            if (textMask) {
+            values.add(HostValue.longs(shape, padded));
+            if (maskDescriptor != null) {
                 byte[] mask = new byte[width];
                 Arrays.fill(mask, start, start + count, (byte) 1);
-                values.add(HostValue.copyOf(new TensorDescriptor(DataType.BOOL, Shape.of(width)), mask));
+                values.add(HostValue.copyOf(maskDescriptor, mask));
             }
             if (textLengths) values.add(HostValue.longs(Shape.scalar(), count));
             values.add(targets.get(ctx.index()));
@@ -930,8 +936,10 @@ public final class PipelineConfig {
         if (!Double.isFinite(value)) throw invalid(key + " must be finite");
         return value;
     }
-    private static void choice(Properties p, String key, String... choices) {
-        if (!List.of(choices).contains(required(p, key))) throw invalid("Invalid " + key);
+    private static String choice(Properties p, String key, String... choices) {
+        String value = required(p, key);
+        if (!List.of(choices).contains(value)) throw invalid("Invalid " + key);
+        return value;
     }
     private static <T extends Enum<T>> T enumeration(Properties p, String key, Class<T> type) { return Enum.valueOf(type, required(p, key)); }
     private static String readText(InputStream stream) throws IOException { return TextReaders.read(stream, StandardCharsets.UTF_8, TEXT_LIMITS); }

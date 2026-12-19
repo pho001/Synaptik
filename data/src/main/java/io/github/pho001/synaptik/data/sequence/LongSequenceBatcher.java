@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.data.sequence;
 
+import io.github.pho001.synaptik.data.sequence.internal.SequenceRow;
 import java.util.List;
 import java.util.Objects;
 
@@ -63,16 +64,15 @@ public final class LongSequenceBatcher {
         long validCount = 0;
         row = 0;
         for (long[] sequence : sequences) {
-            int retained = Math.min(sequence.length, maxLength);
+            var layout = SequenceRow.layout(sequence.length, maxLength, paddingSide, truncationSide);
+            int retained = layout.retainedLength();
             lengths[row] = retained;
             validCount += retained;
-            int sourceStart = truncationSide == TruncationSide.LEFT ? sequence.length - retained : 0;
-            int start = paddingSide == PaddingSide.LEFT ? maxLength - retained : 0;
             for (int step = 0; step < maxLength; step++) {
-                int source = step - start;
+                int source = step - layout.validStart();
                 int index = axisOrder == SequenceAxisOrder.BATCH_MAJOR
                         ? row * maxLength + step : step * batchSize + row;
-                tokens[index] = source >= 0 && source < retained ? sequence[sourceStart + source] : paddingValue;
+                tokens[index] = source >= 0 && source < retained ? sequence[layout.sourceStart() + source] : paddingValue;
             }
             row++;
         }

@@ -1,5 +1,7 @@
 package io.github.pho001.synaptik.data.sequence;
 
+import io.github.pho001.synaptik.data.sequence.internal.SequenceRow;
+
 /**
  * Immutable plain-data padded sequences with defensive array getters and no runtime lifetime.
  * Tokens and mask share the selected flattened layout; lengths always follow batch order.
@@ -51,7 +53,7 @@ public final class PaddedSequenceBatch {
         boolean[] mask = new boolean[tokens.length];
         for (int row = 0; row < batchSize; row++) {
             int length = (int) lengths[row];
-            int start = paddingSide == PaddingSide.LEFT ? maxLength - length : 0;
+            int start = SequenceRow.validStart(maxLength, length, paddingSide);
             for (int step = start; step < start + length; step++) {
                 int index = axisOrder == SequenceAxisOrder.BATCH_MAJOR
                         ? row * maxLength + step : step * batchSize + row;

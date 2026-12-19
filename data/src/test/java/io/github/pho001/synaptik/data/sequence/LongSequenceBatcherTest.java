@@ -139,6 +139,16 @@ class LongSequenceBatcherTest {
     }
 
     @Test
+    void leftPaddingDoesNotMaskARetainedZeroToken() {
+        var batch = LongSequenceBatcher.builder().paddingValue(0).paddingSide(PaddingSide.LEFT)
+                .axisOrder(SequenceAxisOrder.BATCH_MAJOR).length(3).build()
+                .batch(List.of(new long[]{0, 7}));
+        assertArrayEquals(new long[]{0, 0, 7}, batch.tokens());
+        assertArrayEquals(new long[]{2}, batch.lengths());
+        assertArrayEquals(new boolean[]{false, true, true}, batch.validMask());
+    }
+
+    @Test
     void fixedPaddingAndEmptyGeometryWorkForEveryLayoutAndWidth() {
         for (PaddingSide side : PaddingSide.values()) {
             for (SequenceAxisOrder order : SequenceAxisOrder.values()) {
