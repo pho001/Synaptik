@@ -19,8 +19,9 @@ import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Files;
@@ -31,6 +32,7 @@ import java.util.List;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxExport.integer;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxExport.valueInfo;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxQuantizedTest.node;
+import static io.github.pho001.synaptik.extensions.onnx.OnnxQuantizedTest.tensor;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxStructuredGradientTest.splitmix;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -46,13 +48,31 @@ class OnnxScanDropoutGradientTest {
     private static final long SEED = 71;
     @TempDir Path directory;
 
-    @Test void structuredReverseScanUsesTheActualMasksAndKeepsReplacementDrawsLocal() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void structuredReverseScanUsesTheActualMasksAndKeepsReplacementDrawsLocal(boolean nested) throws Exception {
         var row = FLOAT.descriptor(Shape.of(2));
         var body = GraphProto.newBuilder().setName("sample").setDocString("Draw in traversal order")
-                .addInput(valueInfo("sample", row))
-                .addNode(node("Dropout", "kept", "sample", "ratio", "training").setName("draw_chunk")
-                        .addAttribute(integer("seed", SEED)))
-                .addOutput(valueInfo("kept", row));
+                .addInput(valueInfo("sample", row)).addOutput(valueInfo("kept", row));
+        var draw = node("Dropout", nested ? "drawn" : "kept", "sample", "ratio", "training").setName("draw_chunk")
+                .addAttribute(integer("seed", SEED));
+        if (nested) {
+            var yes = GraphProto.newBuilder().setName("active_chunk").addNode(draw).addOutput(valueInfo("drawn", row));
+            var negative = GraphProto.newBuilder().setName("negative_chunk")
+                    .addNode(node("Neg", "negated", "sample")).addOutput(valueInfo("negated", row));
+            var selected = GraphProto.newBuilder().setName("select_chunk")
+                    .addInitializer(tensor("first_index", OnnxTensor.INT64, SCALAR).addInt64Data(0))
+                    .addInitializer(tensor("zero", FLOAT, SCALAR).addFloatData(0))
+                    .addNode(node("Gather", "first", "sample", "first_index"))
+                    .addNode(node("Greater", "positive", "first", "zero"))
+                    .addNode(node("If", "selected", "positive").addAttribute(branch("then_branch", yes))
+                            .addAttribute(branch("else_branch", negative)))
+                    .addOutput(valueInfo("selected", row));
+            var inactive = GraphProto.newBuilder().setName("inactive_chunk")
+                    .addNode(node("Identity", "plain", "sample")).addOutput(valueInfo("plain", row));
+            body.addNode(node("If", "kept", "training").addAttribute(branch("then_branch", selected))
+                    .addAttribute(branch("else_branch", inactive)));
+        } else body.addNode(draw);
         var graph = GraphProto.newBuilder().setName("reverse_stochastic_scan")
                 .addInput(valueInfo("x", FLOAT.descriptor(STREAM))).addInput(valueInfo("point", FLOAT.descriptor(STREAM)))
                 .addInput(valueInfo("ratio", FLOAT.descriptor(SCALAR))).addInput(valueInfo("point_ratio", FLOAT.descriptor(SCALAR)))
@@ -89,14 +109,14 @@ class OnnxScanDropoutGradientTest {
                     var mode = HostValue.copyOf(OnnxTensor.BOOL.descriptor(SCALAR), new byte[]{(byte) (active ? 1 : 0)});
                     var before = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                     var result = session.run(List.of(example.getFirst(), example.getLast(), half, half, mode));
-                    var original = expected(example.getFirst(), active, before[1]);
+                    var original = expected(example.getFirst(), active, nested, before[1]);
                     assertEquals(example.getFirst().descriptor().shape(), result.get(0).descriptor().shape(), backend);
                     assertEquals(example.getFirst().descriptor().shape(), result.get(1).descriptor().shape(), backend);
                     assertEquals(example.getLast().descriptor().shape(), result.get(2).descriptor().shape(), backend);
-                    assertArrayEquals(original[0], result.get(0).toFloatArray(), backend);
-                    assertArrayEquals(original[1], result.get(1).toFloatArray(), backend);
-                    assertArrayEquals(expected(example.getLast(), active, before[1])[1], result.get(2).toFloatArray(), backend);
-                    long[] committed = {before[0], before[1] + (active ? original[0].length : 0)};
+                    assertArrayEquals(original.values(), result.get(0).toFloatArray(), backend);
+                    assertArrayEquals(original.gradient(), result.get(1).toFloatArray(), backend);
+                    assertArrayEquals(expected(example.getLast(), active, nested, before[1]).gradient(), result.get(2).toFloatArray(), backend);
+                    long[] committed = {before[0], original.cursor()};
                     assertArrayEquals(committed, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED), backend);
                 }
             }
@@ -107,20 +127,29 @@ class OnnxScanDropoutGradientTest {
         }
     }
 
-    private static float[][] expected(HostValue input, boolean active, long start) {
+    private record Expected(float[] values, float[] gradient, long cursor) {}
+
+    private static Expected expected(HostValue input, boolean active, boolean nested, long cursor) {
         var lanes = input.toFloatArray();
         var result = new float[lanes.length];
         var gradient = new float[lanes.length];
         int time = lanes.length / 2;
-        for (int i = 0; i < time; i++) for (int c = 0; c < 2; c++) {
-            int source = c * time + time - 1 - i;
-            int output = c * time + i;
-            if (active && splitmix(SEED, start + 2L * i + c) >= 0) continue;
-            var gain = active ? 2 : 1;
-            result[output] = lanes[source] * gain;
-            gradient[source] = 2 * result[output] * gain;
+        for (int i = 0; i < time; i++) {
+            boolean draw = active && (!nested || lanes[time - 1 - i] > 0);
+            for (int c = 0; c < 2; c++) {
+                int source = c * time + time - 1 - i;
+                int output = c * time + i;
+                if (draw && splitmix(SEED, cursor++) >= 0) continue;
+                var gain = draw ? 2 : active ? -1 : 1;
+                result[output] = lanes[source] * gain;
+                gradient[source] = 2 * result[output] * gain;
+            }
         }
-        return new float[][]{result, gradient};
+        return new Expected(result, gradient, cursor);
+    }
+
+    private static AttributeProto.Builder branch(String name, GraphProto.Builder graph) {
+        return AttributeProto.newBuilder().setName(name).setType(AttributeType.GRAPH).setG(graph);
     }
 
     private static AttributeProto.Builder axis(String name, long value) {

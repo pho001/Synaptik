@@ -1874,9 +1874,8 @@ final class OnnxStructuredImport {
                 if (producer == null || !visited.add(producer)) continue;
                 var site = region.controlStages.get(producer);
                 var operation = MaskObservation.operation(site);
-                if ((operation instanceof Loop && region.controlTargets.contains(producer)
-                        || operation instanceof Scan && region.deferredEffects.containsKey(producer))
-                        && !region.observedRegions.containsKey(site))
+                if ((operation instanceof Loop || operation instanceof Scan)
+                        && region.deferredEffects.containsKey(producer) && !region.observedRegions.containsKey(site))
                     candidates.put(site, new MaskObservation(site, null, site));
                 pending.addAll(references(producer));
             }

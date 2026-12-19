@@ -479,8 +479,9 @@ public final class StructuredAdjoints {
     }
 
     /**
-     * Plans private, stacked observations for supported conditional dropout inside a structured
-     * loop. Use {@link LoopMasks#forward()} to construct a {@link #jacobianFromLoopMasks}, then
+     * Plans private, stacked observations for supported dropout inside conditional arms of a
+     * structured loop, including nested conditionals. Use {@link LoopMasks#forward()} to
+     * construct a {@link #jacobianFromLoopMasks}, then
      * publish the observed loop or just its selected histories. An unsupported loop has no new observations.
      *
      * @param loop forward loop to observe
@@ -520,7 +521,8 @@ public final class StructuredAdjoints {
     }
 
     /**
-     * Plans private Boolean mask streams for an unbatched scan with supported dropout.
+     * Plans private Boolean mask and branch streams for an unbatched scan with supported
+     * dropout, including within nested conditional arms.
      * @param scan forward scan to observe
      * @param temporary supplies fresh names in the enclosing scope
      * @return the candidate observations, with stable names for repeated derivative requests
@@ -555,8 +557,9 @@ public final class StructuredAdjoints {
     }
 
     /**
-     * Builds a same-point Jacobian using dropout masks already published by the executed
-     * loops or unbatched scans. The fragment reads their stacked Boolean histories in the enclosing scope.
+     * Builds a same-point Jacobian using dropout masks and branch selections already published
+     * by the executed loops or unbatched scans. The fragment reads their stacked Boolean histories
+     * in the enclosing scope.
      * It never reads or advances the private stream. Unsupported effects or unavailable
      * observations produce an empty result.
      */

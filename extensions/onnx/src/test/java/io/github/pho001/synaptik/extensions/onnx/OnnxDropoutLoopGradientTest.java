@@ -44,6 +44,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntFunction;
 
 import static io.github.pho001.synaptik.extensions.onnx.OnnxExport.integer;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxExport.valueInfo;
@@ -102,6 +103,64 @@ class OnnxDropoutLoopGradientTest {
         var refusal = assertThrows(IOException.class, () -> Onnx.write(exported, model));
         assertTrue(refusal.getMessage().contains("Private RNG"), refusal::getMessage);
         System.out.println("G1 standard export refused: " + refusal.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void nestedConditionalUsesForwardSelectionsAndMasksWithoutRedrawing(String backend) throws IOException {
+        var source = writeConditionalSource(ConditionalGradient.NESTED);
+        OnnxConformance.checkPortableRoundTrip(source, source);
+        var model = loadNative(source);
+        assertEquals(List.of("x", "steps", "flags", "point", "point_steps", "point_flags", "gate"),
+                model.program().inputNames());
+        assertEquals(List.of("loss", "dx", "point_dx", "retained"), model.program().outputNames());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(model).compileInference()) {
+            var initial = session.snapshot();
+            // The one-element gate deliberately cannot be indexed at iteration 1,
+            // where the outer condition is false. The replacement executes zero steps.
+            checkNestedResult(session.run(nestedInputs(0, (byte) 1)), 0, true, false, rng(initial, backend)[1]);
+            var before = session.snapshot();
+            var point = nestedInputs(2, (byte) 1, (byte) 1);
+            var expected = session.run(point);
+            checkNestedResult(expected, 2, true, true, rng(before, backend)[1]);
+            assertArrayEquals(new long[]{rng(before, backend)[0], rng(before, backend)[1] + 1}, rng(session.snapshot(), backend));
+            session.restore(before);
+            var repeated = session.run(point);
+            for (int i = 0; i < 3; i++) assertArrayEquals(expected.get(i).toFloatArray(), repeated.get(i).toFloatArray());
+
+            for (boolean forwardDraw : List.of(true, false)) {
+                var cursor = rng(session.snapshot(), backend);
+                var result = session.run(nestedInputs(2, (byte) (forwardDraw ? 1 : 0), (byte) (forwardDraw ? 0 : 1)));
+                checkNestedResult(result, 2, forwardDraw, !forwardDraw, cursor[1]);
+                assertArrayEquals(new long[]{cursor[0], cursor[1] + (forwardDraw ? 1 : 0)}, rng(session.snapshot(), backend));
+            }
+            var cursor = rng(session.snapshot(), backend);
+            var failure = assertThrows(IllegalArgumentException.class,
+                    () -> session.run(nestedInputs(3, (byte) 1, (byte) 1)));
+            assertEquals("Index is outside its data axis", failure.getMessage());
+            assertArrayEquals(cursor, rng(session.snapshot(), backend));
+
+            assertArrayEquals(new int[]{1, 2}, measureConditionalDraws(model, runtime,
+                    sample -> nestedInputs(2L * sample, (byte) 1, (byte) 1)));
+        }
+        var failure = assertThrows(IOException.class, () -> Onnx.write(directory.resolve("nested-export.onnx"), model));
+        assertTrue(failure.getMessage().contains("Private RNG"), failure::getMessage);
+    }
+
+    private static List<HostValue> nestedInputs(long steps, byte... gate) {
+        var inputs = new ArrayList<>(conditionalInputs(steps));
+        inputs.add(HostValue.copyOf(BOOL.descriptor(Shape.of(gate.length)), gate));
+        return inputs;
+    }
+
+    private static void checkNestedResult(List<HostValue> values, long steps, boolean forwardDraw,
+                                          boolean changedDraw, long cursor) {
+        float gain = splitmix(SEED, cursor) < 0 ? 2 : 0;
+        float forward = 3 + (forwardDraw ? gain : 1);
+        assertArrayEquals(new float[]{3 * forward}, values.get(0).toFloatArray());
+        assertArrayEquals(new float[]{forward}, values.get(1).toFloatArray());
+        assertArrayEquals(new float[]{steps == 0 ? 1 : 2 + 2 * (changedDraw ? gain : 1)}, values.get(2).toFloatArray());
     }
 
     @Test void gradientAtAnIntermediateCutDoesNotRetainLoopHistories() throws IOException {
@@ -241,6 +300,11 @@ class OnnxDropoutLoopGradientTest {
     }
 
     private static int[] measureConditionalDraws(ModelArtifact model, DeviceRuntime runtime) {
+        return measureConditionalDraws(model, runtime, sample -> conditionalInputs(2L * sample));
+    }
+
+    private static int[] measureConditionalDraws(ModelArtifact model, DeviceRuntime runtime,
+                                                   IntFunction<List<HostValue>> inputs) {
         var graph = model.program().structuredInference().orElseThrow();
         var counts = new int[2];
         for (int site = 0; ; site++) {
@@ -252,7 +316,7 @@ class OnnxDropoutLoopGradientTest {
             for (int test = 0; test < counts.length; test++) {
                 try (var session = Execution.on(runtime).load(instrumented).compileInference()) {
                     try {
-                        session.run(conditionalInputs(2L * test));
+                        session.run(inputs.apply(test));
                     } catch (IllegalArgumentException failure) {
                         // Only the native check inserted at this site's state transition can report this error.
                         assertEquals("OneHot index is outside depth", failure.getMessage(), "draw probe " + site);
@@ -362,7 +426,7 @@ class OnnxDropoutLoopGradientTest {
         }
     }
 
-    private enum ConditionalGradient { REPLACEMENT, INTERMEDIATE_CUT, TRIP_COUNT, UNUSED_MASK, INDEPENDENT_LOOP, SHARED_KERNEL }
+    private enum ConditionalGradient { REPLACEMENT, INTERMEDIATE_CUT, TRIP_COUNT, UNUSED_MASK, INDEPENDENT_LOOP, SHARED_KERNEL, NESTED }
 
     private Path writeConditionalSource(ConditionalGradient gradient) throws IOException {
         var vector = FLOAT.descriptor(Shape.of(1));
@@ -376,6 +440,16 @@ class OnnxDropoutLoopGradientTest {
         }
         var no = GraphProto.newBuilder().setName("skip")
                 .addNode(node("Identity", "plain", "x")).addOutput(valueInfo("plain", vector));
+        boolean nested = gradient == ConditionalGradient.NESTED;
+        if (nested) {
+            var skip = GraphProto.newBuilder().setName("skip_inner")
+                    .addNode(node("Identity", "plain_inner", "x")).addOutput(valueInfo("plain_inner", vector));
+            yes = GraphProto.newBuilder().setName("check_inner")
+                    .addNode(node("Gather", "inner_gate", "gate", "i"))
+                    .addNode(node("If", "inner_item", "inner_gate").setName("inner_draw")
+                            .addAttribute(branch("then_branch", yes)).addAttribute(branch("else_branch", skip)))
+                    .addOutput(valueInfo("inner_item", vector));
+        }
         var body = GraphProto.newBuilder().setName("conditional_append")
                 .addInput(valueInfo("i", INT.descriptor(SCALAR)))
                 .addInput(valueInfo("keep_running", BOOL.descriptor(SCALAR)))
@@ -410,6 +484,7 @@ class OnnxDropoutLoopGradientTest {
                 .addInitializer(tensor("one", FLOAT, SCALAR).addFloatData(1))
                 .addInitializer(tensor("zero", FLOAT, SCALAR).addFloatData(0))
                 .addNode(node("SequenceConstruct", "initial", "x"));
+        if (nested) graph.addInput(valueInfo("gate", BOOL.descriptor(Shape.ofDimensions(OnnxValueTypes.unknown()))));
         String steps = "steps";
         if (gradient == ConditionalGradient.TRIP_COUNT) {
             graph.addInitializer(tensor("one_step", INT, SCALAR).addInt64Data(1))
@@ -420,7 +495,7 @@ class OnnxDropoutLoopGradientTest {
         if (gradient == ConditionalGradient.INDEPENDENT_LOOP)
             graph.addNode(node("Loop", "independent_samples", "steps", "enter", "initial").addAttribute(branch("body", body)));
         var observed = node("Loop", "samples", steps, "enter", "initial").addAttribute(branch("body", body));
-        if (gradient == ConditionalGradient.REPLACEMENT) observed.setName("selected_dropout");
+        if (gradient == ConditionalGradient.REPLACEMENT || nested) observed.setName("selected_dropout");
         graph.addNode(observed)
                 .addNode(node("ConcatFromSequence", "flat", "samples").addAttribute(integer("axis", 0)))
                 .addNode(node("ReduceSum", "loss", "flat").addAttribute(integer("keepdims", 0)))
@@ -433,9 +508,9 @@ class OnnxDropoutLoopGradientTest {
                                     .addStrings(ByteString.copyFromUtf8("flat"))))
                     .addOutput(valueInfo("d_flat", FLOAT.descriptor(Shape.ofDimensions(OnnxValueTypes.unknown()))));
         } else {
-            graph.addNode(conditionalGradient("dx", "x", "steps", "flags")).addOutput(valueInfo("dx", vector));
-            if (gradient == ConditionalGradient.REPLACEMENT)
-                graph.addNode(conditionalGradient("point_dx", "point", "point_steps", "point_flags"))
+            graph.addNode(conditionalGradient("dx", "x", "steps", "flags", nested)).addOutput(valueInfo("dx", vector));
+            if (gradient == ConditionalGradient.REPLACEMENT || nested)
+                graph.addNode(conditionalGradient("point_dx", "point", "point_steps", "point_flags", nested))
                         .addOutput(valueInfo("point_dx", vector));
         }
         graph.addNode(node("Greater", "retained", "flat", "zero"))
@@ -472,14 +547,19 @@ class OnnxDropoutLoopGradientTest {
         return AttributeProto.newBuilder().setName(name).setType(AttributeType.GRAPH).setG(graph);
     }
 
-    private static NodeProto.Builder conditionalGradient(String output, String point, String steps, String flags) {
-        return node("Gradient", output, point, steps, flags).setDomain(TRAINING)
+    private static NodeProto.Builder conditionalGradient(String output, String point, String steps, String flags, boolean nested) {
+        var fixed = AttributeProto.newBuilder().setName("zs").setType(AttributeType.STRINGS)
+                .addStrings(ByteString.copyFromUtf8("steps")).addStrings(ByteString.copyFromUtf8("flags"));
+        var gradient = node("Gradient", output, point, steps, flags).setDomain(TRAINING)
                 .addAttribute(AttributeProto.newBuilder().setName("y").setType(AttributeType.STRING)
                         .setS(ByteString.copyFromUtf8("loss")))
                 .addAttribute(AttributeProto.newBuilder().setName("xs").setType(AttributeType.STRINGS)
-                        .addStrings(ByteString.copyFromUtf8("x")))
-                .addAttribute(AttributeProto.newBuilder().setName("zs").setType(AttributeType.STRINGS)
-                        .addStrings(ByteString.copyFromUtf8("steps")).addStrings(ByteString.copyFromUtf8("flags")));
+                        .addStrings(ByteString.copyFromUtf8("x")));
+        if (nested) {
+            gradient.addInput("gate");
+            fixed.addStrings(ByteString.copyFromUtf8("gate"));
+        }
+        return gradient.addAttribute(fixed);
     }
 
     private ModelArtifact loadNative(Path source) {

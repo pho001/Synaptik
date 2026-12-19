@@ -6,8 +6,10 @@ import io.github.pho001.synaptik.artifact.StructuredGraph.If;
 import io.github.pho001.synaptik.artifact.StructuredGraph.Kernel;
 import io.github.pho001.synaptik.artifact.StructuredGraph.Kind;
 import io.github.pho001.synaptik.artifact.StructuredGraph.Port;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.StateBinding;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphNode;
@@ -19,11 +21,14 @@ import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.GraphRngState;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.Operation;
+import io.github.pho001.synaptik.tensor.ops.RandomOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.nio.file.Path;
 import java.util.List;
@@ -134,6 +139,64 @@ class StructuredArtifactTest {
         var restored = Artifacts.load(file).program();
         assertEquals(program, restored);
         assertEquals(Artifacts.programFingerprint(program), Artifacts.programFingerprint(restored));
+    }
+
+    @Test void declinesExponentialSharedConditionalTapesBeforeCreatingObservations() {
+        var shared = dropoutArm();
+        // Twelve distinct conditional nodes represent thousands of lexical paths.
+        for (int i = 0; i < 12; i++) {
+            var branch = StructuredOps.conditional(CHOOSE, shared, shared, List.of("branch" + i));
+            shared = new Block(List.of(), List.of(branch), branch.outputs());
+        }
+        assertDeclinesTape(shared);
+    }
+
+    @Test void declinesDeepConditionalTapesEvenWhenTheDeepestPathSharesAShallowArm() {
+        assertDeclinesTape(conditionalChain(dropoutArm(), 80, "linear"));
+        var tail = conditionalChain(dropoutArm(), 40, "tail");
+        var branch = StructuredOps.conditional(CHOOSE, conditionalChain(tail, 40, "head"), tail, List.of("joined"));
+        // The reused tail is visited first at depth one. Its other occurrence
+        // exceeds the depth limit without approaching the shared expansion cap.
+        assertDeclinesTape(new Block(List.of(), List.of(branch), branch.outputs()));
+    }
+
+    private static Block conditionalChain(Block arm, int depth, String prefix) {
+        for (int i = 0; i < depth; i++) {
+            var plain = new Block(List.of(), List.of(), List.of(WEIGHT));
+            var branch = StructuredOps.conditional(CHOOSE, arm, plain, List.of(prefix + i));
+            arm = new Block(List.of(), List.of(branch), branch.outputs());
+        }
+        return arm;
+    }
+
+    private static Block dropoutArm() {
+        var rng = new StateEntry("stream", StateRole.RNG, new TensorDescriptor(DataType.INT64, Shape.of(2)));
+        var cursor = Tensor.input(rng.descriptor());
+        var data = Tensor.input(FLOAT);
+        var draw = RandomOps.dropoutWithMode(data, Tensor.scalar(ScalarValue.float32(.5f)),
+                Tensor.scalar(ScalarValue.bool(true)), GraphRngState.fromTensor(cursor), Optional.empty());
+        var capture = StateCapture.capture(CaptureRequest.forward(List.of(draw.output())).withInputs(List.of(data, cursor)),
+                new StateSchema(List.of(rng)), Map.of(rng.name(), cursor), Map.of(rng.name(), draw.nextState().tensor()));
+        var kernel = new Kernel(List.of(WEIGHT.name()), List.of(new Port("sample", FLOAT_TYPE)), capture,
+                Map.of(), Map.of(rng.name(), rng.name()));
+        return new Block(List.of(), List.of(kernel), kernel.outputs());
+    }
+
+    private static void assertDeclinesTape(Block body) {
+        var iteration = new Port("iteration", new ValueType.Tensor(new TensorDescriptor(DataType.INT64, Shape.scalar())));
+        var limit = new Port("limit", iteration.type());
+        var active = new Port("active", CHOOSE.type());
+        var loop = StructuredOps.loop(Optional.of(limit), Optional.empty(), List.of(),
+                new Block(List.of(iteration, active), body.steps(), List.of(active, body.outputs().getFirst())),
+                List.of("loop_values"));
+        var stream = new Port("data", new ValueType.Tensor(FLOAT.withShape(Shape.of(2))));
+        var scan = StructuredOps.scan(Optional.empty(), false, List.of(stream), List.of(0), List.of(false),
+                List.of(0), List.of(false), new Block(List.of(WEIGHT), body.steps(), body.outputs()), List.of("scan_values"));
+        java.util.function.Supplier<String> names = () -> fail("A declined tape must not allocate temporary names");
+        assertSame(loop, StructuredAdjoints.recordLoopMasks(loop, names).forward());
+        assertSame(scan, StructuredAdjoints.recordScanMasks(scan, names).forward());
+        assertTrue(StructuredAdjoints.jacobianFromLoopMasks(new Block(List.of(WEIGHT, CHOOSE, limit), List.of(loop), loop.outputs()),
+                List.of(0), List.of("dx"), names).isEmpty());
     }
 
     @Test void rejectsAnOwnerOutputAsALexicalCapture() {
