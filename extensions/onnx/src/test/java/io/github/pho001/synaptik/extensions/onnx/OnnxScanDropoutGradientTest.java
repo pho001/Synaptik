@@ -334,7 +334,7 @@ class OnnxScanDropoutGradientTest {
                         .addStrings(ByteString.copyFromUtf8("ratio")).addStrings(ByteString.copyFromUtf8("training")));
     }
 
-    private static boolean draws(List<StructuredGraph.Step> steps, String output) {
+    static boolean draws(List<StructuredGraph.Step> steps, String output) {
         var kernel = steps.stream().filter(StructuredGraph.Kernel.class::isInstance).map(StructuredGraph.Kernel.class::cast)
                 .filter(step -> step.outputs().stream().anyMatch(port -> port.name().equals(output))).findFirst().orElseThrow();
         var pending = new ArrayDeque<Graph>();
