@@ -177,7 +177,9 @@ class DataPreviewTest {
 
     @Test void textPreviewShowsRawUnknownTextSeparatelyFromPaddedTokenIdsAndExactLabels() throws Exception {
         Path vocabulary = write("vocabulary.txt", "alpha\nbeta\n");
-        Path sample = write("sample.txt", "alpha unknown\nbeta " + "z".repeat(300));
+        String prefix = "alpha un\"k\\nown\u007f\nbeta\t\r ";
+        String tail = "z".repeat(255 - prefix.length());
+        Path sample = write("sample.txt", prefix + tail + "😀q");
         Path manifest = write("rows.tsv", "sample.txt\t9007199254740993\n");
         Path config = write("text.properties", common("text")
                 + "text.vocabulary=vocabulary.txt\ntext.length=5\ntext.padding=LEFT\ntext.truncate=RIGHT\n"
@@ -190,10 +192,12 @@ class DataPreviewTest {
             var preview = DataPreview.load(null, config, null, null, false, 0, false, 5);
             String text = String.join("\n", preview.lines());
             assertTrue(preview.source().stream().anyMatch(line -> line.contains("Vocabulary size=4")));
-            assertTrue(text.contains("raw text: \"alpha unknown\\nbeta"));
-            assertTrue(text.contains("(truncated)"));
-            assertFalse(text.contains("z".repeat(257)));
-            assertTrue(text.contains("not current-batch membership"));
+            assertTrue(preview.pipeline().contains("  raw text: \"alpha un\\\"k\\\\nown\\u007f\\nbeta\\t\\r "
+                    + tail + "\" (truncated)"));
+            assertTrue(preview.pipeline().contains("Source examples in manifest order (not current-batch membership):"));
+            assertTrue(preview.pipeline().contains(
+                    "  tokenizer=whitespace; Values shows token IDs for the current batch, not these manifest examples"));
+            assertTrue(preview.values().stream().noneMatch(line -> line.contains("raw text")));
             assertTrue(text.contains("token IDs"));
             assertTrue(text.contains("token mask"));
             assertTrue(text.contains("token lengths"));
@@ -225,29 +229,52 @@ class DataPreviewTest {
         assertTrue(damaged.source().stream().anyMatch(line -> line.startsWith("Vocabulary size: unavailable")));
     }
 
+    @Test void numericPreviewShowsCurrentBatchWithoutDecodingLaterManifestRows() throws Exception {
+        Path first = write("first.txt", "987654321");
+        Path later = write("later.txt", "not a number");
+        write("rows.tsv", "first.txt\t7\nlater.txt\t9\n");
+        Path config = write("numeric.properties", common("numeric") + "numeric.dtype=INT64\nnumeric.shape=\n");
+        var preview = DataPreview.load(null, config, null, null, false, 0, false, 1);
+        assertTrue(preview.values().stream().anyMatch(line -> line.contains("987654321")));
+        assertTrue(preview.pipeline().contains("sample[0] " + first));
+        assertTrue(preview.pipeline().contains("sample[1] " + later));
+        assertTrue(preview.source().contains("Cursor and sampler state unchanged"));
+    }
+
     @Test void imagePreviewShowsOriginalAndTransformedGeometryWithoutTouchingAugmentationState() throws Exception {
         var image = new BufferedImage(2, 1, BufferedImage.TYPE_INT_RGB);
         image.setRGB(0, 0, 0xff0000);
         image.setRGB(1, 0, 0x0000ff);
-        ImageIO.write(image, "png", directory.resolve("pixels.png").toFile());
-        write("rows.tsv", "pixels.png\t7\npixels.png\t8\n");
+        Path firstSample = directory.resolve("z.png");
+        Path secondSample = directory.resolve("a.png");
+        ImageIO.write(image, "png", firstSample.toFile());
+        Files.copy(firstSample, secondSample);
+        Files.copy(firstSample, directory.resolve("m.png"));
+        write("rows.tsv", "z.png\t7\na.png\t8\nm.png\t9\n");
         Path config = write("image.properties", common("image")
                 + "image.layout=CHW\nimage.width=1\nimage.height=2\nimage.scale=1\nimage.offset=-0.5\n"
                 + "image.flip.horizontal=0.5\nprefetch=2\nshuffle=true\nseed=37\n");
         try (var live = DataSources.open(null, config, false, 0, false)) {
             var before = live.source().snapshot();
             byte[] expected = live.source().peek().inputs().getFirst().toByteArray();
-            String first = String.join("\n", DataPreview.load(null, config, null, null, false, 0, false, 2).lines());
-            String second = String.join("\n", DataPreview.load(null, config, null, null, false, 0, false, 2).lines());
-            assertEquals(first, second);
-            assertTrue(first.contains("decoded image: 2x1"));
-            assertTrue(first.contains("channels=3 RGB"));
-            assertTrue(first.contains("output: 1x2; layout=CHW"));
-            assertTrue(first.contains("image pixels"));
+            var preview = DataPreview.load(null, config, null, null, false, 0, false, 2);
+            assertEquals(preview, DataPreview.load(null, config, null, null, false, 0, false, 2));
+            String header = "Source examples in manifest order (not current-batch membership):";
+            int examplesStart = preview.pipeline().indexOf(header);
+            assertTrue(examplesStart >= 0);
+            assertEquals(List.of(header,
+                    "sample[0] " + firstSample,
+                    "  decoded image: 2x1; channels=4 ARGB8 sRGB; pipeline channels=3 RGB",
+                    "  output: 1x2; layout=CHW; resize=true; scale=1.0; offset=-0.5; horizontal flip probability=0.5",
+                    "sample[1] " + secondSample,
+                    "  decoded image: 2x1; channels=4 ARGB8 sRGB; pipeline channels=3 RGB",
+                    "  output: 1x2; layout=CHW; resize=true; scale=1.0; offset=-0.5; horizontal flip probability=0.5",
+                    "Further source examples omitted (3 total)"), preview.pipeline().subList(examplesStart, preview.pipeline().size()));
+            assertTrue(preview.values().stream().anyMatch(line -> line.contains("image pixels")));
             assertEquals(before, live.source().snapshot());
             assertArrayEquals(expected, live.source().peek().inputs().getFirst().toByteArray());
         }
-        Files.writeString(directory.resolve("pixels.png"), "not an image");
+        Files.writeString(firstSample, "not an image");
         assertThrows(IOException.class, () -> DataPreview.load(null, config, null, null, false, 0, false, 2));
     }
 

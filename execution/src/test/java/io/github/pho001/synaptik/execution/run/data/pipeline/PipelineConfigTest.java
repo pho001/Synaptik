@@ -49,13 +49,53 @@ class PipelineConfigTest {
         assertThrows(IllegalArgumentException.class, () -> PipelineConfig.load(write("full.properties", incomplete)).open());
     }
 
+    @Test void textPreviewUsesManifestOrderAndClipsOnlyAtCodePointBoundaries() throws Exception {
+        write("vocabulary.txt", "test\n");
+        String prefix = "a".repeat(511);
+        Path first = write("z.txt", prefix + "😀");
+        Path second = write("a.txt", "é😀");
+        Path third = write("m.txt", "");
+        Path fourth = write("b.txt", "test");
+        write("rows.tsv", "z.txt\t1\na.txt\t2\nm.txt\t3\nb.txt\t4\nmissing.txt\t5\n");
+        var config = PipelineConfig.load(write("text.properties", common("text")
+                + "text.vocabulary=vocabulary.txt\ntext.length=2\ntext.padding=RIGHT\ntext.truncate=REJECT\n"
+                + "shuffle=true\nseed=17\n"));
+
+        var previews = config.previewSamples(4, 512);
+        assertEquals(List.of(new PipelineConfig.TextPreview(first, prefix, true),
+                new PipelineConfig.TextPreview(second, "é😀", false),
+                new PipelineConfig.TextPreview(third, "", false),
+                new PipelineConfig.TextPreview(fourth, "test", false)), previews);
+        assertThrows(UnsupportedOperationException.class, previews::clear);
+        assertEquals(List.of(new PipelineConfig.TextPreview(first, "aaa", true),
+                new PipelineConfig.TextPreview(second, "é😀", false)), config.previewSamples(2, 3));
+        assertEquals(List.of(new PipelineConfig.TextPreview(first, "", true),
+                new PipelineConfig.TextPreview(second, "", true),
+                new PipelineConfig.TextPreview(third, "", false)), config.previewSamples(3, 0));
+
+        Files.delete(first);
+        assertEquals(List.of(), config.previewSamples(0, 0));
+        assertThrows(IOException.class, () -> config.previewSamples(1, 0));
+        assertThrows(IllegalArgumentException.class, () -> config.previewSamples(-1, 32));
+        assertThrows(IllegalArgumentException.class, () -> config.previewSamples(5, 32));
+        assertThrows(IllegalArgumentException.class, () -> config.previewSamples(0, -1));
+        assertThrows(IllegalArgumentException.class, () -> config.previewSamples(0, 513));
+    }
+
     @Test void numericFilesAreLazyExactlyTypedAndRelocatableWithAuthoritativeResume() throws Exception {
-        write("a.txt", "9007199254740993 -9223372036854775808");
-        write("b.txt", "17 18");
+        Path firstPath = write("a.txt", "9007199254740993 -9223372036854775808");
+        Path secondPath = write("b.txt", "17 18");
         write("rows.tsv", "a.txt\t9223372036854775807\nb.txt\t-9007199254740993\n");
         Path config = write("numeric.properties", common("numeric") + "numeric.dtype=INT64\nnumeric.shape=2\nseed=17\nprefetch=2\nshuffle=true\n");
         PipelineConfig loaded = PipelineConfig.load(config);
-        assertTrue(loaded.sourcePaths().contains(directory.resolve("a.txt")));
+        assertTrue(loaded.sourcePaths().contains(firstPath));
+        var previews = loaded.previewSamples(4, 0);
+        assertEquals(List.of(firstPath, secondPath), previews.stream().map(PipelineConfig.PreviewSample::path).toList());
+        var firstPreview = assertInstanceOf(PipelineConfig.NumericPreview.class, previews.getFirst());
+        var secondPreview = assertInstanceOf(PipelineConfig.NumericPreview.class, previews.getLast());
+        assertEquals(new TensorDescriptor(DataType.INT64, Shape.of(2)), firstPreview.value().descriptor());
+        assertArrayEquals(new long[] {9007199254740993L, Long.MIN_VALUE}, firstPreview.value().toLongArray());
+        assertArrayEquals(new long[] {17, 18}, secondPreview.value().toLongArray());
         try (BatchSource source = loaded.open()) {
             var first = source.peek();
             source.advance();
@@ -84,6 +124,8 @@ class PipelineConfigTest {
         }
         // File hashes are captured at open, not decoded eagerly. Invalid payload fails only on peek.
         write("a.txt", "not-an-integer");
+        assertArrayEquals(new long[] {9007199254740993L, Long.MIN_VALUE}, firstPreview.value().toLongArray());
+        assertThrows(IOException.class, () -> loaded.previewSamples(1, 0));
         try (BatchSource source = loaded.open()) {
             assertThrows(Exception.class, () -> { while (source.peek() != null) source.advance(); });
         }
@@ -93,11 +135,19 @@ class PipelineConfigTest {
         BufferedImage image = new BufferedImage(2, 1, BufferedImage.TYPE_INT_RGB);
         image.setRGB(0, 0, 0xff0000);
         image.setRGB(1, 0, 0x0000ff);
-        ImageIO.write(image, "png", directory.resolve("pixels.png").toFile());
+        Path pixels = directory.resolve("pixels.png");
+        ImageIO.write(image, "png", pixels.toFile());
         write("rows.tsv", "pixels.png\t7\npixels.png\t8\npixels.png\t9\n");
         String imageSettings = "image.layout=CHW\nimage.width=2\nimage.height=2\nimage.scale=0.00392156862745098\nimage.offset=-0.5\nimage.flip.horizontal=1\n";
         Path config = write("images.properties", common("image") + imageSettings);
-        try (BatchSource source = PipelineConfig.load(config).open()) {
+        var loaded = PipelineConfig.load(config);
+        assertEquals(List.of(new PipelineConfig.ImagePreview(pixels, 2, 1, 2, 2,
+                PipelineConfig.ImageLayout.CHW, true, 0.00392156862745098, -.5, 1)), loaded.previewSamples(1, 0));
+        var fixed = PipelineConfig.load(write("fixed-image.properties", common("image")
+                + "image.layout=HWC\nimage.shape=1,2,3\nimage.scale=1\nimage.offset=0\n"));
+        assertEquals(List.of(new PipelineConfig.ImagePreview(pixels, 2, 1, 2, 1,
+                PipelineConfig.ImageLayout.HWC, false, 1, 0, 0)), fixed.previewSamples(1, 0));
+        try (BatchSource source = loaded.open()) {
             assertArrayEquals(new long[] {1, 3, 2, 2}, source.inputDescriptors().getFirst().shape().toLongArray());
             assertArrayEquals(new float[] {-.5f,.5f,-.5f,.5f, -.5f,-.5f,-.5f,-.5f, .5f,-.5f,.5f,-.5f}, source.peek().inputs().getFirst().toFloatArray());
         }

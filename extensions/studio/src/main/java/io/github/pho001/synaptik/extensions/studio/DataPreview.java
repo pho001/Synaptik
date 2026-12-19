@@ -125,8 +125,51 @@ final class DataPreview {
         lines.add("Pipeline: " + config.summary());
         lines.add("Configured input order: " + config.inputNames());
         lines.add("Batch size, sampler, tokenizer and transforms are defined by the pipeline configuration.");
-        lines.addAll(config.previewSamples(2, 256));
+        var manifest = config.sampleRows();
+        int count = Math.min(2, manifest.size());
+        // Numeric lanes already come from the current batch. Listing other
+        // manifest rows must not decode them or reject a valid current batch.
+        var decoded = "numeric".equals(config.configuration().get("reader"))
+                ? List.<PipelineConfig.PreviewSample>of() : config.previewSamples(count, 256);
+        lines.add("Source examples in manifest order (not current-batch membership):");
+        for (int i = 0; i < count; i++) {
+            lines.add("sample[" + i + "] " + manifest.get(i).path());
+            if (decoded.isEmpty()) continue;
+            switch (decoded.get(i)) {
+                case PipelineConfig.TextPreview text -> {
+                    lines.add("  raw text: \"" + escapeText(text.prefix()) + "\"" + (text.truncated() ? " (truncated)" : ""));
+                    lines.add("  tokenizer=whitespace; Values shows token IDs for the current batch, not these manifest examples");
+                }
+                case PipelineConfig.ImagePreview image -> {
+                    lines.add("  decoded image: " + image.sourceWidth() + "x" + image.sourceHeight()
+                            + "; channels=4 ARGB8 sRGB; pipeline channels=3 RGB");
+                    lines.add("  output: " + image.outputWidth() + "x" + image.outputHeight() + "; layout=" + image.layout()
+                            + "; resize=" + image.resize() + "; scale=" + image.scale() + "; offset=" + image.offset()
+                            + "; horizontal flip probability=" + image.horizontalFlipProbability());
+                }
+                case PipelineConfig.NumericPreview ignored -> {} // Numeric lanes are displayed for the current batch.
+            }
+        }
+        if (manifest.size() > count) lines.add("Further source examples omitted (" + manifest.size() + " total)");
         return List.copyOf(lines);
+    }
+
+    private static String escapeText(String text) {
+        var escaped = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            switch (c) {
+                case '\\', '"' -> escaped.append('\\').append(c);
+                case '\n' -> escaped.append("\\n");
+                case '\r' -> escaped.append("\\r");
+                case '\t' -> escaped.append("\\t");
+                default -> {
+                    if (Character.isISOControl(c)) escaped.append(String.format("\\u%04x", (int) c));
+                    else escaped.append(c);
+                }
+            }
+        }
+        return escaped.toString();
     }
 
     /** Complete provider admission before replacing this independently owned source's cursor. */

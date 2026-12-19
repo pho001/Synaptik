@@ -510,56 +510,100 @@ public final class PipelineConfig {
         return List.copyOf(names);
     }
 
+    /** One detached source sample from a manifest row, before batching. */
+    public sealed interface PreviewSample permits TextPreview, ImagePreview, NumericPreview {
+        /** {@return the resolved source path of this manifest row} */
+        Path path();
+    }
+
     /**
-     * Bounded manifest examples, not claims about membership in the current shuffled batch.
-     * Uses the same bounded decoders as the pipeline, without opening or changing a source.
+     * Decoded UTF-8 before whitespace tokenization, without display escaping or normalization.
      *
-     * <p>Consumer example (explicit initialization and ownership):</p>
+     * @param path resolved source path
+     * @param prefix source text prefix ending at a complete Unicode code point
+     * @param truncated whether the prefix omits any decoded text
+     */
+    public record TextPreview(Path path, String prefix, boolean truncated) implements PreviewSample {}
+
+    /** Axis order of the pipeline's three-channel RGB output. */
+    public enum ImageLayout {
+        /** Height, width, channels. */
+        HWC,
+        /** Channels, height, width. */
+        CHW
+    }
+
+    /**
+     * First-frame dimensions from a bounded ARGB8 sRGB decode, and the declared RGB output
+     * settings. Retains no pixels and does not apply the output transforms.
+     *
+     * @param path resolved source path
+     * @param sourceWidth decoded width in pixels
+     * @param sourceHeight decoded height in pixels
+     * @param outputWidth configured output width in pixels
+     * @param outputHeight configured output height in pixels
+     * @param layout configured RGB output axis order
+     * @param resize whether nearest source-coordinate resizing is configured
+     * @param scale multiplier applied to RGB channels in the range [0,255]
+     * @param offset value added after scaling each channel
+     * @param horizontalFlipProbability configured sample-context flip probability in [0,1]
+     */
+    public record ImagePreview(Path path, int sourceWidth, int sourceHeight, int outputWidth, int outputHeight,
+                               ImageLayout layout, boolean resize, double scale, double offset,
+                               double horizontalFlipProbability) implements PreviewSample {}
+
+    /**
+     * Decoded numeric values before batching, with the pipeline's declared dtype and sample shape.
+     *
+     * @param path resolved source path
+     * @param value immutable exact decoded numeric value
+     */
+    public record NumericPreview(Path path, HostValue value) implements PreviewSample {}
+
+    /**
+     * Uses the configured reader's bounded decoders without opening a batch source.
+     * A zero sample limit returns an empty list without reading any sample files.
+     *
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
      * @param maxSamples maximum manifest examples to preview, restricted to 0 through 4
-     * @param maxTextChars maximum source text characters per preview, restricted to 0 through 512
-     * @return bounded manifest-order decoded source descriptions, not current shuffled-batch membership
-     * @throws java.io.IOException if a bounded external source example cannot be read or decoded
+     * @param maxTextChars maximum UTF-16 code units in a text prefix, restricted to 0 through 512
+     * @return immutable detached samples in manifest order, not membership in the current shuffled batch
+     * @throws IllegalArgumentException if either limit is outside its allowed range
+     * @throws IOException if a selected source example cannot be read or decoded
      */
-    public List<String> previewSamples(int maxSamples, int maxTextChars) throws IOException {
+    public List<PreviewSample> previewSamples(int maxSamples, int maxTextChars) throws IOException {
         if (maxSamples < 0 || maxSamples > 4 || maxTextChars < 0 || maxTextChars > 512) {
             throw invalid("Sample preview limits require samples in [0,4] and text characters in [0,512]");
         }
-        var lines = new ArrayList<String>();
-        lines.add("Source examples in manifest order (not current-batch membership):");
-        for (int i = 0; i < Math.min(maxSamples, samples.size()); i++) {
+        if (maxSamples == 0) return List.of();
+
+        int count = Math.min(maxSamples, samples.size());
+        var previews = new ArrayList<PreviewSample>(count);
+        for (int i = 0; i < count; i++) {
             Path path = samples.get(i);
-            lines.add("sample[" + i + "] " + path);
-            if (reader.equals("text")) {
-                String text;
-                try (var stream = Files.newInputStream(path)) { text = readText(stream); }
-                int end = Math.min(maxTextChars, text.length());
-                if (end > 0 && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
-                var escaped = new StringBuilder();
-                for (int j = 0; j < end; j++) {
-                    char c = text.charAt(j);
-                    if (c == '\\' || c == '"') escaped.append('\\').append(c);
-                    else if (Character.isISOControl(c)) escaped.append(switch (c) {
-                        case '\n' -> "\\n";
-                        case '\r' -> "\\r";
-                        case '\t' -> "\\t";
-                        default -> String.format("\\u%04x", (int) c);
-                    });
-                    else escaped.append(c);
+            previews.add(switch (reader) {
+                case "text" -> {
+                    String text = TextReaders.read(path, StandardCharsets.UTF_8, TEXT_LIMITS);
+                    int end = Math.min(maxTextChars, text.length());
+                    if (end > 0 && end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+                    yield new TextPreview(path, text.substring(0, end), end < text.length());
                 }
-                lines.add("  raw text: \"" + escaped + "\"" + (end < text.length() ? " (truncated)" : ""));
-                lines.add("  tokenizer=whitespace; IDs below are transformed tokens, not decoded source text");
-            } else if (reader.equals("image")) {
-                ImageData image = ImageReaders.read(path);
-                lines.add("  decoded image: " + image.width() + "x" + image.height()
-                        + "; channels=4 ARGB8 sRGB; pipeline channels=3 RGB");
-                lines.add("  output: " + imageWidth + "x" + imageHeight + "; layout=" + (chw ? "CHW" : "HWC")
-                        + "; resize=" + resize + "; scale=" + scale + "; offset=" + offset
-                        + "; horizontal flip probability=" + flip);
-            }
+                case "image" -> {
+                    ImageData image = ImageReaders.read(path);
+                    yield new ImagePreview(path, image.width(), image.height(), imageWidth, imageHeight,
+                            chw ? ImageLayout.CHW : ImageLayout.HWC, resize, scale, offset, flip);
+                }
+                case "numeric" -> {
+                    try (var stream = Files.newInputStream(path)) {
+                        yield new NumericPreview(path, readNumeric(stream));
+                    } catch (IllegalArgumentException failure) {
+                        throw new IOException("Cannot decode numeric sample: " + path, failure);
+                    }
+                }
+                default -> throw new AssertionError(reader);
+            });
         }
-        if (samples.size() > maxSamples) lines.add("Further source examples omitted (" + samples.size() + " total)");
-        return List.copyOf(lines);
+        return List.copyOf(previews);
     }
 
     /**
@@ -747,7 +791,7 @@ public final class PipelineConfig {
 
     private BatchSource openFixed(FileSamples manifest, String identity) throws IOException {
         return switch (reader) {
-            case "numeric" -> lazy(manifest.dataset(identity, stream -> numbers(readText(stream), input, false))
+            case "numeric" -> lazy(manifest.dataset(identity, this::readNumeric)
                     .map(identity, (value, ctx) -> List.of(value, targets.get(ctx.index()))), 0, seed);
             case "image" -> lazy(manifest.dataset(identity, ImageReaders::read)
                     .map(identity, (value, ctx) -> List.of(image(value, ctx.random(0).nextDouble() < flip), targets.get(ctx.index()))), 0, seed);
@@ -847,6 +891,10 @@ public final class PipelineConfig {
             }
         }
         return HostValue.floats(input.shape(), data);
+    }
+
+    private HostValue readNumeric(InputStream stream) throws IOException {
+        return numbers(readText(stream), input, false);
     }
 
     private static HostValue numbers(String text, TensorDescriptor descriptor, boolean commas) {

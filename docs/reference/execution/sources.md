@@ -49,7 +49,15 @@ All source implementations support `inputDescriptors`, admitted `inputSignatures
 
 ## Closed-schema pipeline configuration
 
-`PipelineConfig.load(path)` parses strict UTF-8 Java Properties with a 1 MiB configuration ceiling; duplicate and unknown keys reject. `restore(originalFile,snapshot)` reuses saved normalized properties while resolving relative inputs against the original configuration's parent. It does not embed the corpus/vocabulary. `configuration()` returns detached properties; `configurationPath()` the original normalized location; `sourcePaths()` includes configuration, manifest, vocabulary and sample inputs for overwrite protection. `summary()` reports reader/geometry/batch/prefetch; `inputNames()` matches source ABI slot order. `sampleRows()` returns immutable `Sample(path,targetValues)` manifest rows and `batchSize()` the declared full size. `previewSamples(maxSamples,maxTextChars)` allows 0–4 examples and 0–512 text characters; it previews bounded source data in **manifest order**, not membership in the next shuffled batch. `open()` constructs the source; text buckets may require bounded length metadata scans.
+`PipelineConfig.load(path)` parses strict UTF-8 Java Properties with a 1 MiB configuration ceiling; duplicate and unknown keys reject. `restore(originalFile,snapshot)` reuses saved normalized properties while resolving relative inputs against the original configuration's parent. It does not embed the corpus/vocabulary. `configuration()` returns detached properties; `configurationPath()` the original normalized location; `sourcePaths()` includes configuration, manifest, vocabulary and sample inputs for overwrite protection. `summary()` reports reader/geometry/batch/prefetch; `inputNames()` matches source ABI slot order. `sampleRows()` returns immutable `Sample(path,targetValues)` manifest rows and `batchSize()` the declared full size. `open()` constructs the source; text buckets may require bounded length metadata scans.
+
+`previewSamples(maxSamples,maxTextChars)` returns an immutable list of detached `PreviewSample` values in **manifest order**, not membership in the next shuffled batch. Pass 0–4 for `maxSamples` and 0–512 UTF-16 code units for `maxTextChars`. A zero sample limit does not read sample files. Each sample has its resolved path and typed source data:
+
+- `TextPreview`: an unescaped prefix that never splits a Unicode code point, with a truncation flag.
+- `ImagePreview`: first-frame dimensions from a bounded ARGB8 sRGB decode, plus the configured RGB output dimensions, layout, resize, scale, offset and flip probability. It keeps no pixels and applies no output transforms.
+- `NumericPreview`: an immutable `HostValue` with the declared per-sample shape, dtype and exact decoded values.
+
+Previewing neither opens nor advances a batch source.
 
 | Property family | Meaning |
 | --- | --- |

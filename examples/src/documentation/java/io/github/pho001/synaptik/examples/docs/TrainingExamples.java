@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.*;
 import io.github.pho001.synaptik.execution.run.*;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
+import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
 import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
@@ -566,10 +567,15 @@ public final class TrainingExamples {
             Files.writeString(properties, "reader=numeric\nmanifest=manifest.tsv\nbatch.size=1\n"
                     + "batch.last=REQUIRE_FULL\nshuffle=false\nprefetch=0\n"
                     + "numeric.dtype=FLOAT64\nnumeric.shape=1\ntarget.dtype=FLOAT64\ntarget.shape=\n");
-            var pipeline = io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.load(properties);
-            var restored = io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig
-                    .restore(properties, pipeline.configuration());
-            List<String> preview = pipeline.previewSamples(2, 32); // Manifest order, not shuffled batch membership.
+            var pipeline = PipelineConfig.load(properties);
+            var restored = PipelineConfig.restore(properties, pipeline.configuration());
+            List<PipelineConfig.PreviewSample> preview = pipeline.previewSamples(2, 32);
+            // Detached F64[1] values in manifest order, independent of next-batch membership.
+            if (preview.size() != 2 || !(preview.getFirst() instanceof PipelineConfig.NumericPreview firstSample)
+                    || !(preview.getLast() instanceof PipelineConfig.NumericPreview secondSample)
+                    || !firstSample.path().equals(directory.resolve("sample1.txt"))
+                    || firstSample.value().toDoubleArray()[0] != 1
+                    || secondSample.value().toDoubleArray()[0] != 2) throw new AssertionError("Decoded source examples");
             try (var source = restored.open()) {
                 var initialCursor = source.snapshot();
                 TrainingBatch first = source.peek();
@@ -578,7 +584,7 @@ public final class TrainingExamples {
                         || pipeline.sampleRows().size() != 4 || pipeline.batchSize() != 1
                         || !pipeline.configurationPath().equals(properties.toAbsolutePath().normalize())
                         || pipeline.inputNames().size() != 2 || pipeline.sourcePaths().size() != 6
-                        || pipeline.summary().isBlank() || preview.isEmpty()) throw new AssertionError("Pipeline metadata");
+                        || pipeline.summary().isBlank()) throw new AssertionError("Pipeline metadata");
                 source.advance();
                 source.validateRestore(initialCursor);
                 source.restore(initialCursor);
@@ -598,8 +604,8 @@ public final class TrainingExamples {
             var observed = new java.util.ArrayList<io.github.pho001.synaptik.execution.run.data.DataSplits.Progress>();
             var result = io.github.pho001.synaptik.execution.run.data.DataSplits.create(plan, () -> false, observed::add);
             // ORDERED sample split: train [1,2], validation [3,4]; each new source has two full batches.
-            try (var train = io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.load(result.training()).open();
-                 var validation = io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.load(result.validation()).open()) {
+            try (var train = PipelineConfig.load(result.training()).open();
+                 var validation = PipelineConfig.load(result.validation()).open()) {
                 if (plan.trainingSamples() != 2 || result.trainingSamples() != 2 || result.validationSamples() != 2
                         || !result.training().equals(plan.training()) || !result.validation().equals(plan.validation())
                         || train.examplesPerEpoch() != 2 || validation.examplesPerEpoch() != 2
