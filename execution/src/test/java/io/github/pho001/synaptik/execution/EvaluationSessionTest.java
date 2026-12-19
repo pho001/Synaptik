@@ -26,11 +26,11 @@ import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.trace.TraceEvent;
 import io.github.pho001.synaptik.trace.TracePayload;
 import io.github.pho001.synaptik.trace.TracePhase;
-import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.LossScaling;
-import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
+import io.github.pho001.synaptik.training.optimizer.AdamW;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import org.junit.jupiter.api.Test;
 
 import java.nio.ByteBuffer;

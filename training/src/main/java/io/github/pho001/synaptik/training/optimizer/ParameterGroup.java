@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.training;
+package io.github.pho001.synaptik.training.optimizer;
 
 import java.util.HashSet;
 import java.util.List;

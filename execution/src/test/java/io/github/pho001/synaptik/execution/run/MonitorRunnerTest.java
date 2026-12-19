@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.execution.run;
 
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
@@ -14,7 +15,6 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

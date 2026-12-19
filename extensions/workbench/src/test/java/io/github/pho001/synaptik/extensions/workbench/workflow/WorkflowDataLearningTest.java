@@ -50,9 +50,9 @@ import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
-import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -416,7 +416,7 @@ class WorkflowDataLearningTest {
         var first = WorkflowModels.model(firstRun.value());
         assertEquals(originalSource, first.model().program().source().orElseThrow());
         assertEquals(originalProgram.portNames(), first.model().program().portNames());
-        var optimizer = assertInstanceOf(io.github.pho001.synaptik.training.AdamW.class,
+        var optimizer = assertInstanceOf(io.github.pho001.synaptik.training.optimizer.AdamW.class,
                 first.model().program().training().orElseThrow().optimizer());
         assertEquals(.8, optimizer.beta1());
         assertEquals(.02, optimizer.weightDecay());

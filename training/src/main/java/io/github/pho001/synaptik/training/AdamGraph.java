@@ -3,6 +3,9 @@ package io.github.pho001.synaptik.training;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.training.internal.StatePaths;
+import io.github.pho001.synaptik.training.optimizer.Adam;
+import io.github.pho001.synaptik.training.optimizer.AdamW;
+import io.github.pho001.synaptik.training.optimizer.Optimizer;
 
 import java.util.EnumMap;
 import java.util.HashMap;

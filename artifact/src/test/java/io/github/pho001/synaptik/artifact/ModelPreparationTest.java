@@ -16,7 +16,7 @@ import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import java.nio.ByteBuffer;

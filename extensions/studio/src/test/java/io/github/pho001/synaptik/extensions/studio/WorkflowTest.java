@@ -34,10 +34,10 @@ import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
-import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.trace.TracePhase;
 import org.junit.jupiter.api.Test;
@@ -843,7 +843,7 @@ class WorkflowTest {
                     .optimizer(new Sgd(.2));
             try (var session = builder.compile()) { session.save(legacyModel); }
             try (var session = builder.learningRate(schedule).gradientAccumulation()
-                    .parameterGroup(new io.github.pho001.synaptik.training.ParameterGroup(model.parameters(), new Sgd(.1, .4, .01)))
+                    .parameterGroup(new io.github.pho001.synaptik.training.optimizer.ParameterGroup(model.parameters(), new Sgd(.1, .4, .01)))
                     .compile()) { session.save(modelFile); }
         }
         var one = HostValue.doubles(Shape.of(1, 1), 1);
@@ -929,9 +929,9 @@ class WorkflowTest {
              var session = Execution.on(runtime).training(model).initialState(initial)
                      .objective(model.outputDescriptor(), (value, target) -> value.sub(target).mul(value.sub(target)).sum())
                      .optimizer(new Sgd(.001, .5, .01).nesterov(true))
-                     .parameterGroup(new io.github.pho001.synaptik.training.ParameterGroup(
+                     .parameterGroup(new io.github.pho001.synaptik.training.optimizer.ParameterGroup(
                              List.of(model.parameters().get(1)),
-                             new io.github.pho001.synaptik.training.Adam(.002, .8, .95, 1e-7, .02)))
+                             new io.github.pho001.synaptik.training.optimizer.Adam(.002, .8, .95, 1e-7, .02)))
                      .learningRate(LearningRateSchedule.warmupCosine(2, 12).minRatio(.2))
                      .gradientAccumulation().compile();
              var source = BatchFiles.open(data)) {

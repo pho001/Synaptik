@@ -1,9 +1,10 @@
 package io.github.pho001.synaptik.training.internal;
 
-import io.github.pho001.synaptik.training.Adam;
-import io.github.pho001.synaptik.training.AdamW;
-import io.github.pho001.synaptik.training.Optimizer;
-import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.optimizer.Adam;
+import io.github.pho001.synaptik.training.optimizer.AdamW;
+import io.github.pho001.synaptik.training.optimizer.Optimizer;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
+
 import java.util.List;
 import java.util.Objects;
 

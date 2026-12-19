@@ -31,7 +31,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;

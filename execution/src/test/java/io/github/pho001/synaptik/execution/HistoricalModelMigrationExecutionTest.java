@@ -16,7 +16,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
-import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;

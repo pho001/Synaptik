@@ -7,7 +7,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.trace.TraceContext;
-import io.github.pho001.synaptik.training.Optimizer;
+import io.github.pho001.synaptik.training.optimizer.Optimizer;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import java.util.Collections;
 import java.util.LinkedHashMap;

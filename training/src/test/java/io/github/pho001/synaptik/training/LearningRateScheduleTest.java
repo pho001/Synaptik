@@ -7,6 +7,8 @@ import io.github.pho001.synaptik.tensor.dtype.*;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.operation.*;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.optimizer.AdamW;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import io.github.pho001.synaptik.training.schedule.*;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;

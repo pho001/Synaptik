@@ -27,7 +27,7 @@ import io.github.pho001.synaptik.trace.TraceEvent;
 import io.github.pho001.synaptik.trace.TracePayload;
 import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.training.GradientMode;
-import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 

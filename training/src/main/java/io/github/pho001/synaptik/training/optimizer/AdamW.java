@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.training;
+package io.github.pho001.synaptik.training.optimizer;
 
 /**
  * Adam with bias-corrected moments, epsilon outside the square root, and decoupled weight decay.

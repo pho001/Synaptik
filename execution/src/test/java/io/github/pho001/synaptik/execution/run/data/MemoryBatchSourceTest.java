@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.execution.run.data;
 
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.data.Datasets;
@@ -15,7 +16,6 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.training.Sgd;
 import java.lang.foreign.ValueLayout;
 import java.util.ArrayList;
 import java.util.Arrays;

@@ -21,6 +21,11 @@ import io.github.pho001.synaptik.tensor.operation.*;
 import io.github.pho001.synaptik.tensor.ops.GridSampleOps;
 import io.github.pho001.synaptik.tensor.shape.*;
 import io.github.pho001.synaptik.training.*;
+import io.github.pho001.synaptik.training.optimizer.Adam;
+import io.github.pho001.synaptik.training.optimizer.AdamW;
+import io.github.pho001.synaptik.training.optimizer.Optimizer;
+import io.github.pho001.synaptik.training.optimizer.ParameterGroup;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import java.lang.reflect.*;
 import java.nio.charset.StandardCharsets;
@@ -484,6 +489,11 @@ final class WireTypes {
         // Record signatures retain the original wire name, including in generic component types.
         if (type == ProgramRoot.class) return "io.github.pho001.synaptik.artifact.ModelProgram";
         if (type == TrainingStep.class) return "io.github.pho001.synaptik.artifact.TrainingProgram";
+        if (type == Optimizer.class) return "io.github.pho001.synaptik.training.Optimizer";
+        if (type == Sgd.class) return "io.github.pho001.synaptik.training.Sgd";
+        if (type == Adam.class) return "io.github.pho001.synaptik.training.Adam";
+        if (type == AdamW.class) return "io.github.pho001.synaptik.training.AdamW";
+        if (type == ParameterGroup.class) return "io.github.pho001.synaptik.training.ParameterGroup";
         if (type instanceof ParameterizedType parameterized) {
             var arguments = new StringJoiner(", ", parameterized.getRawType().getTypeName() + "<", ">");
             for (Type argument : parameterized.getActualTypeArguments()) arguments.add(wireTypeName(argument));

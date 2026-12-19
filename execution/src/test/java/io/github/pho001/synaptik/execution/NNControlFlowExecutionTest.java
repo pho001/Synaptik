@@ -26,7 +26,7 @@ import io.github.pho001.synaptik.tensor.dtype.*;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import io.github.pho001.synaptik.xla.XlaBackend;
 import java.io.IOException;
 import java.nio.file.Path;

@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
+import io.github.pho001.synaptik.training.optimizer.ParameterGroup;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 
 import java.util.Collections;

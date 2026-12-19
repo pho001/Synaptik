@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.execution;
 
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
@@ -28,7 +29,6 @@ import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.trace.TraceEvent;
 import io.github.pho001.synaptik.trace.TracePayload;
 import io.github.pho001.synaptik.trace.TracePhase;
-import io.github.pho001.synaptik.training.Sgd;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

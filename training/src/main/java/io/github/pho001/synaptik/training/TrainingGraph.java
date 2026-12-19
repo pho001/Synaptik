@@ -13,6 +13,10 @@ import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.training.internal.StatePaths;
+import io.github.pho001.synaptik.training.optimizer.Adam;
+import io.github.pho001.synaptik.training.optimizer.AdamW;
+import io.github.pho001.synaptik.training.optimizer.Optimizer;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 

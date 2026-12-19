@@ -5,6 +5,7 @@ import io.github.pho001.synaptik.tensor.dtype.BFloat16Bits;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.Float16Bits;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 
 /** A coefficient is validated and published in the exact representation of its working dtype. */
 final class OptimizerScalars {

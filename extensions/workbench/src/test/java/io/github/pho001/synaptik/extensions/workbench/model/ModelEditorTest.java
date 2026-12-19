@@ -66,7 +66,7 @@ import io.github.pho001.synaptik.tensor.operation.SpatialOperation.PoolPadding;
 import io.github.pho001.synaptik.tensor.operation.SpatialOperation.TransposedConvolution;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.training.Sgd;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;

@@ -26,9 +26,9 @@ import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import io.github.pho001.synaptik.training.AccumulationState;
-import io.github.pho001.synaptik.training.AdamW;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
+import io.github.pho001.synaptik.training.optimizer.AdamW;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import java.io.ByteArrayInputStream;
@@ -101,7 +101,7 @@ class RunFilesTest {
         var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, weight.descriptor())));
         var states = Map.of("weight", weight);
         var step = TrainingStep.capture(new TrainingRequest(output.sum(), List.of(input), schema, states, List.of("weight")),
-                new io.github.pho001.synaptik.training.Sgd(.1));
+                new io.github.pho001.synaptik.training.optimizer.Sgd(.1));
         var inference = StateCapture.capture(CaptureRequest.forward(List.of(output)).withInputs(List.of(input, weight)),
                 schema, states, Map.of());
         var bindings = new LinkedHashMap<Dimension, Long>();
@@ -1553,10 +1553,10 @@ class RunFilesTest {
     private static ModelArtifact accumulationModel(boolean scheduled) {
         var p = io.github.pho001.synaptik.tensor.Tensor.input(DataType.FLOAT64, Shape.scalar());
         var schema = new StateSchema(List.of(new StateEntry("p", StateRole.PARAMETER, p.descriptor())));
-        var optimizer = new io.github.pho001.synaptik.training.Sgd(.1);
+        var optimizer = new io.github.pho001.synaptik.training.optimizer.Sgd(.1);
         var request = new io.github.pho001.synaptik.training.TrainingRequest(p.mul(p), List.of(), schema,
                 Map.of("p", p), List.of("p")).withGradientAccumulation().withParameterGroups(List.of(
-                new io.github.pho001.synaptik.training.ParameterGroup(List.of("p"), new AdamW(.025, .9, .99, 1e-8, .01))));
+                new io.github.pho001.synaptik.training.optimizer.ParameterGroup(List.of("p"), new AdamW(.025, .9, .99, 1e-8, .01))));
         if (scheduled) request = request.withLearningRate(LearningRateSchedule.warmupCosine(2, 10));
         var step = TrainingStep.capture(request, optimizer);
         var inference = io.github.pho001.synaptik.graph.capture.StateCapture.capture(

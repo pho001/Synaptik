@@ -145,12 +145,14 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(configurations, set(ownership["contracts"][native]["symbols"]))
         manifest = catalog.NATIVE_API_PATH.read_text(encoding="utf-8")
         self.assertNotIn(".FunctionalOptimizers", manifest)
+        for symbol in configurations | {"Optimizer", "ParameterGroup"}:
+            self.assertNotIn(f"APPLICATION TYPE io.github.pho001.synaptik.training.{symbol} ", manifest)
+            self.assertIn(f"APPLICATION TYPE io.github.pho001.synaptik.training.optimizer.{symbol} ", manifest)
         outgoing = {row["symbol"]: row for row in ownership["outgoing"] if row["contract"] == native}
         self.assertEqual(configurations, outgoing.keys())
         for symbol, row in outgoing.items():
             with self.subTest(symbol=symbol):
-                declaration = f"io.github.pho001.synaptik.training.{symbol}"
-                self.assertIn(f"APPLICATION TYPE {declaration} ", manifest)
+                declaration = f"io.github.pho001.synaptik.training.optimizer.{symbol}"
                 self.assertEqual([declaration], row["declarations"])
                 self.assertEqual("training", row["native_module"])
                 self.assertEqual("not-expressible", row["export_kind"])

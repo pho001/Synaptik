@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.training;
+package io.github.pho001.synaptik.training.optimizer;
 
 /**
  * Frozen optimizer configuration. An optional learning-rate schedule seeds runtime base/factor

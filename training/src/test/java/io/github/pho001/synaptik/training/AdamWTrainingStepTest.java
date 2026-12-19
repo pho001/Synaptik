@@ -11,6 +11,9 @@ import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.trace.TraceEvent;
 import io.github.pho001.synaptik.trace.TraceOutcome;
 import io.github.pho001.synaptik.trace.TracePhase;
+import io.github.pho001.synaptik.training.optimizer.Adam;
+import io.github.pho001.synaptik.training.optimizer.AdamW;
+import io.github.pho001.synaptik.training.optimizer.Optimizer;
 import org.junit.jupiter.api.Test;
 
 import java.lang.foreign.ValueLayout;

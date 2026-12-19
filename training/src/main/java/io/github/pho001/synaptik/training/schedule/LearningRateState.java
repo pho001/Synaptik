@@ -4,8 +4,8 @@ import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.training.Optimizer;
 import io.github.pho001.synaptik.training.internal.StatePaths;
+import io.github.pho001.synaptik.training.optimizer.Optimizer;
 import java.lang.foreign.ValueLayout;
 import java.util.Objects;
 

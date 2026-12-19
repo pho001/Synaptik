@@ -16,6 +16,7 @@ import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.trace.*;
 import io.github.pho001.synaptik.training.*;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import org.junit.jupiter.api.Test;
 import java.util.ArrayList;

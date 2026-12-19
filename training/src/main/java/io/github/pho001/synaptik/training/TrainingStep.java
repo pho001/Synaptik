@@ -19,6 +19,8 @@ import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.trace.TraceSpan;
 import io.github.pho001.synaptik.training.internal.MetricAbi;
 import io.github.pho001.synaptik.training.internal.StatePaths;
+import io.github.pho001.synaptik.training.optimizer.Optimizer;
+import io.github.pho001.synaptik.training.optimizer.ParameterGroup;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 

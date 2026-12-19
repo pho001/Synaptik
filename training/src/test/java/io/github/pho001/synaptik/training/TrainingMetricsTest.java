@@ -20,6 +20,8 @@ import io.github.pho001.synaptik.tensor.operation.RecurrentDirection;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.ops.RecurrentOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.optimizer.AdamW;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import org.junit.jupiter.api.Test;
 
 import java.lang.foreign.MemorySegment;

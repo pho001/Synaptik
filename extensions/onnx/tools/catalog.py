@@ -160,7 +160,7 @@ def native_surface(path):
                if line.startswith(("APPLICATION TYPE ", "APPLICATION ENUM ", "APPLICATION METHOD "))]
     types = dict(declaration.split(maxsplit=1) for kind, declaration in entries if kind == "TYPE")
     families = ("tensor.operation.Operation", "graph.ir.GraphOperation", "artifact.StructuredGraph.Step",
-                "artifact.StatefulTraining.Phase", "training.Optimizer")
+                "artifact.StatefulTraining.Phase", "training.optimizer.Optimizer")
     pending = [namespace + name for name in families]
     variants = set()
     while pending:

@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.*;
+import io.github.pho001.synaptik.training.optimizer.AdamW;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import java.nio.file.*;
 import java.util.*;

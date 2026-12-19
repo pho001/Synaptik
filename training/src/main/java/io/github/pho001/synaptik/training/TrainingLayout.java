@@ -7,6 +7,9 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.internal.StatePaths;
+import io.github.pho001.synaptik.training.optimizer.Optimizer;
+import io.github.pho001.synaptik.training.optimizer.ParameterGroup;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 
 import java.util.ArrayList;

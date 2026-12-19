@@ -1329,36 +1329,19 @@ APPLICATION COMPONENT io.github.pho001.synaptik.trace.TracePayload.Transfer#byte
 APPLICATION COMPONENT io.github.pho001.synaptik.trace.TracePayload.Transfer#runtimeId:long position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.training.AccumulationState#optimizerUpdates:long position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.training.AccumulationState#pendingBatches:long position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.training.Adam#beta1:double position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.training.Adam#beta2:double position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.training.Adam#epsilon:double position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.training.Adam#learningRate:double position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.training.Adam#weightDecay:double position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.training.AdamW#beta1:double position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.training.AdamW#beta2:double position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.training.AdamW#epsilon:double position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.training.AdamW#learningRate:double position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.training.AdamW#weightDecay:double position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.training.LossScaling#backoffFactor:float position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.training.LossScaling#growthFactor:float position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.training.LossScaling#growthInterval:int position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.training.LossScaling#initialScale:float position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.training.LossScaling#maxScale:float position=5
 APPLICATION COMPONENT io.github.pho001.synaptik.training.LossScaling#minScale:float position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.training.ParameterGroup#optimizer:io.github.pho001.synaptik.training.Optimizer position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.training.ParameterGroup#paths:java.util.List<java.lang.String> position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.training.Sgd#dampening:double position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.training.Sgd#learningRate:double position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.training.Sgd#momentum:double position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.training.Sgd#nesterov:boolean position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.training.Sgd#weightDecay:double position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingRequest#dataInputs:java.util.List<io.github.pho001.synaptik.tensor.Tensor> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingRequest#gradientAccumulation:boolean position=10
 APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingRequest#learningRate:java.util.Optional<io.github.pho001.synaptik.training.schedule.LearningRateSchedule> position=8
 APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingRequest#loss:io.github.pho001.synaptik.tensor.Tensor position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingRequest#lossScaling:java.util.Optional<io.github.pho001.synaptik.training.LossScaling> position=6
 APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingRequest#metrics:java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.metrics.MetricValue> position=7
-APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingRequest#parameterGroups:java.util.List<io.github.pho001.synaptik.training.ParameterGroup> position=9
+APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingRequest#parameterGroups:java.util.List<io.github.pho001.synaptik.training.optimizer.ParameterGroup> position=9
 APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingRequest#parameters:java.util.List<java.lang.String> position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingRequest#schema:io.github.pho001.synaptik.state.StateSchema position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingRequest#stateInputs:java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor> position=3
@@ -1369,9 +1352,26 @@ APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingStep#learningRa
 APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingStep#lossScaling:java.util.Optional<io.github.pho001.synaptik.training.LossScaling> position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingStep#metrics:java.util.List<java.lang.String> position=5
 APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingStep#modelSchema:io.github.pho001.synaptik.state.StateSchema position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingStep#optimizer:io.github.pho001.synaptik.training.Optimizer position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingStep#parameterGroups:java.util.List<io.github.pho001.synaptik.training.ParameterGroup> position=7
+APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingStep#optimizer:io.github.pho001.synaptik.training.optimizer.Optimizer position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingStep#parameterGroups:java.util.List<io.github.pho001.synaptik.training.optimizer.ParameterGroup> position=7
 APPLICATION COMPONENT io.github.pho001.synaptik.training.TrainingStep#parameters:java.util.List<java.lang.String> position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.Adam#beta1:double position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.Adam#beta2:double position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.Adam#epsilon:double position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.Adam#learningRate:double position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.Adam#weightDecay:double position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.AdamW#beta1:double position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.AdamW#beta2:double position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.AdamW#epsilon:double position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.AdamW#learningRate:double position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.AdamW#weightDecay:double position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.ParameterGroup#optimizer:io.github.pho001.synaptik.training.optimizer.Optimizer position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.ParameterGroup#paths:java.util.List<java.lang.String> position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.Sgd#dampening:double position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.Sgd#learningRate:double position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.Sgd#momentum:double position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.Sgd#nesterov:boolean position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.training.optimizer.Sgd#weightDecay:double position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.training.schedule.LearningRateSchedule.WarmupCosine#minRatio:double position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.training.schedule.LearningRateSchedule.WarmupCosine#totalSteps:long position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.training.schedule.LearningRateSchedule.WarmupCosine#warmupSteps:long position=0
@@ -1912,16 +1912,16 @@ APPLICATION CTOR io.github.pho001.synaptik.trace.TracePayload.Execution#<init>(l
 APPLICATION CTOR io.github.pho001.synaptik.trace.TracePayload.Graph#<init>(int,int,int):void public
 APPLICATION CTOR io.github.pho001.synaptik.trace.TracePayload.Transfer#<init>(long,long,long):void public
 APPLICATION CTOR io.github.pho001.synaptik.training.AccumulationState#<init>(long,long):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.Adam#<init>(double,double,double,double,double):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.AdamW#<init>(double,double,double,double,double):void public
 APPLICATION CTOR io.github.pho001.synaptik.training.LossScaling#<init>(float,int,float,float,float,float):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.ParameterGroup#<init>(java.util.List<java.lang.String>,io.github.pho001.synaptik.training.Optimizer):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.Sgd#<init>(double):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.Sgd#<init>(double,double,double):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.Sgd#<init>(double,double,double,double,boolean):void public
 APPLICATION CTOR io.github.pho001.synaptik.training.TrainingRequest#<init>(io.github.pho001.synaptik.tensor.Tensor,java.util.List<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.List<java.lang.String>):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.TrainingRequest#<init>(io.github.pho001.synaptik.tensor.Tensor,java.util.List<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.List<java.lang.String>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.Optional<io.github.pho001.synaptik.training.LossScaling>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.metrics.MetricValue>,java.util.Optional<io.github.pho001.synaptik.training.schedule.LearningRateSchedule>,java.util.List<io.github.pho001.synaptik.training.ParameterGroup>,boolean):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.TrainingStep#<init>(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.training.Optimizer,java.util.List<java.lang.String>,java.util.Optional<io.github.pho001.synaptik.training.LossScaling>,java.util.List<java.lang.String>,java.util.Optional<io.github.pho001.synaptik.training.schedule.LearningRateSchedule>,java.util.List<io.github.pho001.synaptik.training.ParameterGroup>,java.util.Optional<io.github.pho001.synaptik.graph.capture.StatefulGraph>):void public
+APPLICATION CTOR io.github.pho001.synaptik.training.TrainingRequest#<init>(io.github.pho001.synaptik.tensor.Tensor,java.util.List<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.List<java.lang.String>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.Optional<io.github.pho001.synaptik.training.LossScaling>,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.metrics.MetricValue>,java.util.Optional<io.github.pho001.synaptik.training.schedule.LearningRateSchedule>,java.util.List<io.github.pho001.synaptik.training.optimizer.ParameterGroup>,boolean):void public
+APPLICATION CTOR io.github.pho001.synaptik.training.TrainingStep#<init>(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.training.optimizer.Optimizer,java.util.List<java.lang.String>,java.util.Optional<io.github.pho001.synaptik.training.LossScaling>,java.util.List<java.lang.String>,java.util.Optional<io.github.pho001.synaptik.training.schedule.LearningRateSchedule>,java.util.List<io.github.pho001.synaptik.training.optimizer.ParameterGroup>,java.util.Optional<io.github.pho001.synaptik.graph.capture.StatefulGraph>):void public
+APPLICATION CTOR io.github.pho001.synaptik.training.optimizer.Adam#<init>(double,double,double,double,double):void public
+APPLICATION CTOR io.github.pho001.synaptik.training.optimizer.AdamW#<init>(double,double,double,double,double):void public
+APPLICATION CTOR io.github.pho001.synaptik.training.optimizer.ParameterGroup#<init>(java.util.List<java.lang.String>,io.github.pho001.synaptik.training.optimizer.Optimizer):void public
+APPLICATION CTOR io.github.pho001.synaptik.training.optimizer.Sgd#<init>(double):void public
+APPLICATION CTOR io.github.pho001.synaptik.training.optimizer.Sgd#<init>(double,double,double):void public
+APPLICATION CTOR io.github.pho001.synaptik.training.optimizer.Sgd#<init>(double,double,double,double,boolean):void public
 APPLICATION CTOR io.github.pho001.synaptik.training.schedule.LearningRateSchedule.Constant#<init>():void public
 APPLICATION CTOR io.github.pho001.synaptik.training.schedule.LearningRateSchedule.WarmupCosine#<init>(long,long,double):void public
 APPLICATION CTOR io.github.pho001.synaptik.training.schedule.LearningRateState#<init>(long,double,double):void public
@@ -2628,7 +2628,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#sourceDomain
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#sourceVersion():long public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation#inference(io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.state.StateSnapshot):io.github.pho001.synaptik.artifact.ModelArtifact public static
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation#training(io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.artifact.ModelPreparation.Objective,java.util.Optional<io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation>,io.github.pho001.synaptik.training.Optimizer,boolean,java.util.Optional<io.github.pho001.synaptik.training.schedule.LearningRateSchedule>):io.github.pho001.synaptik.artifact.ModelArtifact public static
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation#training(io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.artifact.ModelPreparation.Objective,java.util.Optional<io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation>,io.github.pho001.synaptik.training.optimizer.Optimizer,boolean,java.util.Optional<io.github.pho001.synaptik.training.schedule.LearningRateSchedule>):io.github.pho001.synaptik.artifact.ModelArtifact public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#metrics():java.util.Map<java.lang.String,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.metrics.MetricValue>> public
@@ -2753,7 +2753,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withoutUse(j
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#artifact():io.github.pho001.synaptik.artifact.ModelArtifact public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#initialized():java.util.List<io.github.pho001.synaptik.state.StateEntry> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#model():java.util.Optional<io.github.pho001.synaptik.nn.model.Model> public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#prepareTraining(int,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.training.Optimizer):io.github.pho001.synaptik.artifact.ModelArtifact public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#prepareTraining(int,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.training.optimizer.Optimizer):io.github.pho001.synaptik.artifact.ModelArtifact public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.Built#retained():java.util.List<io.github.pho001.synaptik.state.StateEntry> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings#count():int public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings#equals(java.lang.Object):boolean final public
@@ -3532,9 +3532,9 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#learningR
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#lossScaling(io.github.pho001.synaptik.training.LossScaling):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#metric(java.lang.String,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.metrics.MetricValue>):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#objective(io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.execution.TrainingBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#optimizer(io.github.pho001.synaptik.training.Optimizer):io.github.pho001.synaptik.execution.TrainingBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#parameterGroup(io.github.pho001.synaptik.training.ParameterGroup):io.github.pho001.synaptik.execution.TrainingBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#parameterGroups(java.util.List<io.github.pho001.synaptik.training.ParameterGroup>):io.github.pho001.synaptik.execution.TrainingBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#optimizer(io.github.pho001.synaptik.training.optimizer.Optimizer):io.github.pho001.synaptik.execution.TrainingBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#parameterGroup(io.github.pho001.synaptik.training.optimizer.ParameterGroup):io.github.pho001.synaptik.execution.TrainingBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#parameterGroups(java.util.List<io.github.pho001.synaptik.training.optimizer.ParameterGroup>):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#parameters(java.util.List<java.lang.String>):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#resume(io.github.pho001.synaptik.state.StateSnapshot):io.github.pho001.synaptik.execution.TrainingBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingBuilder#shapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.TrainingBuilder public
@@ -3576,8 +3576,8 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#lossScali
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#metricNames():java.util.List<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#modelSchema():io.github.pho001.synaptik.state.StateSchema public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#modelSnapshot():io.github.pho001.synaptik.state.StateSnapshot public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#optimizer():io.github.pho001.synaptik.training.Optimizer public
-APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#parameterGroups():java.util.List<io.github.pho001.synaptik.training.ParameterGroup> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#optimizer():io.github.pho001.synaptik.training.optimizer.Optimizer public
+APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#parameterGroups():java.util.List<io.github.pho001.synaptik.training.optimizer.ParameterGroup> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#parameters():java.util.List<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#program():io.github.pho001.synaptik.artifact.ModelProgram public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#readState(java.lang.String,long,int):io.github.pho001.synaptik.execution.StateSlice public
@@ -8191,28 +8191,12 @@ APPLICATION METHOD io.github.pho001.synaptik.trace.TraceSpan#id():long public
 APPLICATION METHOD io.github.pho001.synaptik.trace.TraceSpan#rejected(io.github.pho001.synaptik.trace.TracePayload,java.lang.Throwable):void public
 APPLICATION METHOD io.github.pho001.synaptik.trace.TraceSpan#success(io.github.pho001.synaptik.trace.TracePayload):void public
 APPLICATION METHOD io.github.pho001.synaptik.training.AccumulationState#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.training.AccumulationState#from(io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.training.Optimizer):io.github.pho001.synaptik.training.AccumulationState public static
+APPLICATION METHOD io.github.pho001.synaptik.training.AccumulationState#from(io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.training.optimizer.Optimizer):io.github.pho001.synaptik.training.AccumulationState public static
 APPLICATION METHOD io.github.pho001.synaptik.training.AccumulationState#gradientState(java.lang.String):java.lang.String public static
 APPLICATION METHOD io.github.pho001.synaptik.training.AccumulationState#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.training.AccumulationState#optimizerUpdates():long public
 APPLICATION METHOD io.github.pho001.synaptik.training.AccumulationState#pendingBatches():long public
 APPLICATION METHOD io.github.pho001.synaptik.training.AccumulationState#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.training.Adam#beta1():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.Adam#beta2():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.Adam#epsilon():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.Adam#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.training.Adam#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.training.Adam#learningRate():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.Adam#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.training.Adam#weightDecay():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.AdamW#beta1():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.AdamW#beta2():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.AdamW#epsilon():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.AdamW#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.training.AdamW#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.training.AdamW#learningRate():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.AdamW#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.training.AdamW#weightDecay():double public
 APPLICATION METHOD io.github.pho001.synaptik.training.GradientMode#runtimeId():int public
 APPLICATION METHOD io.github.pho001.synaptik.training.GradientMode#valueOf(java.lang.String):io.github.pho001.synaptik.training.GradientMode public static
 APPLICATION METHOD io.github.pho001.synaptik.training.GradientMode#values():io.github.pho001.synaptik.training.GradientMode[] public static
@@ -8226,23 +8210,6 @@ APPLICATION METHOD io.github.pho001.synaptik.training.LossScaling#initialScale()
 APPLICATION METHOD io.github.pho001.synaptik.training.LossScaling#maxScale():float public
 APPLICATION METHOD io.github.pho001.synaptik.training.LossScaling#minScale():float public
 APPLICATION METHOD io.github.pho001.synaptik.training.LossScaling#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.training.Optimizer#learningRate():double abstract public
-APPLICATION METHOD io.github.pho001.synaptik.training.Optimizer#weightDecay():double abstract public
-APPLICATION METHOD io.github.pho001.synaptik.training.ParameterGroup#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.training.ParameterGroup#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.training.ParameterGroup#optimizer():io.github.pho001.synaptik.training.Optimizer public
-APPLICATION METHOD io.github.pho001.synaptik.training.ParameterGroup#paths():java.util.List<java.lang.String> public
-APPLICATION METHOD io.github.pho001.synaptik.training.ParameterGroup#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.training.Sgd#dampening():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.Sgd#dampening(double):io.github.pho001.synaptik.training.Sgd public
-APPLICATION METHOD io.github.pho001.synaptik.training.Sgd#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.training.Sgd#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.training.Sgd#learningRate():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.Sgd#momentum():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.Sgd#nesterov():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.training.Sgd#nesterov(boolean):io.github.pho001.synaptik.training.Sgd public
-APPLICATION METHOD io.github.pho001.synaptik.training.Sgd#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.training.Sgd#weightDecay():double public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#dataInputs():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#gradientAccumulation():boolean public
@@ -8251,7 +8218,7 @@ APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#learningRa
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#loss():io.github.pho001.synaptik.tensor.Tensor public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#lossScaling():java.util.Optional<io.github.pho001.synaptik.training.LossScaling> public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#metrics():java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.metrics.MetricValue> public
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#parameterGroups():java.util.List<io.github.pho001.synaptik.training.ParameterGroup> public
+APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#parameterGroups():java.util.List<io.github.pho001.synaptik.training.optimizer.ParameterGroup> public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#parameters():java.util.List<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#schema():io.github.pho001.synaptik.state.StateSchema public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#stateInputs():java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor> public
@@ -8261,13 +8228,13 @@ APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#withGradie
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#withLearningRate(io.github.pho001.synaptik.training.schedule.LearningRateSchedule):io.github.pho001.synaptik.training.TrainingRequest public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#withLossScaling(io.github.pho001.synaptik.training.LossScaling):io.github.pho001.synaptik.training.TrainingRequest public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#withMetrics(java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.metrics.MetricValue>):io.github.pho001.synaptik.training.TrainingRequest public
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#withParameterGroups(java.util.List<io.github.pho001.synaptik.training.ParameterGroup>):io.github.pho001.synaptik.training.TrainingRequest public
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingState#initialize(io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.training.Optimizer,java.util.Optional<io.github.pho001.synaptik.training.LossScaling>,java.util.Optional<io.github.pho001.synaptik.training.schedule.LearningRateSchedule>):io.github.pho001.synaptik.state.StateSnapshot public static
+APPLICATION METHOD io.github.pho001.synaptik.training.TrainingRequest#withParameterGroups(java.util.List<io.github.pho001.synaptik.training.optimizer.ParameterGroup>):io.github.pho001.synaptik.training.TrainingRequest public
+APPLICATION METHOD io.github.pho001.synaptik.training.TrainingState#initialize(io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.training.optimizer.Optimizer,java.util.Optional<io.github.pho001.synaptik.training.LossScaling>,java.util.Optional<io.github.pho001.synaptik.training.schedule.LearningRateSchedule>):io.github.pho001.synaptik.state.StateSnapshot public static
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingState#isGeneratedState(java.lang.String):boolean public static
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingState#validateGeneratedState(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.training.Optimizer,java.util.List<java.lang.String>,java.util.List<io.github.pho001.synaptik.training.ParameterGroup>,boolean,boolean,boolean):void public static
+APPLICATION METHOD io.github.pho001.synaptik.training.TrainingState#validateGeneratedState(io.github.pho001.synaptik.graph.capture.StatefulGraph,io.github.pho001.synaptik.state.StateSchema,io.github.pho001.synaptik.training.optimizer.Optimizer,java.util.List<java.lang.String>,java.util.List<io.github.pho001.synaptik.training.optimizer.ParameterGroup>,boolean,boolean,boolean):void public static
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#accumulationClear():java.util.Optional<io.github.pho001.synaptik.graph.capture.StatefulGraph> public
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#capture(io.github.pho001.synaptik.training.TrainingRequest,io.github.pho001.synaptik.training.Optimizer):io.github.pho001.synaptik.training.TrainingStep public static
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#capture(io.github.pho001.synaptik.training.TrainingRequest,io.github.pho001.synaptik.training.Optimizer,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.training.TrainingStep public static
+APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#capture(io.github.pho001.synaptik.training.TrainingRequest,io.github.pho001.synaptik.training.optimizer.Optimizer):io.github.pho001.synaptik.training.TrainingStep public static
+APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#capture(io.github.pho001.synaptik.training.TrainingRequest,io.github.pho001.synaptik.training.optimizer.Optimizer,io.github.pho001.synaptik.trace.TraceContext):io.github.pho001.synaptik.training.TrainingStep public static
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#graph():io.github.pho001.synaptik.graph.capture.StatefulGraph public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#hashCode():int final public
@@ -8278,11 +8245,44 @@ APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#learningRate(
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#lossScaling():java.util.Optional<io.github.pho001.synaptik.training.LossScaling> public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#metrics():java.util.List<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#modelSchema():io.github.pho001.synaptik.state.StateSchema public
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#optimizer():io.github.pho001.synaptik.training.Optimizer public
-APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#parameterGroups():java.util.List<io.github.pho001.synaptik.training.ParameterGroup> public
+APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#optimizer():io.github.pho001.synaptik.training.optimizer.Optimizer public
+APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#parameterGroups():java.util.List<io.github.pho001.synaptik.training.optimizer.ParameterGroup> public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#parameters():java.util.List<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#schema():io.github.pho001.synaptik.state.StateSchema public
 APPLICATION METHOD io.github.pho001.synaptik.training.TrainingStep#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Adam#beta1():double public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Adam#beta2():double public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Adam#epsilon():double public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Adam#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Adam#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Adam#learningRate():double public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Adam#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Adam#weightDecay():double public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.AdamW#beta1():double public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.AdamW#beta2():double public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.AdamW#epsilon():double public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.AdamW#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.AdamW#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.AdamW#learningRate():double public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.AdamW#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.AdamW#weightDecay():double public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Optimizer#learningRate():double abstract public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Optimizer#weightDecay():double abstract public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.ParameterGroup#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.ParameterGroup#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.ParameterGroup#optimizer():io.github.pho001.synaptik.training.optimizer.Optimizer public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.ParameterGroup#paths():java.util.List<java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.ParameterGroup#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Sgd#dampening():double public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Sgd#dampening(double):io.github.pho001.synaptik.training.optimizer.Sgd public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Sgd#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Sgd#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Sgd#learningRate():double public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Sgd#momentum():double public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Sgd#nesterov():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Sgd#nesterov(boolean):io.github.pho001.synaptik.training.optimizer.Sgd public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Sgd#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.training.optimizer.Sgd#weightDecay():double public
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateSchedule#constant():io.github.pho001.synaptik.training.schedule.LearningRateSchedule.Constant public static
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateSchedule#initialFactor():double abstract public
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateSchedule#warmupCosine(long,long):io.github.pho001.synaptik.training.schedule.LearningRateSchedule.WarmupCosine public static
@@ -8301,10 +8301,10 @@ APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateSched
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#baseRate():double public
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#factor():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#from(io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.training.Optimizer):io.github.pho001.synaptik.training.schedule.LearningRateState public static
+APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#from(io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.training.optimizer.Optimizer):io.github.pho001.synaptik.training.schedule.LearningRateState public static
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#rate():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#stepState(io.github.pho001.synaptik.training.Optimizer):java.lang.String public static
+APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#stepState(io.github.pho001.synaptik.training.optimizer.Optimizer):java.lang.String public static
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#updates():long public
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ArtifactLimits final public record extends java.lang.Record
@@ -9217,16 +9217,16 @@ APPLICATION TYPE io.github.pho001.synaptik.trace.TracePhase final public enum ex
 APPLICATION TYPE io.github.pho001.synaptik.trace.TraceSink abstract public interface
 APPLICATION TYPE io.github.pho001.synaptik.trace.TraceSpan final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.training.AccumulationState final public record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.training.Adam final public record extends java.lang.Record implements io.github.pho001.synaptik.training.Optimizer
-APPLICATION TYPE io.github.pho001.synaptik.training.AdamW final public record extends java.lang.Record implements io.github.pho001.synaptik.training.Optimizer
 APPLICATION TYPE io.github.pho001.synaptik.training.GradientMode final public enum extends java.lang.Enum<io.github.pho001.synaptik.training.GradientMode>
 APPLICATION TYPE io.github.pho001.synaptik.training.LossScaling final public record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.training.Optimizer abstract public sealed interface permits io.github.pho001.synaptik.training.Adam,io.github.pho001.synaptik.training.AdamW,io.github.pho001.synaptik.training.Sgd
-APPLICATION TYPE io.github.pho001.synaptik.training.ParameterGroup final public record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.training.Sgd final public record extends java.lang.Record implements io.github.pho001.synaptik.training.Optimizer
 APPLICATION TYPE io.github.pho001.synaptik.training.TrainingRequest final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.training.TrainingState final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.training.TrainingStep final public record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.training.optimizer.Adam final public record extends java.lang.Record implements io.github.pho001.synaptik.training.optimizer.Optimizer
+APPLICATION TYPE io.github.pho001.synaptik.training.optimizer.AdamW final public record extends java.lang.Record implements io.github.pho001.synaptik.training.optimizer.Optimizer
+APPLICATION TYPE io.github.pho001.synaptik.training.optimizer.Optimizer abstract public sealed interface permits io.github.pho001.synaptik.training.optimizer.Adam,io.github.pho001.synaptik.training.optimizer.AdamW,io.github.pho001.synaptik.training.optimizer.Sgd
+APPLICATION TYPE io.github.pho001.synaptik.training.optimizer.ParameterGroup final public record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.training.optimizer.Sgd final public record extends java.lang.Record implements io.github.pho001.synaptik.training.optimizer.Optimizer
 APPLICATION TYPE io.github.pho001.synaptik.training.schedule.LearningRateSchedule abstract public sealed interface permits io.github.pho001.synaptik.training.schedule.LearningRateSchedule.Constant,io.github.pho001.synaptik.training.schedule.LearningRateSchedule.WarmupCosine
 APPLICATION TYPE io.github.pho001.synaptik.training.schedule.LearningRateSchedule.Constant final public static record extends java.lang.Record implements io.github.pho001.synaptik.training.schedule.LearningRateSchedule
 APPLICATION TYPE io.github.pho001.synaptik.training.schedule.LearningRateSchedule.WarmupCosine final public static record extends java.lang.Record implements io.github.pho001.synaptik.training.schedule.LearningRateSchedule

@@ -14,6 +14,9 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.trace.*;
 import io.github.pho001.synaptik.training.*;
+import io.github.pho001.synaptik.training.optimizer.Adam;
+import io.github.pho001.synaptik.training.optimizer.ParameterGroup;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

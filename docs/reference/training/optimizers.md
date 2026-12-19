@@ -4,7 +4,7 @@ title: Optimizers and coefficient representation
 
 # Optimizers and coefficient representation
 
-Choose an immutable `Optimizer` configuration: SGD for a gradient update with optional momentum, Adam for adaptive moments with coupled decay, or AdamW for adaptive moments with decoupled decay. Java constructor validation and dtype-specific graph validation are separate. The `learningRate()` and `weightDecay()` accessors report the original frozen configuration, not the current scheduled base rate. See [training optimization](../../guides/training-optimization.md) and [precision](../../guides/precision.md) for how those choices affect a run.
+Import `Optimizer`, `Sgd`, `Adam`, `AdamW`, and `ParameterGroup` from `io.github.pho001.synaptik.training.optimizer`. This changes Java imports only; saved training programs, coefficients, and state paths are unchanged. Choose SGD for a gradient update with optional momentum, Adam for adaptive moments with coupled decay, or AdamW for adaptive moments with decoupled decay. Java constructor validation and dtype-specific graph validation are separate. The `learningRate()` and `weightDecay()` accessors report the original frozen configuration, not the current scheduled base rate. See [training optimization](../../guides/training-optimization.md) and [precision](../../guides/precision.md) for how those choices affect a run.
 
 ## Configuration parameters and overloads
 

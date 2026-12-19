@@ -12,7 +12,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.tensor.operation.LossReduction;
 import io.github.pho001.synaptik.tensor.shape.Shape;
-import io.github.pho001.synaptik.training.Adam;
+import io.github.pho001.synaptik.training.optimizer.Adam;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;

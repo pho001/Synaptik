@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.training;
+package io.github.pho001.synaptik.training.optimizer;
 
 /**
  * Ordinary SGD with momentum, optional dampening/Nesterov, and coupled L2 weight decay.

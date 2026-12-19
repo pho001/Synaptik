@@ -1,5 +1,7 @@
 package io.github.pho001.synaptik.training;
 
+import io.github.pho001.synaptik.training.optimizer.Sgd;
+
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
