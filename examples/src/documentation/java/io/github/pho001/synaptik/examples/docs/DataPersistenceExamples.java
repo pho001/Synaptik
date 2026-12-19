@@ -25,7 +25,6 @@ import io.github.pho001.synaptik.data.sequence.TruncationSide;
 import io.github.pho001.synaptik.data.text.TextReaders;
 import io.github.pho001.synaptik.data.text.TextReadLimits;
 import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
-import io.github.pho001.synaptik.data.text.TextSequenceBatcher;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
@@ -465,9 +464,10 @@ public final class DataPersistenceExamples {
     public static void textSequenceBatching() {
         // @start region="textSequenceBatching"
         var tokenizer = WhitespaceTokenizer.of(List.of("red", "blue")); // PAD=0, UNK=1, red=2, blue=3
-        var batcher = TextSequenceBatcher.builder(tokenizer).paddingSide(PaddingSide.LEFT)
+        var batcher = LongSequenceBatcher.builder().paddingValue(tokenizer.paddingId()).paddingSide(PaddingSide.LEFT)
                 .axisOrder(SequenceAxisOrder.TIME_MAJOR).length(2).truncate(TruncationSide.LEFT).build();
-        var batch = batcher.batch(List.of("red blue red", "blue"));
+        var encoded = List.of("red blue red", "blue").stream().map(tokenizer::encode).toList();
+        var batch = batcher.batch(encoded);
         // Retain [3,2] and [3]; left-padded rows [3,2],[0,3].
         // INT64-compatible [time=2,batch=2] flat tokens=[3,0,2,3], lengths=[2,1].
         if (!Arrays.equals(batch.tokens(), new long[] {3, 0, 2, 3})

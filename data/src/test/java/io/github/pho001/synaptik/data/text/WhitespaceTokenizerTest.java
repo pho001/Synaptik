@@ -1,5 +1,9 @@
 package io.github.pho001.synaptik.data.text;
 
+import io.github.pho001.synaptik.data.sequence.LongSequenceBatcher;
+import io.github.pho001.synaptik.data.sequence.PaddingSide;
+import io.github.pho001.synaptik.data.sequence.SequenceAxisOrder;
+import io.github.pho001.synaptik.data.sequence.TruncationSide;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -36,6 +40,58 @@ class WhitespaceTokenizerTest {
         assertEquals(2, empty.vocabularySize());
         assertEquals(List.of(), empty.ordinaryTokens());
         assertArrayEquals(new long[]{1,1}, empty.encode("one two"));
+    }
+
+    @Test
+    void collatesKnownUnknownAndBlankRowsInEveryLayout() {
+        var tokenizer = WhitespaceTokenizer.of(List.of("a", "😀", "b"));
+        var encoded = List.of("a\u2003😀 b", "unknown", "\t", "").stream().map(tokenizer::encode).toList();
+        for (var side : PaddingSide.values()) {
+            for (var order : SequenceAxisOrder.values()) {
+                var batch = LongSequenceBatcher.builder().paddingValue(tokenizer.paddingId())
+                        .paddingSide(side).axisOrder(order).build().batch(encoded);
+                boolean left = side == PaddingSide.LEFT;
+                boolean batchMajor = order == SequenceAxisOrder.BATCH_MAJOR;
+                long[] expected = batchMajor
+                        ? left ? new long[]{2,3,4,0,0,1,0,0,0,0,0,0} : new long[]{2,3,4,1,0,0,0,0,0,0,0,0}
+                        : left ? new long[]{2,0,0,0,3,0,0,0,4,1,0,0} : new long[]{2,1,0,0,3,0,0,0,4,0,0,0};
+                boolean[] mask = new boolean[expected.length];
+                for (int step = 0; step < 3; step++) mask[batchMajor ? step : step * 4] = true;
+                mask[batchMajor ? (left ? 5 : 3) : (left ? 9 : 1)] = true;
+                assertArrayEquals(expected, batch.tokens());
+                assertArrayEquals(mask, batch.validMask());
+                assertArrayEquals(new long[]{3,1,0,0}, batch.lengths());
+                assertEquals(4, batch.validCount());
+            }
+        }
+    }
+
+    @Test
+    void collatesFixedWidthTextWithEitherTruncationSide() {
+        var tokenizer = WhitespaceTokenizer.of(List.of("a", "b", "c", "d"));
+        var encoded = List.of("a b c d", "unknown", "").stream().map(tokenizer::encode).toList();
+        for (var side : PaddingSide.values()) {
+            for (var order : SequenceAxisOrder.values()) {
+                for (var truncation : TruncationSide.values()) {
+                    var batch = LongSequenceBatcher.builder().paddingValue(tokenizer.paddingId())
+                            .paddingSide(side).axisOrder(order).length(2).truncate(truncation).build().batch(encoded);
+                    boolean batchMajor = order == SequenceAxisOrder.BATCH_MAJOR;
+                    int secondToken = batchMajor ? 1 : 3;
+                    int unknownToken = (batchMajor ? 2 : 1)
+                            + (side == PaddingSide.LEFT ? (batchMajor ? 1 : 3) : 0);
+                    long[] expected = new long[6];
+                    expected[0] = truncation == TruncationSide.LEFT ? 4 : 2;
+                    expected[secondToken] = truncation == TruncationSide.LEFT ? 5 : 3;
+                    expected[unknownToken] = 1;
+                    boolean[] mask = new boolean[6];
+                    mask[0] = mask[secondToken] = mask[unknownToken] = true;
+                    assertArrayEquals(expected, batch.tokens());
+                    assertArrayEquals(mask, batch.validMask());
+                    assertArrayEquals(new long[]{2,1,0}, batch.lengths());
+                    assertEquals(3, batch.validCount());
+                }
+            }
+        }
     }
 
     @Test

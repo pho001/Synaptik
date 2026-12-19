@@ -6,10 +6,10 @@ import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
+import io.github.pho001.synaptik.data.sequence.LongSequenceBatcher;
 import io.github.pho001.synaptik.data.sequence.PaddingSide;
 import io.github.pho001.synaptik.data.sequence.SequenceAxisOrder;
 import io.github.pho001.synaptik.data.text.TextReaders;
-import io.github.pho001.synaptik.data.text.TextSequenceBatcher;
 import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
@@ -191,11 +191,12 @@ public final class TextClassifier {
         if (texts.isEmpty()) throw new IllegalArgumentException("No inference texts");
         var tokenizer = WhitespaceTokenizer.of(TextReaders.lines(output.resolve("vocabulary.txt")));
         List<String> labels = TextReaders.lines(output.resolve("labels.txt"));
+        var encoded = texts.stream().map(tokenizer::encode).toList();
         int width = 1;
-        for (String text : texts) width = Math.max(width, tokenizer.encode(text).length);
+        for (long[] row : encoded) width = Math.max(width, row.length);
         if (width > integer(config, "max-length"))
             throw new IllegalArgumentException("Text exceeds saved --max-length; no implicit truncation");
-        var padded = batcher(tokenizer, width).batch(texts);
+        var padded = batcher(tokenizer, width).batch(encoded);
         var shape = Shape.of(texts.size(), width);
         try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
              var session = Execution.on(runtime).load(output.resolve(INFERENCE)).compileInference()) {
@@ -299,7 +300,7 @@ public final class TextClassifier {
         var batcher = batcher(tokenizer, width);
         var rows = new ArrayList<List<HostValue>>();
         for (Example example : examples) {
-            var padded = batcher.batch(List.of(example.text()));
+            var padded = batcher.batch(List.of(tokenizer.encode(example.text())));
             float[] target = new float[labels.size()];
             int label = labels.indexOf(example.label());
             if (label < 0) throw new IllegalArgumentException("Unknown label: " + example.label());
@@ -312,8 +313,8 @@ public final class TextClassifier {
                 .shuffle(Long.parseLong(config.getProperty("seed"))).build(), stopAfter);
     }
 
-    private static TextSequenceBatcher batcher(WhitespaceTokenizer tokenizer, int width) {
-        return TextSequenceBatcher.builder(tokenizer).paddingSide(PaddingSide.RIGHT)
+    private static LongSequenceBatcher batcher(WhitespaceTokenizer tokenizer, int width) {
+        return LongSequenceBatcher.builder().paddingValue(tokenizer.paddingId()).paddingSide(PaddingSide.RIGHT)
                 .axisOrder(SequenceAxisOrder.BATCH_MAJOR).length(width).build();
     }
 

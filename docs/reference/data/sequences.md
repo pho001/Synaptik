@@ -5,7 +5,7 @@ sidebar_position: 4
 
 # Tokenization, padding and length buckets
 
-Use `LongSequenceBatcher` for already encoded IDs or `TextSequenceBatcher` to tokenize text and collate it. Both return CPU arrays with explicit layout and validity metadata; neither infers an attention mask convention, executes an RNN or allocates native storage. Use [length buckets](#metadata-only-length-buckets) to group samples by fixed width before batching. See the [reader reference](readers.md), [shape notation](../../appendix/notation.md), and [NN sequence consumers](../nn/index.md).
+Use `LongSequenceBatcher` for encoded IDs and `WhitespaceTokenizer` first when starting from text. The batcher returns CPU arrays with explicit layout and validity metadata; it does not infer a model's attention mask convention, execute an RNN or allocate native storage. Use [length buckets](#metadata-only-length-buckets) to group samples by fixed width before batching. See the [reader reference](readers.md), [shape notation](../../appendix/notation.md), and [NN sequence consumers](../nn/index.md).
 
 ## Exact frozen whitespace tokenization
 
@@ -38,9 +38,9 @@ Splitting recognizes only `Character.isWhitespace(int)` code points; punctuation
 
 `batch(List<long[]>)` requires nonnull list/rows and no concurrent mutation during collation. It reads source arrays without retaining them and returns immutable owned output. With fixed width, an overlong row rejects unless truncation was selected explicitly. Batch size × selected width must fit a Java array. Empty rows are valid; empty batch maximum width is zero unless fixed width was set. There is no implicit clipping or vocabulary-range validation.
 
-## TextSequenceBatcher builder
+## Collating text rows
 
-`TextSequenceBatcher.builder(tokenizer)` freezes the supplied nonnull immutable tokenizer and supplies `paddingValue(tokenizer.paddingId())`. It offers `paddingSide`, `axisOrder`, `length`, `truncate`, `build` with the same meanings and requirements as the long batcher; side/order are still mandatory. `batch(List<String>)` encodes each nonnull text once, then delegates once to long-sequence collation. The result is the same `PaddedSequenceBatch` type, not a second text-specific tensor wrapper.
+Set `paddingValue(tokenizer.paddingId())` on the long-sequence builder. Encode each nonnull string once, keeping the input order, then batch the encoded rows. A blank string contributes an empty row; unknown tokens are retained as UNK unless truncated. The chosen padding, layout and truncation rules are the same as for any other sequence of IDs.
 
 <ApiExample file="DataPersistenceExamples.java" region="textSequenceBatching" />
 

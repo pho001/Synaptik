@@ -3321,13 +3321,6 @@ APPLICATION METHOD io.github.pho001.synaptik.data.text.TextReaders#read(java.io.
 APPLICATION METHOD io.github.pho001.synaptik.data.text.TextReaders#read(java.io.InputStream,java.nio.charset.Charset,io.github.pho001.synaptik.data.text.TextReadLimits):java.lang.String public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.data.text.TextReaders#read(java.nio.file.Path):java.lang.String public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.data.text.TextReaders#read(java.nio.file.Path,java.nio.charset.Charset,io.github.pho001.synaptik.data.text.TextReadLimits):java.lang.String public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.data.text.TextSequenceBatcher#batch(java.util.List<java.lang.String>):io.github.pho001.synaptik.data.sequence.PaddedSequenceBatch public
-APPLICATION METHOD io.github.pho001.synaptik.data.text.TextSequenceBatcher#builder(io.github.pho001.synaptik.data.text.WhitespaceTokenizer):io.github.pho001.synaptik.data.text.TextSequenceBatcher.Builder public static
-APPLICATION METHOD io.github.pho001.synaptik.data.text.TextSequenceBatcher.Builder#axisOrder(io.github.pho001.synaptik.data.sequence.SequenceAxisOrder):io.github.pho001.synaptik.data.text.TextSequenceBatcher.Builder public
-APPLICATION METHOD io.github.pho001.synaptik.data.text.TextSequenceBatcher.Builder#build():io.github.pho001.synaptik.data.text.TextSequenceBatcher public
-APPLICATION METHOD io.github.pho001.synaptik.data.text.TextSequenceBatcher.Builder#length(int):io.github.pho001.synaptik.data.text.TextSequenceBatcher.Builder public
-APPLICATION METHOD io.github.pho001.synaptik.data.text.TextSequenceBatcher.Builder#paddingSide(io.github.pho001.synaptik.data.sequence.PaddingSide):io.github.pho001.synaptik.data.text.TextSequenceBatcher.Builder public
-APPLICATION METHOD io.github.pho001.synaptik.data.text.TextSequenceBatcher.Builder#truncate(io.github.pho001.synaptik.data.sequence.TruncationSide):io.github.pho001.synaptik.data.text.TextSequenceBatcher.Builder public
 APPLICATION METHOD io.github.pho001.synaptik.data.text.WhitespaceTokenizer#encode(java.lang.String):long[] public
 APPLICATION METHOD io.github.pho001.synaptik.data.text.WhitespaceTokenizer#of(java.util.List<java.lang.String>):io.github.pho001.synaptik.data.text.WhitespaceTokenizer public static
 APPLICATION METHOD io.github.pho001.synaptik.data.text.WhitespaceTokenizer#ordinaryTokens():java.util.List<java.lang.String> public
@@ -8437,8 +8430,6 @@ APPLICATION TYPE io.github.pho001.synaptik.data.sequence.SequenceAxisOrder final
 APPLICATION TYPE io.github.pho001.synaptik.data.sequence.TruncationSide final public enum extends java.lang.Enum<io.github.pho001.synaptik.data.sequence.TruncationSide>
 APPLICATION TYPE io.github.pho001.synaptik.data.text.TextReadLimits final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.data.text.TextReaders final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.data.text.TextSequenceBatcher final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.data.text.TextSequenceBatcher.Builder final public static class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.data.text.WhitespaceTokenizer final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.ArtifactBuilder final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.ArtifactPaths final public class extends java.lang.Object

@@ -20,7 +20,7 @@ flowchart LR
 |---|---|---|
 | Samples and views | `Dataset`, `Datasets`, `MemoryDataset`, `FileDataset`, `SampleReader`, `FileDecoder`, `SampleTransform`, `SampleContext` | [Datasets and identities](datasets.md) |
 | Text/image/embedding decoding | `TextReaders`, `TextReadLimits`, `ImageReaders`, `ImageReadLimits`, `ImageData`, `GloveReader`, `EmbeddingVectors` | [Readers](readers.md) |
-| Text and sequence collation | `WhitespaceTokenizer`, `TextSequenceBatcher`, `LongSequenceBatcher`, `PaddedSequenceBatch`, padding/layout/truncation enums, `LengthBuckets`, `LengthBucket` | [Sequences](sequences.md) |
+| Text and sequence collation | `WhitespaceTokenizer`, `LongSequenceBatcher`, `PaddedSequenceBatch`, padding/layout/truncation enums, `LengthBuckets`, `LengthBucket` | [Sequences](sequences.md) |
 | Fixed batching and deterministic ordering | `BatchSampler`, nested `State`, `LastBatch`, `Shuffles` | [Sampling](sampling.md) |
 
 When samples are ready for a run, [choose an execution source](../execution/sources.md): `BatchSources.from` captures rows up front, `BatchSources.lazy` defers decoding, and `BatchSources.bucketed` coordinates compatible signatures in one global epoch. All use [HostValue](../../guides/tensors-and-state.md). See the [guide](../../guides/data.md#from-samples-to-execution-batches) and [run persistence reference](../persistence/runs.md) for cursor and prefetch ownership.

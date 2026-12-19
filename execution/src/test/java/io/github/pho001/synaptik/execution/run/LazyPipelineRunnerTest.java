@@ -7,7 +7,8 @@ import io.github.pho001.synaptik.data.*;
 import io.github.pho001.synaptik.data.sampling.BatchSampler;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.data.sequence.*;
-import io.github.pho001.synaptik.data.text.*;
+import io.github.pho001.synaptik.data.text.TextReaders;
+import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
 import io.github.pho001.synaptik.execution.*;
 import io.github.pho001.synaptik.execution.run.data.*;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
@@ -168,10 +169,10 @@ class LazyPipelineRunnerTest {
         try (var runtime = XlaBackend.open()) {
             for (var bucket : LengthBuckets.partition(new int[]{1, 2, 3, 4}, 2, 4)) {
                 int width = bucket.length();
-                var padding = TextSequenceBatcher.builder(tokenizer).length(width)
+                var padding = LongSequenceBatcher.builder().paddingValue(tokenizer.paddingId()).length(width)
                         .paddingSide(PaddingSide.RIGHT).axisOrder(SequenceAxisOrder.BATCH_MAJOR).build();
                 var samples = texts.select(bucket.indices()).map("ids+mask+target;v1;width=" + width, (text, context) -> {
-                    var padded = padding.batch(List.of(text));
+                    var padded = padding.batch(List.of(tokenizer.encode(text)));
                     return List.of(HostValue.longs(Shape.of(width), padded.tokens()),
                             HostValue.fromNestedArray(padded.validMask()), HostValue.doubles(Shape.of(1), 1));
                 });
