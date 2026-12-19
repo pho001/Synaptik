@@ -525,6 +525,26 @@ class OnnxRuntimeSequenceGradientTest {
         assertFalse(Files.exists(destination));
     }
 
+    @Test void gradientRebindsFoldedSizeAtTheSameRank() throws Exception {
+        var scalar = OnnxTensor.FLOAT32.descriptor(SCALAR);
+        var original = OnnxTensor.INT64.descriptor(Shape.of(2));
+        var replacement = OnnxTensor.INT64.descriptor(VARIABLE);
+        var graph = GraphProto.newBuilder().setName("folded_size_at_replacement")
+                .addInput(valueInfo("x", scalar)).addInput(valueInfo("z", original)).addInput(valueInfo("point", replacement))
+                .addInput(OnnxValueTypes.port("tag", new ValueType.Text(SCALAR)))
+                .addNode(node("Size", "lanes", "z"))
+                .addNode(node("Cast", "factor", "lanes").addAttribute(integer("to", OnnxTensor.FLOAT32.number)))
+                .addNode(node("Mul", "loss", "x", "factor"))
+                .addNode(gradient(List.of("x"), List.of("z"), List.of("dx"), "x", "point"))
+                .addOutput(valueInfo("loss", scalar)).addOutput(valueInfo("dx", scalar));
+        eachCpu(graph, session -> {
+            var results = session.runValues(List.of(floats(SCALAR, 5), HostValue.longs(Shape.of(2), 0, 0),
+                    HostValue.longs(Shape.of(3), 0, 0, 0), StringTensorValue.of(SCALAR, List.of("folded size"))));
+            verify(results.getFirst(), floats(SCALAR, 10));
+            verify(results.getLast(), floats(SCALAR, 3));
+        });
+    }
+
     @Test void gradientRebindsOriginalReshapeAndGatherOperandsWithoutChangingForward() throws Exception {
         var data = OnnxTensor.FLOAT32.descriptor(Shape.of(6));
         var sizes = OnnxTensor.INT64.descriptor(Shape.of(2));

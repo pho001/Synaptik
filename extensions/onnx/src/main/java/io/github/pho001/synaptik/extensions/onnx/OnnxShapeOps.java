@@ -82,7 +82,11 @@ final class OnnxShapeOps {
         return attribute.getIntsList().stream().mapToLong(Long::longValue).toArray();
     }
 
-    record Query(boolean size, int start, int end) implements OnnxGradientRouting.NativePlan {
+    record Query(boolean size, int start, int end, boolean specialized) implements OnnxGradientRouting.NativePlan {
+        Query specializedByForward() {
+            return new Query(size, start, end, true);
+        }
+
         @Override public List<Tensor> lower(List<Tensor> operands, OnnxImport.Regions regions) {
             return List.of(evaluate(operands.getFirst()));
         }
@@ -113,10 +117,10 @@ final class OnnxShapeOps {
     }
 
     static Query query(boolean size, Map<String, AttributeProto> attributes) {
-        if (size) return new Query(true, 0, Integer.MAX_VALUE);
+        if (size) return new Query(true, 0, Integer.MAX_VALUE, false);
         int start = Math.clamp(OnnxImport.integerAttribute(attributes.get("start"), 0), Integer.MIN_VALUE, Integer.MAX_VALUE);
         int end = Math.clamp(OnnxImport.integerAttribute(attributes.get("end"), Long.MAX_VALUE), Integer.MIN_VALUE, Integer.MAX_VALUE);
-        return new Query(false, start, end);
+        return new Query(false, start, end, false);
     }
 
     record Reshape(boolean allowZero, boolean foldedRequest) implements OnnxGradientRouting.NativePlan {

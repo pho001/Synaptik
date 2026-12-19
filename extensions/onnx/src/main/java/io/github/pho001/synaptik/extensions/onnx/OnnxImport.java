@@ -3081,9 +3081,14 @@ final class OnnxImport {
         if (kind.equals("Shape") || kind.equals("Size")) {
             require(left.descriptor().dataType() != DataType.BFLOAT16 || opset >= 13, kind + " with BFLOAT16 requires opset 13");
             var query = OnnxShapeOps.query(kind.equals("Size"), attributes);
-            if (constants.retainedInvocations != null)
+            var output = node.getOutput(0);
+            var result = shapeQuery(query, left, output, constants);
+            if (constants.retainedInvocations != null) {
+                if (constants.sliceWindows.containsKey(left) || constants.literals.containsKey(output))
+                    query = query.specializedByForward();
                 constants.retainedInvocations.put(node, new NativeInvocation(node.getInputList(), node.getOutputList(), query));
-            return shapeQuery(query, left, node.getOutput(0), constants);
+            }
+            return result;
         }
         if (kind.equals("Reshape") && opset >= 5) {
             var request = lookup(values, node.getInput(1));

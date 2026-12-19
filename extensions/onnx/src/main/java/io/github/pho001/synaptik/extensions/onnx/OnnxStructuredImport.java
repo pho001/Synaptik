@@ -1797,7 +1797,9 @@ final class OnnxStructuredImport {
                 case OnnxReduction.Plan plan -> plan.rankSensitive() && ranks.contains(data)
                         || plan.runtimeAxes() && shapes.contains(operands.get(1))
                         || plan.foldedAxes() && rebound.contains(operands.get(1));
-                case OnnxShapeOps.Query ignored -> shapes.contains(data);
+                // A captured runtime Shape/Size already reads replacement extents.
+                // Rebind if axis normalization or a specialized forward result could change.
+                case OnnxShapeOps.Query query -> ranks.contains(data) || query.specialized() && shapes.contains(data);
                 case OnnxShapeOps.Reshape plan -> shapes.contains(data) || shapes.contains(last)
                         || plan.foldedRequest() && rebound.contains(last);
                 case OnnxIndexing.Gather plan -> shapes.contains(data) || shapes.contains(last)

@@ -235,7 +235,7 @@ class OnnxNestedScanDropoutGradientTest {
                 .addAttribute(axis("scan_input_directions", 1)).addAttribute(body));
         graph.addNode(gradient("loss", "prefixes", "widths"))
                 .addOutput(valueInfo("loss", scalar)).addOutput(valueInfo("dx", data));
-        boolean replace = !outerLoop && !innerLoop;
+        boolean replace = !innerLoop && !conditional;
         if (replace) graph.addInput(valueInfo("replacement_prefixes", prefixes))
                 .addNode(gradient("loss", "prefixes", "widths").setOutput(0, "dp").setInput(3, "replacement_prefixes"))
                 .addOutput(valueInfo("dp", data));
@@ -259,11 +259,16 @@ class OnnxNestedScanDropoutGradientTest {
         var input = HostValue.floats(Shape.of(values.length), values);
         var ratio = HostValue.floats(SCALAR, .5f);
         var training = HostValue.copyOf(flag, new byte[]{1});
-        var replacement = new long[]{1, 3};
         var widths = HostValue.longs(Shape.of(3), 2, 0, 4);
+        var visited = conditional ? new long[]{3, 2, 1, 0} : new long[]{3, 0, 2, 1};
+        var empty = new long[0];
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
              var run = Execution.on(runtime).load(model).compileInference()) {
-            for (long[] point : List.of(conditional ? new long[]{3, 2, 1, 0} : new long[]{3, 0, 2, 1}, new long[0])) {
+            for (long[][] pair : List.of(new long[][]{visited, new long[]{1, 3}}, new long[][]{empty, new long[]{2, 3}},
+                    new long[][]{visited, empty})) {
+                if (!replace && pair[1] == empty) continue;
+                var point = pair[0];
+                var replacement = pair[1];
                 var old = run.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                 var arguments = new ArrayList<>(List.of(input, ratio, training, HostValue.longs(Shape.of(point.length), point), widths));
                 if (replace) arguments.add(HostValue.longs(Shape.of(replacement.length), replacement));
@@ -273,7 +278,7 @@ class OnnxNestedScanDropoutGradientTest {
                 for (int i = 0; i < values.length; i++) loss += exact.gain()[i] * values[i];
                 assertArrayEquals(new float[]{loss}, actual.getFirst().toFloatArray());
                 assertArrayEquals(exact.gain(), actual.get(1).toFloatArray());
-                if (replace) assertArrayEquals(masksForPrefixes(replacement, false, false, old[1]).gain(), actual.getLast().toFloatArray());
+                if (replace) assertArrayEquals(masksForPrefixes(replacement, outerLoop, false, old[1]).gain(), actual.getLast().toFloatArray());
                 assertArrayEquals(new long[]{old[0], exact.cursor()}, run.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
             }
         }
