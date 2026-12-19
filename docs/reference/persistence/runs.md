@@ -71,7 +71,7 @@ sequenceDiagram
   Runner->>Runner: export model + acknowledged cursor + metrics
 ```
 
-`BatchSource.peek()` returns null exactly at epoch EOF without changing the cursor. Valid `advance()` requires successful current peek and performs no I/O; `nextEpoch()` requires EOF. `snapshot()` records acknowledged progress, not queued work. `inputDescriptors()` is a stable representative signature, while `inputSignatures()` declares every admitted fixed signature for bucketed execution. `BatchSource.prepareRestore(state)` validates the full restore without changing the source or its queue and returns a commit action. Composite sources and the runner prepare every affected cursor before committing any of them. Sources are owner-thread-only and close joins/releases their CPU work.
+`BatchSource.peek()` returns null exactly at epoch EOF without changing the cursor. Valid `advance()` requires successful current peek and performs no I/O; `nextEpoch()` requires EOF. `snapshot()` records acknowledged progress, not queued work. `inputSignatures()` declares every concrete signature in stable order. Its first entry is representative. A source with no inputs declares one empty signature. `BatchSource.prepareRestore(state)` validates the full restore without changing the source or its queue and returns a commit action. Composite sources and the runner prepare every affected cursor before committing any of them. Sources are owner-thread-only and close joins/releases their CPU work.
 
 ## Compatibility constraints
 

@@ -370,7 +370,6 @@ public final class TextClassifier {
         private Runnable epochFinished;
 
         ControlledSource(BatchSource delegate, long stopAfter) { this.delegate = delegate; this.stopAfter = stopAfter; }
-        @Override public List<TensorDescriptor> inputDescriptors() { return delegate.inputDescriptors(); }
         @Override public List<List<TensorDescriptor>> inputSignatures() { return delegate.inputSignatures(); }
         @Override public long batchesPerEpoch() { return delegate.batchesPerEpoch(); }
         @Override public long examplesPerEpoch() { return delegate.examplesPerEpoch(); }

@@ -63,7 +63,7 @@ class AuthoredTrainingPairTest {
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla")); var data = BatchFiles.open(dataPath)) {
             class StopAfterFirstBatch implements BatchSource {
                 TrainingRunner runner;
-                @Override public List<TensorDescriptor> inputDescriptors() { return data.inputDescriptors(); }
+                @Override public List<List<TensorDescriptor>> inputSignatures() { return data.inputSignatures(); }
                 @Override public long batchesPerEpoch() { return data.batchesPerEpoch(); }
                 @Override public long examplesPerEpoch() { return data.examplesPerEpoch(); }
                 @Override public TrainingBatch peek() throws IOException { return data.peek(); }

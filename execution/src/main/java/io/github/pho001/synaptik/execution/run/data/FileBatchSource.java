@@ -48,16 +48,6 @@ public final class FileBatchSource implements BatchSource {
         this.permutation = permutation(seed, shuffle, 0);
     }
 
-    /**
-     * Returns the first stored batch's signature as a cursor-independent representative.
-     * Use {@link #inputSignatures()} to preflight every concrete signature.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="batchFiles"}
-     * @return the immutable ordered transient ABI declarations
-     */
-    @Override public List<TensorDescriptor> inputDescriptors() { ensureOpen(); return metadata.signatures.getFirst(); }
-
     /** {@inheritDoc} */
     @Override public List<List<TensorDescriptor>> inputSignatures() { ensureOpen(); return metadata.signatures; }
 

@@ -101,7 +101,7 @@ class LazyPipelineRunnerTest {
              var train = new Recording(source(dataset, 31, false, 2));
              var validation = new Recording(source(features(files), 47, false, 2))) {
             assertEquals(0, decodeCount.get());
-            train.inputDescriptors();
+            train.inputSignatures();
             train.snapshot();
             assertEquals(0, decodeCount.get());
             try (var runner = TrainingRunner.create(runtime, initial, train, validation, options, new RunTrace())) {
@@ -303,7 +303,7 @@ class LazyPipelineRunnerTest {
         private final List<String> consumed = new ArrayList<>();
         Runnable onPeek = () -> {}, onAdvance = () -> {};
         Recording(BatchSource delegate) { this.delegate = delegate; }
-        @Override public List<TensorDescriptor> inputDescriptors() { return delegate.inputDescriptors(); }
+        @Override public List<List<TensorDescriptor>> inputSignatures() { return delegate.inputSignatures(); }
         @Override public long batchesPerEpoch() { return delegate.batchesPerEpoch(); }
         @Override public long examplesPerEpoch() { return delegate.examplesPerEpoch(); }
         @Override public TrainingBatch peek() throws IOException { current = delegate.peek(); onPeek.run(); return current; }

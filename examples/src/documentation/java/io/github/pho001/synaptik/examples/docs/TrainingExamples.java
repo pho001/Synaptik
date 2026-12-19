@@ -658,7 +658,7 @@ public final class TrainingExamples {
             for (BatchSource source : List.of(eager, lazy)) {
                 var start = source.snapshot();
                 // Exercise each concrete provider before transferring its pristine cursor to the composite.
-                if (source.inputDescriptors().size() != 1 || source.inputSignatures().size() != 1
+                if (source.inputSignatures().size() != 1 || source.inputSignatures().getFirst().size() != 1
                         || source.batchesPerEpoch() != 2 || source.examplesPerEpoch() != 2)
                     throw new AssertionError("Child geometry");
                 TrainingBatch pending = source.peek();
@@ -678,7 +678,7 @@ public final class TrainingExamples {
                 var initial = buckets.snapshot();
                 TrainingBatch first = buckets.peek(); // Non-consuming, collated F64[1] [1].
                 if (buckets.peek() != first || first.inputs().getFirst().toDoubleArray()[0] != 1
-                        || buckets.inputDescriptors().size() != 1 || buckets.inputSignatures().size() != 1
+                        || buckets.inputSignatures().size() != 1 || buckets.inputSignatures().getFirst().size() != 1
                         || buckets.batchesPerEpoch() != 4 || buckets.examplesPerEpoch() != 4)
                     throw new AssertionError("Adapter declarations and peek");
                 buckets.advance(); // Only acknowledgement changes authoritative position: 0 -> 1.
@@ -730,7 +730,7 @@ public final class TrainingExamples {
                 source.restore(start);
                 if (source.peek().inputs().getFirst().toDoubleArray()[0] != 1)
                     throw new AssertionError("Fixed-file cursor");
-                if (!source.inputDescriptors().equals(signature) || !source.inputSignatures().equals(List.of(signature)))
+                if (!source.inputSignatures().equals(List.of(signature)))
                     throw new AssertionError("Fixed-file signature");
                 source.advance();
                 source.peek();

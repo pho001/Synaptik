@@ -197,7 +197,7 @@ class PromotedRunExecutionTest {
         private Runnable onAdvance;
 
         private StopAfterAdvance(BatchSource delegate) { this.delegate = delegate; }
-        @Override public List<TensorDescriptor> inputDescriptors() { return delegate.inputDescriptors(); }
+        @Override public List<List<TensorDescriptor>> inputSignatures() { return delegate.inputSignatures(); }
         @Override public long batchesPerEpoch() { return delegate.batchesPerEpoch(); }
         @Override public long examplesPerEpoch() { return delegate.examplesPerEpoch(); }
         @Override public TrainingBatch peek() throws IOException { return delegate.peek(); }

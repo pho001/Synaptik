@@ -15,21 +15,15 @@ import java.util.List;
  */
 public interface BatchSource extends AutoCloseable {
     /**
-     * Returns ordered logical transient input declarations; a source representative does not vary with its cursor.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
-     * @return the immutable ordered transient ABI declarations
-     */
-    List<TensorDescriptor> inputDescriptors();
-    /**
-     * Every admitted concrete signature; the representative above never changes with the cursor.
+     * Returns every admitted concrete signature in stable order, independent of the cursor.
+     * The first is the representative. A fixed source declares exactly one signature.
+     * A source with no inputs declares one empty signature, never an empty outer list.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
      * @return all immutable admitted concrete ABI signatures with the fixed representative first
      */
-    default List<List<TensorDescriptor>> inputSignatures() { return List.of(inputDescriptors()); }
+    List<List<TensorDescriptor>> inputSignatures();
     /**
      * Checks that exact restore can be prepared without changing the source.
      *

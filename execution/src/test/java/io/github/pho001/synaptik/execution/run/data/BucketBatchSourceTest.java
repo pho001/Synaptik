@@ -28,9 +28,9 @@ class BucketBatchSourceTest {
             assertEquals(2, source.inputSignatures().size());
             assertEquals(8, source.batchesPerEpoch()); assertEquals(8, source.examplesPerEpoch());
             assertEquals(0, reads.get());
-            var representative = source.inputDescriptors();
+            var representative = source.inputSignatures().getFirst();
             for (int i = 0; i < 3; i++) { assertSame(source.peek(), source.peek()); source.advance(); }
-            assertEquals(representative, source.inputDescriptors());
+            assertEquals(representative, source.inputSignatures().getFirst());
             saved = source.snapshot();
             expected = drain(source);
             source.nextEpoch();
@@ -165,6 +165,10 @@ class BucketBatchSourceTest {
     @Test void failedBuildLeavesChildrenCallerOwnedAndDuplicateReferencesReject() throws Exception {
         try (var child = child(1, 5, 0, new AtomicInteger())) {
             assertThrows(IllegalArgumentException.class, () -> BatchSources.bucketed(List.of(child, child), false, 0));
+            var missing = new FailingRestore(child) {
+                @Override public List<List<TensorDescriptor>> inputSignatures() { return List.of(); }
+            };
+            assertThrows(IllegalArgumentException.class, () -> BatchSources.bucketed(List.of(missing), false, 0));
             assertNotNull(child.peek());
             assertThrows(IllegalArgumentException.class, () -> BatchSources.bucketed(List.of(), false, 0));
         }
@@ -220,7 +224,7 @@ class BucketBatchSourceTest {
         private final BatchSource delegate;
         int failures;
         FailingRestore(BatchSource delegate) { this.delegate = delegate; }
-        @Override public List<TensorDescriptor> inputDescriptors() { return delegate.inputDescriptors(); }
+        @Override public List<List<TensorDescriptor>> inputSignatures() { return delegate.inputSignatures(); }
         @Override public long batchesPerEpoch() { return delegate.batchesPerEpoch(); }
         @Override public long examplesPerEpoch() { return delegate.examplesPerEpoch(); }
         @Override public TrainingBatch peek() throws IOException { return delegate.peek(); }

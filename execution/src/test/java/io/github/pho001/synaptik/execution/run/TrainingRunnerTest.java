@@ -969,7 +969,7 @@ class TrainingRunnerTest {
             if (closed) throw new IllegalStateException("Source closed");
         }
 
-        @Override public List<TensorDescriptor> inputDescriptors() { access(); return descriptors; }
+        @Override public List<List<TensorDescriptor>> inputSignatures() { access(); return List.of(descriptors); }
         @Override public long batchesPerEpoch() { access(); return batches.size(); }
         @Override public long examplesPerEpoch() { access(); return examples; }
         @Override public TrainingBatch peek() {

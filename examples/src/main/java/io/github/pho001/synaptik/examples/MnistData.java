@@ -200,7 +200,7 @@ final class MnistData {
                     throw new IOException("Not a regular file");
                 }
                 try (var source = BatchFiles.open(path)) {
-                    if (!source.inputDescriptors().equals(SIGNATURE)
+                    if (!source.inputSignatures().equals(List.of(SIGNATURE))
                             || source.batchesPerEpoch() != indices.length / BATCH_SIZE
                             || source.examplesPerEpoch() != indices.length) {
                         throw new IOException("Dataset signature or counts differ");

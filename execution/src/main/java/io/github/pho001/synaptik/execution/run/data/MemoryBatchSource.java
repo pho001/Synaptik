@@ -38,14 +38,8 @@ public final class MemoryBatchSource implements BatchSource {
         column = Arrays.asList(scratch);
     }
 
-    /**
-     * Returns ordered logical transient input declarations; a source representative does not vary with its cursor.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
-     * @return the immutable ordered transient ABI declarations
-     */
-    @Override public List<TensorDescriptor> inputDescriptors() { ensureOpen(); return descriptors; }
+    /** {@inheritDoc} */
+    @Override public List<List<TensorDescriptor>> inputSignatures() { ensureOpen(); return List.of(descriptors); }
     /**
      * Returns the fixed declared batch count for one epoch, independent of the current cursor.
      *

@@ -148,7 +148,7 @@ class PipelineConfigTest {
         assertEquals(List.of(new PipelineConfig.ImagePreview(pixels, 2, 1, 2, 1,
                 PipelineConfig.ImageLayout.HWC, false, 1, 0, 0)), fixed.previewSamples(1, 0));
         try (BatchSource source = loaded.open()) {
-            assertArrayEquals(new long[] {1, 3, 2, 2}, source.inputDescriptors().getFirst().shape().toLongArray());
+            assertArrayEquals(new long[] {1, 3, 2, 2}, source.inputSignatures().getFirst().getFirst().shape().toLongArray());
             assertArrayEquals(new float[] {-.5f,.5f,-.5f,.5f, -.5f,-.5f,-.5f,-.5f, .5f,-.5f,.5f,-.5f}, source.peek().inputs().getFirst().toFloatArray());
         }
         config = write("random-images.properties", common("image") + imageSettings.replace("horizontal=1", "horizontal=0.5") + "seed=37\nprefetch=3\nshuffle=true\n");

@@ -37,7 +37,7 @@ flowchart LR
   Q -.not serialized.-> X[Rebuilt after resume]
 ```
 
-All source implementations support `inputDescriptors`, admitted `inputSignatures`, exact `batchesPerEpoch`/`examplesPerEpoch`, idempotent `peek`, `advance`, `nextEpoch`, `snapshot`, `validateRestore`, `restore`, and `close`. Prefetch completion is not consumption: snapshots represent acknowledged work, and resume reconstructs pending CPU work. `peek()` can perform I/O and return null at epoch exhaustion. `advance()` requires a current successful peek. See [runner acknowledgement ordering](runners.md#source-acknowledgement-and-failure-boundaries).
+All source implementations support a nonempty `inputSignatures()` list with a stable representative first, exact `batchesPerEpoch`/`examplesPerEpoch`, idempotent `peek`, `advance`, `nextEpoch`, `snapshot`, `validateRestore`, `restore`, and `close`. Prefetch completion is not consumption: snapshots represent acknowledged work, and resume reconstructs pending CPU work. `peek()` can perform I/O and return null at epoch exhaustion. `advance()` requires a current successful peek. See [runner acknowledgement ordering](runners.md#source-acknowledgement-and-failure-boundaries).
 
 ## Fixed-batch files
 

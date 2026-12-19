@@ -40,7 +40,7 @@ class LazyBatchSourceTest {
             return row(index);
         });
         var source = scalarSource(dataset, 2);
-        assertEquals(List.of(new TensorDescriptor(DataType.INT64, Shape.of(1))), source.inputDescriptors());
+        assertEquals(List.of(new TensorDescriptor(DataType.INT64, Shape.of(1))), source.inputSignatures().getFirst());
         assertEquals(6, source.batchesPerEpoch());
         assertEquals(6, source.examplesPerEpoch());
         assertEquals(0, source.snapshot().position());
@@ -52,7 +52,7 @@ class LazyBatchSourceTest {
         assertEquals(0, reads.get());
         assertThrows(IllegalStateException.class, source::peek);
         assertThrows(IllegalStateException.class, source::snapshot);
-        assertThrows(IllegalStateException.class, source::inputDescriptors);
+        assertThrows(IllegalStateException.class, source::inputSignatures);
     }
 
     @Test void declaresAllFixedSlotsAndCopiesRowsBeforeTheNextDecode() throws Exception {

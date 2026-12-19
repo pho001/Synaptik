@@ -475,8 +475,8 @@ class AuthoredHeadRevisionRunTest {
             identity = "head-revision/" + batches.getFirst().inputs().getLast().descriptor().shape();
         }
 
-        @Override public List<TensorDescriptor> inputDescriptors() {
-            return batches.getFirst().inputs().stream().map(HostValue::descriptor).toList();
+        @Override public List<List<TensorDescriptor>> inputSignatures() {
+            return List.of(batches.getFirst().inputs().stream().map(HostValue::descriptor).toList());
         }
         @Override public long batchesPerEpoch() { return batches.size(); }
         @Override public long examplesPerEpoch() { return batches.stream().mapToLong(TrainingBatch::examples).sum(); }

@@ -157,7 +157,7 @@ class WorkflowTest {
             assertEquals(0, prediction.exitCode(), prediction.status());
             for (int i = 0; i < batch; i++) values[i] *= 2;
             try (var results = BatchFiles.open(output)) {
-                assertEquals(shape, results.inputDescriptors().getFirst().shape());
+                assertEquals(shape, results.inputSignatures().getFirst().getFirst().shape());
                 assertArrayEquals(HostValue.floats(shape, values).toByteArray(), results.peek().inputs().getFirst().toByteArray());
             }
         }
@@ -383,7 +383,7 @@ class WorkflowTest {
         assertEquals(0, prediction.exitCode(), prediction.status());
         try (var results = BatchFiles.open(output)) {
             assertEquals(2, results.inputSignatures().size());
-            assertEquals(Shape.of(2, 1), results.inputDescriptors().getFirst().shape());
+            assertEquals(Shape.of(2, 1), results.inputSignatures().getFirst().getFirst().shape());
             assertArrayEquals(new float[]{6, 15}, results.peek().inputs().getFirst().toFloatArray());
             results.advance();
             assertEquals(Shape.of(1, 3), results.peek().inputs().getFirst().descriptor().shape());

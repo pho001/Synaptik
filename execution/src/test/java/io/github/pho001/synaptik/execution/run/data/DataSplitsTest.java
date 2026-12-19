@@ -49,7 +49,7 @@ class DataSplitsTest {
         try (var valid = BatchFiles.open(result.validation())) {
             assertArrayEquals(new long[]{6,7,106,107,206,207}, valid.peek().inputs().getFirst().toLongArray());
             assertArrayEquals(new long[]{1006,1007}, valid.peek().inputs().getLast().toLongArray());
-            assertArrayEquals(new long[]{3,2}, valid.inputDescriptors().getFirst().shape().toLongArray());
+            assertArrayEquals(new long[]{3,2}, valid.inputSignatures().getFirst().getFirst().shape().toLongArray());
         }
     }
     @Test void ambiguousSampleAxisRequiresAnExplicitChoiceAndCountsAreReviewedAfterRounding() throws Exception {
@@ -170,7 +170,7 @@ class DataSplitsTest {
         Files.delete(directory.resolve("vocabulary.txt"));
         try (var source = PipelineConfig.load(result.validation()).open()) {
             assertArrayEquals(new long[]{2,3,0}, source.peek().inputs().getFirst().toLongArray());
-            assertEquals(4, source.inputDescriptors().size());
+            assertEquals(4, source.inputSignatures().getFirst().size());
         }
         var image = new java.awt.image.BufferedImage(2,1,java.awt.image.BufferedImage.TYPE_INT_RGB);
         image.setRGB(0,0,0xff0000); image.setRGB(1,0,0x0000ff);

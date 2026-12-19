@@ -41,7 +41,7 @@ class BatchFilesTest {
         assertEquals(0x7ff0000000000001L, ByteBuffer.wrap(wire).getLong(headerBytes + 8));
         try (var source = BatchFiles.open(path)) {
             assertEquals(19, source.examplesPerEpoch());
-            assertEquals(values.stream().map(HostValue::descriptor).toList(), source.inputDescriptors());
+            assertEquals(values.stream().map(HostValue::descriptor).toList(), source.inputSignatures().getFirst());
             TrainingBatch actual = source.peek();
             assertSame(actual, source.peek());
             assertEquals(0, source.snapshot().position());
@@ -96,7 +96,7 @@ class BatchFilesTest {
         BatchFiles.writeVariable(variable, 1, List.of(batch));
         for (var path : List.of(fixed, variable)) {
             try (var source = BatchFiles.open(path)) {
-                assertEquals(List.of(uint32, uint64, fp4), source.inputDescriptors());
+                assertEquals(List.of(uint32, uint64, fp4), source.inputSignatures().getFirst());
                 for (int i = 0; i < values.size(); i++) {
                     var restored = source.peek().inputs().get(i);
                     assertEquals(values.get(i).descriptor(), restored.descriptor());
@@ -161,7 +161,6 @@ class BatchFilesTest {
         Files.write(path, encoded);
         try (var source = BatchFiles.open(path)) {
             var signature = List.of(new TensorDescriptor(DataType.INT32, Shape.scalar()));
-            assertEquals(signature, source.inputDescriptors());
             assertEquals(List.of(signature), source.inputSignatures());
             assertEquals("synaptik.fixed-batches.v1.splitmix64.v1", source.snapshot().kind());
             assertBatch(new TrainingBatch(List.of(HostValue.ints(Shape.scalar(), Integer.MIN_VALUE)), 2), source.peek());
@@ -187,12 +186,11 @@ class BatchFilesTest {
                 List.of(empty.inputs().getFirst().descriptor()), List.<TensorDescriptor>of());
         try (var source = BatchFiles.open(path)) {
             assertEquals(signatures, source.inputSignatures());
-            assertEquals(signatures.getFirst(), source.inputDescriptors());
             assertEquals(7, source.examplesPerEpoch());
             assertEquals(batches.size(), source.batchesPerEpoch());
             for (var batch : batches) {
                 assertBatch(batch, source.peek());
-                assertEquals(signatures.getFirst(), source.inputDescriptors());
+                assertEquals(signatures, source.inputSignatures());
                 source.advance();
             }
             assertNull(source.peek());
@@ -222,7 +220,7 @@ class BatchFilesTest {
         assertThrows(IOException.class, () -> BatchFiles.writeVariable(path, 2, List.of(first, overLimit), limits));
         assertArrayEquals(original, Files.readAllBytes(path));
         try (var source = BatchFiles.open(path)) {
-            assertEquals(List.of(source.inputDescriptors()), source.inputSignatures());
+            assertEquals(List.of(List.of(first.inputs().getFirst().descriptor())), source.inputSignatures());
             assertBatch(first, source.peek());
         }
         try (var files = Files.list(directory)) { assertEquals(List.of(path), files.toList()); }
@@ -363,10 +361,17 @@ class BatchFilesTest {
         }
         BatchFiles.write(path, List.of(), 2, List.of(new TrainingBatch(List.of(), 0), new TrainingBatch(List.of(), 3)));
         try (var source = BatchFiles.open(path)) {
+            assertEquals(List.of(List.of()), source.inputSignatures());
             assertTrue(source.peek().inputs().isEmpty());
             source.advance();
             assertEquals(3, source.peek().examples());
             assertEquals(3, source.examplesPerEpoch());
+        }
+        try (var bucket = BatchSources.bucketed(List.of(BatchFiles.open(path)), false, 0)) {
+            assertEquals(List.of(List.of()), bucket.inputSignatures());
+            assertTrue(bucket.peek().inputs().isEmpty());
+            bucket.advance();
+            assertEquals(3, bucket.peek().examples());
         }
     }
 

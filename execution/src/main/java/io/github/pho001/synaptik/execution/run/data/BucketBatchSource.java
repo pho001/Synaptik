@@ -58,13 +58,10 @@ public final class BucketBatchSource implements BatchSource {
             total = Math.addExact(total, counts[i]);
             exampleTotal = Math.addExact(exampleTotal, child.examplesPerEpoch());
             identities.add(cursor.kind() + "\n" + cursor.identity() + "\n" + counts[i] + "\n" + child.examplesPerEpoch());
-            if (child.inputSignatures().isEmpty()
-                    || !child.inputDescriptors().equals(child.inputSignatures().getFirst())) {
-                throw new IllegalArgumentException("Bucket signatures need a fixed first representative");
-            }
-            for (var signature : child.inputSignatures()) {
+            var childSignatures = child.inputSignatures();
+            if (childSignatures.isEmpty()) throw new IllegalArgumentException("Bucket source has no signatures");
+            for (var signature : childSignatures) {
                 var frozen = List.copyOf(signature);
-                if (frozen.isEmpty()) throw new IllegalArgumentException("Empty bucket signature");
                 for (var descriptor : frozen) {
                     if (!descriptor.shape().isFullyStatic()) throw new IllegalArgumentException("Bucket signatures must be concrete");
                 }
@@ -92,14 +89,6 @@ public final class BucketBatchSource implements BatchSource {
         schedule = schedule(shuffle, seed, 0);
     }
 
-    /**
-     * Returns ordered logical transient input declarations; a source representative does not vary with its cursor.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
-     * @return the immutable ordered transient ABI declarations
-     */
-    @Override public List<TensorDescriptor> inputDescriptors() { ensureOpen(); return signatures.getFirst(); }
     /**
      * Returns every admitted concrete input signature, with the fixed representative first.
      *

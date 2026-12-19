@@ -171,8 +171,8 @@ class RunPreparationTest {
             assertEquals(validationCursor, evaluation.snapshot());
             assertTrue(prepared.protectedInputs().containsAll(List.of(run, data, validation)));
         }
-        assertThrows(IllegalStateException.class, source::inputDescriptors);
-        assertThrows(IllegalStateException.class, evaluation::inputDescriptors);
+        assertThrows(IllegalStateException.class, source::inputSignatures);
+        assertThrows(IllegalStateException.class, evaluation::inputSignatures);
         prepared.close();
         assertArrayEquals(dataBefore, Files.readAllBytes(data));
         assertArrayEquals(validationBefore, Files.readAllBytes(validation));
@@ -393,7 +393,6 @@ class RunPreparationTest {
         private final List<List<TensorDescriptor>> signatures;
         private final BatchSourceState state = new BatchSourceState("metadata", "unchanged", 0, 0, new byte[0]);
         MetadataSource(List<List<TensorDescriptor>> signatures) { this.signatures = signatures; }
-        @Override public List<TensorDescriptor> inputDescriptors() { return signatures.getFirst(); }
         @Override public List<List<TensorDescriptor>> inputSignatures() { return signatures; }
         @Override public long batchesPerEpoch() { return 2; }
         @Override public long examplesPerEpoch() { return 4; }

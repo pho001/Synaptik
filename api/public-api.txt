@@ -3680,8 +3680,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#advance()
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#batchesPerEpoch():long abstract public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#close():void abstract public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#examplesPerEpoch():long abstract public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#inputDescriptors():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> abstract public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#inputSignatures():java.util.List<java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>> default public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#inputSignatures():java.util.List<java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>> abstract public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#nextEpoch():void abstract public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#peek():io.github.pho001.synaptik.execution.run.TrainingBatch abstract public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.BatchSource#prepareRestore(io.github.pho001.synaptik.execution.run.BatchSourceState):java.lang.Runnable default public
@@ -3982,7 +3981,6 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSourc
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#batchesPerEpoch():long public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#close():void public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#examplesPerEpoch():long public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#inputDescriptors():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#inputSignatures():java.util.List<java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#nextEpoch():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BucketBatchSource#peek():io.github.pho001.synaptik.execution.run.TrainingBatch public throws java.io.IOException
@@ -4033,7 +4031,6 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#batchesPerEpoch():long public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#close():void public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#examplesPerEpoch():long public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#inputDescriptors():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#inputSignatures():java.util.List<java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#nextEpoch():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.FileBatchSource#peek():io.github.pho001.synaptik.execution.run.TrainingBatch public throws java.io.IOException
@@ -4043,7 +4040,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#batchesPerEpoch():long public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#close():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#examplesPerEpoch():long public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#inputDescriptors():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#inputSignatures():java.util.List<java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#nextEpoch():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#peek():io.github.pho001.synaptik.execution.run.TrainingBatch public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.LazyBatchSource#prepareRestore(io.github.pho001.synaptik.execution.run.BatchSourceState):java.lang.Runnable public
@@ -4052,7 +4049,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSourc
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#batchesPerEpoch():long public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#close():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#examplesPerEpoch():long public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#inputDescriptors():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#inputSignatures():java.util.List<java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#nextEpoch():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#peek():io.github.pho001.synaptik.execution.run.TrainingBatch public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.MemoryBatchSource#prepareRestore(io.github.pho001.synaptik.execution.run.BatchSourceState):java.lang.Runnable public

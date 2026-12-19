@@ -22,7 +22,7 @@ Replace the removed `execution.ExtensionApi` and `execution.ModelMetadata` wrapp
 | Copied layer hierarchy | `nn.model.LayerInfo`, `ModelStructure` |
 | Copied graph/value/node/region/operation | Original `graph.ir` and `graph.capture` types |
 | `Values.descriptor(value)` | `HostValue.descriptor()` |
-| `Values.inputs(source)`, `Values.signatures(source)` | `BatchSource.inputDescriptors()`, `inputSignatures()` |
+| `Values.inputs(source)`, `Values.signatures(source)` | `source.inputSignatures().getFirst()`, `source.inputSignatures()` |
 | `Values.scalar(...)` | Exact lane decoding through public dtype codecs; UI formatting stays in the application |
 | Generic string property views | Typed operation/configuration records; presentation code extracts their displayed properties |
 
