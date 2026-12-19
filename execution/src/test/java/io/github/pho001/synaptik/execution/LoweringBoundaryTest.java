@@ -17,12 +17,15 @@ import io.github.pho001.synaptik.tensor.TensorProducer;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.Operation;
+import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import io.github.pho001.synaptik.trace.TraceCacheStatus;
 import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.trace.TraceEvent;
+import io.github.pho001.synaptik.trace.TracePayload;
 import io.github.pho001.synaptik.trace.TracePhase;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -92,6 +95,38 @@ class LoweringBoundaryTest {
         assertArrayEquals(new float[]{-1, -2, -3}, session.run(List.of(b)).getFirst().toFloatArray());
         assertArrayEquals(new float[]{-1, -2}, session.run(List.of(a)).getFirst().toFloatArray());
         assertEquals(capacity == 1 ? 3 : 2, events.stream().filter(event -> event.phase() == TracePhase.COMPILE).count());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void polymorphicFunctionEvictsDifferentShapeValuesWithIdenticalDescriptors(String backend) {
+        var values = Tensor.input(DataType.FLOAT32, Shape.of(4));
+        var sizes = Tensor.input(DataType.INT64, Shape.of(2));
+        var reshaped = RuntimeShapeOps.reshape(values, sizes, false);
+        var data = HostValue.floats(Shape.of(4), 1, 2, 3, 4);
+        var a = HostValue.longs(Shape.of(2), 2, 2);
+        var b = HostValue.longs(Shape.of(2), 1, 4);
+        var events = new ArrayList<TraceEvent>();
+        var trace = TraceContext.of(events::add);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend), trace)) {
+            var builder = Execution.on(runtime, trace).function(reshaped).inputs(values, sizes);
+            try (var function = builder.compilePolymorphic(1)) {
+                for (var shape : List.of(a, b, a)) {
+                    var requested = shape.toLongArray();
+                    var result = function.run(List.of(data, shape)).getFirst();
+                    assertEquals(Shape.of(requested), result.descriptor().shape());
+                    assertArrayEquals(data.toFloatArray(), result.toFloatArray());
+                    assertEquals(1, function.specializationCount());
+                }
+            }
+            // Reopening the last signature must also compile: closing the function releases its retained lease.
+            try (var reopened = builder.compilePolymorphic(1)) {
+                assertEquals(Shape.of(2, 2), reopened.run(List.of(data, a)).getFirst().descriptor().shape());
+            }
+            assertEquals(List.of(TraceCacheStatus.MISS, TraceCacheStatus.MISS, TraceCacheStatus.MISS, TraceCacheStatus.MISS),
+                    events.stream().filter(event -> event.phase() == TracePhase.COMPILE)
+                            .map(event -> ((TracePayload.Compilation) event.payload().orElseThrow()).cacheStatus()).toList());
+        }
     }
 
     @ParameterizedTest

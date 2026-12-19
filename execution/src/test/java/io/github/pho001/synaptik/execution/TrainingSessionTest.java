@@ -20,6 +20,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
+import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.precision.Autocast;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.trace.TraceCacheStatus;
@@ -116,6 +117,44 @@ class TrainingSessionTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"xla", "iree"})
+    void shapeValueEvictionPreservesCurrentWeightsAndMomentum(String backend) {
+        var parameter = Tensor.input(SCALAR);
+        var values = Tensor.input(DataType.FLOAT64, Shape.of(4));
+        var sizes = Tensor.input(DataType.INT64, Shape.of(2));
+        var firstRow = RuntimeShapeOps.reshape(values, sizes, false).select(0, 0).sum();
+        var schema = schema(parameter);
+        var request = new TrainingRequest(parameter.mul(firstRow), List.of(values, sizes), schema,
+                Map.of(WEIGHT, parameter), List.of(WEIGHT));
+        var step = TrainingStep.capture(request, new Sgd(.125, .5, 0));
+        var initial = StateSnapshot.of(schema, Map.of(WEIGHT, doubles(2)));
+        var data = HostValue.doubles(Shape.of(4), 1, 2, 3, 4);
+        var a = List.of(data, HostValue.longs(Shape.of(2), 2, 2));
+        var b = List.of(data, HostValue.longs(Shape.of(2), 1, 4));
+        var events = new ArrayList<TraceEvent>();
+        var trace = TraceContext.of(events::add);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend), trace)) {
+            var builder = Execution.on(runtime, trace).training(step).initialState(initial);
+            StateSnapshot evicted;
+            try (var session = builder.specializationLimit(1).compile()) {
+                assertEquals(6, session.run(a).toDoubleArray()[0]);
+                assertEquals(16.25, session.run(b).toDoubleArray()[0]);
+                assertEquals(.5625, session.run(a).toDoubleArray()[0]);
+                evicted = session.snapshot();
+            }
+            assertEquals(List.of(TraceCacheStatus.MISS, TraceCacheStatus.MISS, TraceCacheStatus.MISS), compileStatuses(events));
+            events.clear();
+            try (var session = builder.specializationLimit(2).compile()) {
+                for (var batch : List.of(a, b, a)) session.run(batch);
+                assertSnapshot(evicted, session.snapshot());
+            }
+            assertEquals(List.of(TraceCacheStatus.MISS, TraceCacheStatus.MISS), compileStatuses(events));
+            assertEquals(-.90625, scalar(bytes(evicted, WEIGHT)));
+            assertEquals(8.75, scalar(bytes(evicted, "optimizer/sgd/momentum/" + WEIGHT)));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
     void failedOpeningReleasesAlreadyAcquiredCodeOnBothBuilderPaths(String backend) {
         var events = new ArrayList<TraceEvent>();
         var phaseToFail = new AtomicReference<TracePhase>();
@@ -145,9 +184,7 @@ class TrainingSessionTest {
         phaseToFail.set(null);
         events.clear();
         try (var reopened = open.get()) {
-            assertEquals(List.of(TraceCacheStatus.MISS, TraceCacheStatus.MISS, TraceCacheStatus.MISS),
-                    events.stream().filter(event -> event.phase() == TracePhase.COMPILE)
-                            .map(event -> ((TracePayload.Compilation) event.payload().orElseThrow()).cacheStatus()).toList());
+            assertEquals(List.of(TraceCacheStatus.MISS, TraceCacheStatus.MISS, TraceCacheStatus.MISS), compileStatuses(events));
             assertEquals(4, reopened.run(List.of(HostValue.doubles(Shape.scalar(), 1),
                     HostValue.doubles(Shape.scalar(), 0))).toDoubleArray()[0]);
         }
@@ -482,6 +519,11 @@ class TrainingSessionTest {
 
     private static String counter(Optimizer optimizer) {
         return optimizer instanceof Sgd ? "optimizer/sgd/step" : "optimizer/adamw/step";
+    }
+
+    private static List<TraceCacheStatus> compileStatuses(List<TraceEvent> events) {
+        return events.stream().filter(event -> event.phase() == TracePhase.COMPILE)
+                .map(event -> ((TracePayload.Compilation) event.payload().orElseThrow()).cacheStatus()).toList();
     }
 
     private static long count(List<TraceEvent> events, TracePhase phase) {

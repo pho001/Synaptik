@@ -11,7 +11,6 @@ import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.Function;
 
@@ -35,10 +34,7 @@ public final class PolymorphicFunction implements AutoCloseable {
     private final PolymorphicFunction shapeDependencies;
     private final DynamicRegions dynamic;
     private final boolean prelude;
-    private final LinkedHashMap<SpecializationInputs.Signature, Variant<CompiledFunction>> cache =
-            new LinkedHashMap<>(8, .75f, true);
-    private SpecializationInputs.Signature lastSignature;
-    private Variant<CompiledFunction> last;
+    private final SpecializationCache<SpecializationInputs.Signature, Variant<CompiledFunction>> cache;
     private boolean closed;
 
     PolymorphicFunction(DeviceRuntime runtime, CapturedGraph graph, ShapeBindings fixed, TraceContext trace, int maximum) {
@@ -52,6 +48,7 @@ public final class PolymorphicFunction implements AutoCloseable {
         this.prelude = prelude;
         this.inputs = graph.graph().inputs().stream().map(value -> graph.graph().value(value).descriptor()).toList();
         dynamic = DynamicRegions.required(graph) ? new DynamicRegions(runtime, graph, fixed, trace, maximum) : null;
+        cache = dynamic == null ? new SpecializationCache<>(maximum, variant -> variant.function().close()) : null;
         shapeInputs = dynamic == null ? new SpecializationInputs(runtime, graph, graph.graph().inputs()) : null;
         var dependencies = shapeInputs == null ? null : shapeInputs.dependencies();
         shapeDependencies = dependencies == null ? null : new PolymorphicFunction(runtime, dependencies, fixed, trace, maximum, true);
@@ -105,9 +102,10 @@ public final class PolymorphicFunction implements AutoCloseable {
             requireOpen();
             if (dynamic != null) return dynamic.execute(arguments);
             if (shapeDependencies != null) return executeStaged(arguments);
-            var selected = last != null && !shapeInputs.hasValues()
-                    && SpecializationInputs.matches(lastSignature.descriptors(), arguments, DeviceBuffer::descriptor)
-                    ? last : select(shapeInputs.fromDevice(arguments, List.of(), null));
+            var lastKey = cache.lastKey();
+            var selected = lastKey != null && !shapeInputs.hasValues()
+                    && SpecializationInputs.matches(lastKey.descriptors(), arguments, DeviceBuffer::descriptor)
+                    ? cache.lastValue() : select(shapeInputs.fromDevice(arguments, List.of(), null));
             return selected.function().execute(arguments);
         });
     }
@@ -116,7 +114,7 @@ public final class PolymorphicFunction implements AutoCloseable {
         ExecutionResult result = null;
         try (var prelude = shapeDependencies.execute(arguments)) {
             var outputs = prelude.forwardOutputs();
-            var selected = select(shapeInputs.fromDevice(arguments, outputs, shapeDependencies.last.bindings()));
+            var selected = select(shapeInputs.fromDevice(arguments, outputs, shapeDependencies.cache.lastValue().bindings()));
             result = selected.function().execute(shapeInputs.stagedArguments(arguments, outputs));
             return result;
         } catch (RuntimeException | Error failure) {
@@ -126,33 +124,19 @@ public final class PolymorphicFunction implements AutoCloseable {
     }
 
     private Variant<CompiledFunction> select(SpecializationInputs.Signature key) {
-        if (last != null && lastSignature.equals(key)) return last;
         var selected = cache.get(key);
-        if (selected == null) {
-            var bindings = key.bind(inputs, fixed);
-            var specialized = graph;
-            var resolved = bindings;
-            if (shapeInputs.hasValues() || prelude) {
-                var resolution = shapeInputs.specialize(graph, bindings, key);
-                specialized = resolution.graph();
-                resolved = resolution.bindings();
-                bindings = ShapeBindings.empty();
-            }
-            var module = StableHloLowering.lower(specialized, bindings, runtime.device().target(), trace);
-            selected = new Variant<>(runtime.compile(module), resolved);
-            cache.put(key, selected);
-            if (cache.size() > maximum) {
-                var iterator = cache.entrySet().iterator();
-                var stale = iterator.next().getValue();
-                iterator.remove();
-                last = null;
-                lastSignature = null;
-                stale.function().close();
-            }
+        if (selected != null) return selected;
+        var bindings = key.bind(inputs, fixed);
+        var specialized = graph;
+        var resolved = bindings;
+        if (shapeInputs.hasValues() || prelude) {
+            var resolution = shapeInputs.specialize(graph, bindings, key);
+            specialized = resolution.graph();
+            resolved = resolution.bindings();
+            bindings = ShapeBindings.empty();
         }
-        last = selected;
-        lastSignature = key;
-        return selected;
+        var module = StableHloLowering.lower(specialized, bindings, runtime.device().target(), trace);
+        return cache.retain(key, new Variant<>(runtime.compile(module), resolved));
     }
 
     /**
@@ -173,9 +157,10 @@ public final class PolymorphicFunction implements AutoCloseable {
             var actual = List.copyOf(values);
             CompiledFunction selected = null;
             if (shapeInputs != null && !shapeInputs.hasComputedValues()) {
-                var variant = last != null && !shapeInputs.hasValues()
-                        && SpecializationInputs.matches(lastSignature.descriptors(), actual, HostValue::descriptor)
-                        ? last : select(shapeInputs.fromHost(actual));
+                var lastKey = cache.lastKey();
+                var variant = lastKey != null && !shapeInputs.hasValues()
+                        && SpecializationInputs.matches(lastKey.descriptors(), actual, HostValue::descriptor)
+                        ? cache.lastValue() : select(shapeInputs.fromHost(actual));
                 selected = variant.function();
             } else {
                 ShapeBindings.infer(inputs, actual.stream().map(HostValue::descriptor).toList(), fixed);
@@ -209,23 +194,18 @@ public final class PolymorphicFunction implements AutoCloseable {
         synchronized (runtime) {
             if (!runtime.isClosed()) runtime.checkAccess();
             if (closed) return;
-            closed = true; last = null; lastSignature = null;
+            closed = true;
             if (dynamic != null) {
                 dynamic.close();
                 return;
             }
-            Throwable failure = null;
-            for (var variant : cache.values()) {
-                try { variant.function().close(); }
-                catch (RuntimeException | Error cleanup) { if (failure == null) failure = cleanup; else if (cleanup != failure) failure.addSuppressed(cleanup); }
+            try {
+                cache.close();
+            } catch (RuntimeException | Error failure) {
+                Execution.closeOnFailure(shapeDependencies, failure);
+                throw failure;
             }
-            cache.clear();
-            if (shapeDependencies != null) {
-                try { shapeDependencies.close(); }
-                catch (RuntimeException | Error cleanup) { if (failure == null) failure = cleanup; else if (cleanup != failure) failure.addSuppressed(cleanup); }
-            }
-            if (failure instanceof Error error) throw error;
-            if (failure != null) throw (RuntimeException) failure;
+            if (shapeDependencies != null) shapeDependencies.close();
         }
     }
 
