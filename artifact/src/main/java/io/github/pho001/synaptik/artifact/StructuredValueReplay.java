@@ -576,7 +576,10 @@ public final class StructuredValueReplay {
         for (int i = 0; i < rebound.outputs().size(); i++) {
             var actual = rebound.outputs().get(i);
             var declaration = original.outputs().get(i).type();
-            if (!declaration.equals(inferred.outputs().get(i).type())) {
+            if (declaration instanceof ValueType.Sequence sequence) {
+                if (!sequence.element().accepts(rebound.body().outputs().get(i).type())) return null;
+                actual = new Port(actual.name(), declaration);
+            } else if (!declaration.equals(inferred.outputs().get(i).type())) {
                 if (!declaration.accepts(actual.type())) return null;
                 actual = new Port(actual.name(), declaration);
             }

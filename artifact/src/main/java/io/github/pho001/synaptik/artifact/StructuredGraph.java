@@ -224,7 +224,9 @@ public record StructuredGraph(Block root, StateSchema schema) {
         }
     }
 
-    /** Iterates equally long tensor axes with fixed-shape carries and emissions. Batched scans add a leading row axis. */
+    /** Iterates equally long tensor axes with fixed-shape carries.
+     * Dense emissions stack along an axis; unbatched sequence emissions collect whole values in traversal order.
+     * Batched scans add a leading row axis. */
     public record Scan(Optional<String> lengths, boolean batched, List<String> inputs, List<Integer> inputAxes,
                        List<Boolean> reverseInputs, List<Integer> outputAxes, List<Boolean> reverseOutputs,
                        Block body, List<Port> outputs) implements Step {

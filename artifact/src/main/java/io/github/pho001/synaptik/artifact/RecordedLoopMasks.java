@@ -208,14 +208,14 @@ final class RecordedLoopMasks {
                 withOutputs(no, noSteps, noOutputs), publications);
     }
 
-    private enum DirectMasks { STATIC, RAGGED }
+    enum DirectMasks { STATIC, RAGGED }
 
     static Block recordBody(Block body, boolean batched, Function<String, ValueType> enclosing, Supplier<String> fresh) {
         return recordBody(body, DirectMasks.STATIC, batched, enclosing, fresh);
     }
 
-    private static Block recordBody(Block body, DirectMasks directMasks, boolean batched, Function<String, ValueType> enclosing,
-                                    Supplier<String> fresh) {
+    static Block recordBody(Block body, DirectMasks directMasks, boolean batched, Function<String, ValueType> enclosing,
+                            Supplier<String> fresh) {
         var steps = new ArrayList<Step>(body.steps().size());
         var observations = new ArrayList<>(body.outputs());
         var locals = new HashMap<String, ValueType>();
@@ -260,7 +260,7 @@ final class RecordedLoopMasks {
         return shape.isFullyStatic() && shape.rank() < 32;
     }
 
-    private static boolean raggedObservation(TensorDescriptor descriptor) {
+    static boolean raggedObservation(TensorDescriptor descriptor) {
         var shape = descriptor.shape();
         return !descriptor.hasLogicalFormat() && shape.isRanked() && shape.rank() < 32 && !shape.isFullyStatic();
     }
@@ -539,8 +539,10 @@ final class RecordedLoopMasks {
                         }
                     }
                     case Scan scan -> {
-                        var frozen = RecordedScanMasks.freeze(scan, inputs, replay, fresh);
+                        var prelude = new ArrayList<Step>();
+                        var frozen = RecordedScanMasks.freeze(scan, inputs, replay, prelude, fresh);
                         if (frozen != null) {
+                            steps.addAll(prelude);
                             steps.add(frozen);
                             continue;
                         }

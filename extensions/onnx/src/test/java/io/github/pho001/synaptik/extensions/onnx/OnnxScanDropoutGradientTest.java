@@ -23,6 +23,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -126,6 +127,90 @@ class OnnxScanDropoutGradientTest {
             assertArrayEquals(before, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED), backend);
         }
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void reverseScanUsesRaggedMasksAtTheSamePoint(String backend) throws Exception {
+        var scalar = FLOAT.descriptor(SCALAR);
+        var count = OnnxTensor.INT64.descriptor(SCALAR);
+        var lengths = OnnxTensor.INT64.descriptor(Shape.ofDimensions(OnnxValueTypes.unknown()));
+        var flag = OnnxTensor.BOOL.descriptor(SCALAR);
+        var data = FLOAT.descriptor(Shape.of(4));
+        var body = GraphProto.newBuilder().setName("ragged_mask")
+                .addInput(valueInfo("carry", scalar)).addInput(valueInfo("length", count))
+                .addNode(node("Unsqueeze", "end", "length", "start"))
+                .addNode(node("Slice", "row", "x", "start", "end"))
+                .addNode(node("Dropout", "drawn", "row", "ratio", "training").addAttribute(integer("seed", SEED)))
+                .addNode(node("ReduceSum", "sum", "drawn").addAttribute(integer("keepdims", 0)))
+                .addNode(node("Add", "next", "carry", "sum")).addOutput(valueInfo("next", scalar));
+        var graph = GraphProto.newBuilder().setName("reverse_ragged_scan")
+                .addInput(valueInfo("x", data)).addInput(valueInfo("lengths", lengths)).addInput(valueInfo("point_lengths", lengths))
+                .addInput(valueInfo("ratio", scalar)).addInput(valueInfo("point_ratio", scalar)).addInput(valueInfo("training", flag))
+                .addInitializer(tensor("start", OnnxTensor.INT64, Shape.of(1)).addInt64Data(0))
+                .addInitializer(tensor("zero", FLOAT, SCALAR).addFloatData(0))
+                .addNode(node("Scan", "loss", "zero", "lengths").addAttribute(branch("body", body))
+                        .addAttribute(integer("num_scan_inputs", 1)).addAttribute(axis("scan_input_directions", 1)))
+                .addNode(raggedGradient("dx", "lengths", "ratio")).addNode(raggedGradient("dp", "point_lengths", "point_ratio"))
+                .addOutput(valueInfo("loss", scalar)).addOutput(valueInfo("dx", data)).addOutput(valueInfo("dp", data));
+        var wire = directory.resolve("ragged-scan.onnx");
+        Files.write(wire, ModelProto.newBuilder().setIrVersion(9).setGraph(graph)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(19))
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
+        OnnxConformance.checkPortableRoundTrip(wire, wire);
+        var artifact = directory.resolve("ragged-scan.synmodel");
+        Artifacts.save(artifact, Onnx.read(wire));
+        var model = Artifacts.load(artifact);
+        var steps = model.program().structuredInference().orElseThrow().root().steps();
+        assertFalse(draws(steps, "dx"), "original reverse traversal must use the recorded rows");
+        assertTrue(draws(steps, "dp"), "the changed point has its own lengths and draws");
+        var rng = model.state().schema().entries().stream().filter(entry -> entry.role() == StateRole.RNG).findFirst().orElseThrow();
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(model).compileInference()) {
+            var values = new float[]{2, 3, 5, 7};
+            var input = HostValue.floats(Shape.of(4), values);
+            var point = HostValue.longs(Shape.of(2), 1, 3);
+            var half = HostValue.floats(SCALAR, .5f);
+            var enabled = HostValue.copyOf(flag, new byte[]{1});
+            for (int[] prefix : List.of(new int[]{2, 0, 4}, new int[0])) {
+                var before = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
+                var stream = HostValue.longs(Shape.of(prefix.length), java.util.Arrays.stream(prefix).asLongStream().toArray());
+                var result = session.run(List.of(input, stream, point, half, half, enabled));
+                var dx = raggedGradient(prefix, before[1]);
+                float loss = 0;
+                for (int i = 0; i < values.length; i++) loss += dx[i] * values[i];
+                assertArrayEquals(new float[]{loss}, result.getFirst().toFloatArray());
+                assertArrayEquals(dx, result.get(1).toFloatArray());
+                assertArrayEquals(raggedGradient(new int[]{1, 3}, before[1]), result.getLast().toFloatArray());
+                assertArrayEquals(new long[]{before[0], before[1] + java.util.Arrays.stream(prefix).sum()},
+                        session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
+            }
+            var before = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
+            assertThrows(IllegalArgumentException.class, () -> session.run(List.of(input, HostValue.longs(Shape.of(1), 2), point,
+                    half, HostValue.floats(SCALAR, 1.5f), enabled)));
+            assertArrayEquals(before, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
+        }
+        var exported = directory.resolve("ragged-standard.onnx");
+        var refusal = assertThrows(IOException.class, () -> Onnx.write(exported, model));
+        assertTrue(refusal.getMessage().contains("Private RNG"), refusal::getMessage);
+        assertFalse(Files.exists(exported));
+    }
+
+    private static float[] raggedGradient(int[] lengths, long cursor) {
+        var gradient = new float[4];
+        for (int step = lengths.length - 1; step >= 0; step--)
+            for (int i = 0; i < lengths[step]; i++) if (splitmix(SEED, cursor++) < 0) gradient[i] += 2;
+        return gradient;
+    }
+
+    private static NodeProto.Builder raggedGradient(String result, String lengths, String ratio) {
+        return node("Gradient", result, "x", lengths, ratio, "training").setDomain(TRAINING)
+                .addAttribute(AttributeProto.newBuilder().setName("y").setType(AttributeType.STRING).setS(bytes("loss")))
+                .addAttribute(AttributeProto.newBuilder().setName("xs").setType(AttributeType.STRINGS).addStrings(bytes("x")))
+                .addAttribute(AttributeProto.newBuilder().setName("zs").setType(AttributeType.STRINGS)
+                        .addStrings(bytes("lengths")).addStrings(bytes("ratio")).addStrings(bytes("training")));
+    }
+
+    private static ByteString bytes(String name) { return ByteString.copyFromUtf8(name); }
 
     private record Expected(float[] values, float[] gradient, long cursor) {}
 

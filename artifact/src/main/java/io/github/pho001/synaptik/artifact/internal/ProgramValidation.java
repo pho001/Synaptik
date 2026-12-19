@@ -904,8 +904,16 @@ public final class ProgramValidation {
             }
             for (int i = 0; i < emissions; i++) {
                 var output = scan.outputs().get(states + i).type();
+                var member = body.outputs().get(states + i).type();
                 int axis = scan.outputAxes().get(i);
-                tensorAxis(output, body.outputs().get(states + i).type(), axis, true, scan.batched());
+                if (output instanceof ValueType.Sequence sequence) {
+                    require(!scan.batched() && axis == 0 && !scan.reverseOutputs().get(i),
+                            "Scan sequence emissions must use unbatched traversal order");
+                    compatible(sequence.element(), member, "Scan sequence member");
+                    denseShape(member);
+                    continue;
+                }
+                tensorAxis(output, member, axis, true, scan.batched());
                 time = scanExtent(time, denseShape(output), axis);
                 if (scan.batched()) batch = scanExtent(batch, denseShape(output), 0);
             }

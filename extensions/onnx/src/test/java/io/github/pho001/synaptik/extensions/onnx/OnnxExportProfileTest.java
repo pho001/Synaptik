@@ -52,6 +52,22 @@ class OnnxExportProfileTest {
             new ValueType.Tensor(OnnxTensor.FLOAT32.descriptor(SCALAR)));
     @TempDir Path directory;
 
+    @Test void doesNotPublishAStandardScanWithSequenceEmissions() {
+        var input = new StructuredGraph.Port("stream", new ValueType.Tensor(OnnxTensor.FLOAT32.descriptor(Shape.of(2))));
+        var row = new StructuredGraph.Port("row", new ValueType.Tensor(OnnxTensor.FLOAT32.descriptor(SCALAR)));
+        var result = new StructuredGraph.Port("items", new ValueType.Sequence(row.type()));
+        var body = new StructuredGraph.Block(List.of(row), List.of(), List.of(row));
+        var scan = new StructuredGraph.Scan(Optional.empty(), false, List.of(input.name()), List.of(0), List.of(false),
+                List.of(0), List.of(false), body, List.of(result));
+        var root = new StructuredGraph.Block(List.of(input), List.of(scan), List.of(result));
+        var schema = new StateSchema(List.of());
+        var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of()));
+        var target = directory.resolve("sequence-scan.onnx");
+        var refusal = assertThrows(IOException.class, () -> Onnx.write(target, model));
+        assertTrue(refusal.getMessage().contains("Scan output port items has no legal standard type"), refusal::getMessage);
+        assertFalse(Files.exists(target));
+    }
+
     @Test void limitsLogicalOutputDeclarationsEvenWhenTheyShareOnePhysicalResult() throws IOException {
         var destination = directory.resolve("aliased-limit.onnx");
         var atLimit = aliasedOutputs(10_000);

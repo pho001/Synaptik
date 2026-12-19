@@ -414,6 +414,8 @@ final class OnnxStructuredExport {
             emit(lowered, graph, names, types, operands.stream().map(names::get).toList(), outputs, Map.of(), Set.of(), true);
             return;
         }
+        for (var port : scan.outputs()) validateStandardType(!(port.type() instanceof ValueType.Sequence),
+                graph, "Scan output", port);
         for (var port : scan.body().inputs()) validateStandardType(tensorValue(port.type()) && !packedSix(port.type()),
                 graph, "Scan body input", port);
         for (var port : scan.body().outputs()) validateStandardType(tensorValue(port.type()) && !packedSix(port.type()),

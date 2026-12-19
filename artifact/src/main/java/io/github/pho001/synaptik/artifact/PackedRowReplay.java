@@ -18,15 +18,20 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.function.Supplier;
+
+import static io.github.pho001.synaptik.tensor.Scan.fromTimeMajor;
 
 /** Replaces sequence values with the native packed fields before closing the dense region. */
 final class PackedRowReplay {
@@ -121,7 +126,17 @@ final class PackedRowReplay {
     private Group builtin(Builtin step, Map<String, Group> scope, List<Step> steps) {
         var values = step.inputs().stream().map(name -> get(scope, name)).toList();
         var type = step.outputs().getFirst().type();
-        if (step.kind() == StructuredGraph.Kind.IDENTITY) return values.getFirst();
+        if (step.kind() == StructuredGraph.Kind.IDENTITY) {
+            var value = values.getFirst();
+            if (!(type instanceof ValueType.Tensor target)) return value;
+            value.only();
+            var source = value.fields().getFirst();
+            var actual = ((ValueType.Tensor) source.type()).descriptor();
+            if (!target.descriptor().hasSameElementType(actual)) throw new Unsupported();
+            if (coversShape(target.descriptor().shape(), actual.shape())) return value;
+            var checked = checkPort(steps, source, type, this::name);
+            return new Group(checked.type(), List.of(checked));
+        }
         if (step.kind() == StructuredGraph.Kind.OPTIONAL && !values.isEmpty()) return promote(values.getFirst(), type, steps);
         if (step.kind() == StructuredGraph.Kind.OPTIONAL_GET_ELEMENT && !(values.getFirst().type() instanceof ValueType.OptionalValue))
             return values.getFirst();
@@ -186,6 +201,8 @@ final class PackedRowReplay {
     }
 
     private List<Group> scan(Scan scan, Map<String, Group> scope, List<Step> steps) {
+        if (scan.outputs().stream().anyMatch(port -> port.type() instanceof ValueType.Sequence))
+            return sequenceScan(scan, scope, steps);
         var inputs = scan.inputs().stream().map(name -> get(scope, name).only()).toList();
         if (scan.body().inputs().stream().anyMatch(port -> !(port.type() instanceof ValueType.Tensor))) throw new Unsupported();
         var types = scan.body().outputs().stream().map(Port::type).toList();
@@ -194,6 +211,191 @@ final class PackedRowReplay {
         steps.add(new Scan(scan.lengths().map(name -> get(scope, name).only()), scan.batched(), inputs,
                 scan.inputAxes(), scan.reverseInputs(), scan.outputAxes(), scan.reverseOutputs(), block(scan.body(), scope, types), ports(outputs)));
         return outputs;
+    }
+
+    private List<Group> sequenceScan(Scan scan, Map<String, Group> scope, List<Step> steps) {
+        if (scan.batched()) throw new Unsupported();
+        var original = scan.body();
+        int carries = scan.carried();
+        var outside = new ArrayList<Step>();
+        var local = new ArrayList<Step>();
+        var locals = RecordedLoopMasks.localNames(original);
+        var used = new HashSet<>(locals);
+        used.addAll(scope.keySet());
+        used.addAll(scan.inputs());
+        scan.outputs().forEach(port -> used.add(port.name()));
+        var fresh = RecordedLoopMasks.freshNames(used, () -> {
+            String candidate;
+            do { candidate = name(); } while (lexicalType.apply(candidate) != null);
+            return candidate;
+        });
+        var formals = new ArrayList<Port>();
+        var initial = new ArrayList<Port>();
+        var produced = new ArrayList<Port>();
+        var emitted = new ArrayList<Port>();
+        var resultNames = new ArrayList<String>();
+        var index = new Port(fresh.get(), new ValueType.Tensor(new TensorDescriptor(DataType.INT64, Shape.scalar())));
+        var alive = new Port(fresh.get(), new ValueType.Tensor(new TensorDescriptor(DataType.BOOL, Shape.scalar())));
+        formals.add(index);
+        formals.add(alive);
+        produced.add(alive);
+        var operands = scan.inputs().stream().map(port -> new Port(port, get(scope, port).type())).toList();
+        var streams = operands.subList(carries, operands.size());
+        var axes = new int[streams.size()];
+        for (int i = 0; i < streams.size(); i++) {
+            var shape = tensorShape(streams.get(i));
+            axes[i] = shape.normalizeAxis(scan.inputAxes().get(i));
+        }
+        var limit = append(outside, StructuredOps.kernel(streams, List.of(fresh.get()), args -> {
+            var extent = RuntimeShapeOps.shape(args.getFirst(), axes[0], axes[0] + 1);
+            for (int i = 1; i < args.size(); i++)
+                extent = RuntimeShapeOps.requireMatchingExtents(extent, RuntimeShapeOps.shape(args.get(i), axes[i], axes[i] + 1));
+            var count = extent.squeeze(0);
+            Tensor mismatch = null;
+            for (int i = 0; i < args.size(); i++) {
+                var stream = args.get(i);
+                var actual = stream.descriptor().shape();
+                if (!(original.inputs().get(carries + i).type() instanceof ValueType.Tensor row)) throw new Unsupported();
+                var formal = row.descriptor().shape();
+                if (!formal.isRanked()) continue;
+                for (int j = 0; j < formal.rank(); j++) {
+                    int axis = j < axes[i] ? j : j + 1;
+                    if (!(formal.dimension(j) instanceof StaticDimension fixed) || fixed.equals(actual.dimension(axis))) continue;
+                    var wrong = RuntimeShapeOps.extent(stream, axis).equalTo(Tensor.scalar(ScalarValue.int64(fixed.size()))).logicalNot();
+                    mismatch = mismatch == null ? wrong : mismatch.logicalOr(wrong);
+                }
+            }
+            // A stream's row shape is invariant, including streams unused by
+            // the objective. Native Scan checks it only if the body executes.
+            if (mismatch != null)
+                count = count.add(PackedSequenceOps.checkedZero(count.greaterThan(Tensor.scalar(ScalarValue.int64(0))).logicalAnd(mismatch)));
+            return List.of(count);
+        }));
+        var aliases = new HashMap<String, Port>();
+        for (int i = 0; i < streams.size(); i++) {
+            var stream = streams.get(i);
+            var source = locals.contains(stream.name()) ? aliases.computeIfAbsent(stream.name(), _ ->
+                    append(outside, StructuredOps.kernel(List.of(stream), List.of(fresh.get()), List::copyOf))) : stream;
+            int axis = axes[i];
+            boolean reverse = scan.reverseInputs().get(i);
+            var row = original.inputs().get(i + carries);
+            var arguments = reverse ? List.of(source, index, limit) : List.of(source, index);
+            local.add(StructuredOps.kernel(arguments, List.of(row.name()), args -> {
+                var at = args.get(1);
+                if (reverse) at = args.get(2).sub(Tensor.scalar(ScalarValue.int64(1))).sub(at);
+                return List.of(checkedRow(args.getFirst().gather(at, axis), row.type()));
+            }));
+        }
+        local.addAll(original.steps());
+        var declarations = new HashMap<String, ValueType>();
+        original.inputs().forEach(port -> declarations.put(port.name(), port.type()));
+        original.steps().forEach(step -> step.outputs().forEach(port -> declarations.put(port.name(), port.type())));
+        var rows = new ArrayList<Port>(original.outputs().size());
+        for (var output : original.outputs()) {
+            var type = declarations.get(output.name());
+            if (type == null) type = get(scope, output.name()).type();
+            rows.add(checkPort(local, new Port(output.name(), type), output.type(), fresh));
+        }
+        for (int i = 0; i < carries; i++) {
+            var operand = operands.get(i);
+            var form = original.inputs().get(i);
+            var next = rows.get(i);
+            var expected = tensorShape(form);
+            var nextShape = tensorShape(next);
+            if (!expected.isFullyStatic() || !expected.equals(nextShape)) {
+                next = append(local, StructuredOps.kernel(List.of(form, next), List.of(fresh.get()), args -> {
+                    var before = RuntimeShapeOps.shape(args.getFirst());
+                    var after = RuntimeShapeOps.requireMatchingExtents(RuntimeShapeOps.shape(args.getLast()), before);
+                    return List.of(RuntimeShapeOps.reshape(args.getLast(), after, true, expected));
+                }));
+            }
+            formals.add(form);
+            initial.add(operand);
+            produced.add(next);
+            resultNames.add(fresh.get());
+        }
+        var remaining = new ArrayList<Integer>();
+        for (int i = carries; i < scan.outputs().size(); i++) {
+            var result = scan.outputs().get(i);
+            var row = rows.get(i);
+            if (result.type() instanceof ValueType.Sequence sequence) {
+                var previous = new Port(fresh.get(), sequence);
+                formals.add(previous);
+                initial.add(append(outside, StructuredOps.sequenceEmpty(fresh.get(), sequence.element())));
+                var checked = checkPort(local, row, sequence.element(), fresh);
+                produced.add(append(local, StructuredOps.sequenceInsert(fresh.get(), previous, checked, Optional.empty())));
+                resultNames.add(result.name());
+            } else {
+                remaining.add(i);
+                emitted.add(row);
+            }
+        }
+        produced.addAll(emitted);
+        for (int i = 0; i < remaining.size(); i++) resultNames.add(fresh.get());
+        var loop = StructuredOps.loop(Optional.of(limit), Optional.empty(), initial, new Block(formals, local, produced), resultNames);
+        outside.add(loop);
+        for (int i = 0; i < carries; i++) {
+            var result = scan.outputs().get(i);
+            outside.add(StructuredOps.kernel(List.of(loop.outputs().get(i)), List.of(result.name()),
+                    args -> List.of(checkedRow(args.getFirst(), result.type()))));
+        }
+        for (int i = 0; i < remaining.size(); i++) {
+            int slot = remaining.get(i);
+            var result = scan.outputs().get(slot);
+            var raw = loop.outputs().get(initial.size() + i);
+            int axis = scan.outputAxes().get(slot - carries);
+            boolean reverse = scan.reverseOutputs().get(slot - carries);
+            outside.add(StructuredOps.kernel(List.of(raw), List.of(result.name()), args ->
+                    List.of(checkedRow(fromTimeMajor(args.getFirst(), axis, reverse), result.type()))));
+        }
+        var types = scan.outputs().stream().map(Port::type).toList();
+        var lowered = block(new Block(List.of(), outside, scan.outputs()), scope, types);
+        steps.addAll(lowered.steps());
+        var result = new ArrayList<Group>(types.size());
+        for (int i = 0, offset = 0; i < types.size(); i++) {
+            var type = types.get(i);
+            int end = offset + arity(type);
+            result.add(new Group(type, lowered.outputs().subList(offset, end)));
+            offset = end;
+        }
+        return result;
+    }
+
+    private static Port checkPort(List<Step> steps, Port source, ValueType type, Supplier<String> name) {
+        if (!(source.type() instanceof ValueType.Tensor) || !(type instanceof ValueType.Tensor)) throw new Unsupported();
+        return source.type().equals(type) ? source : append(steps,
+                StructuredOps.kernel(List.of(source), List.of(name.get()), args -> List.of(checkedRow(args.getFirst(), type))));
+    }
+
+    private static Tensor checkedRow(Tensor value, ValueType type) {
+        if (!(type instanceof ValueType.Tensor tensor) || !tensor.descriptor().hasSameElementType(value.descriptor()))
+            throw new Unsupported();
+        var expected = tensor.descriptor().shape();
+        if (coversShape(expected, value.descriptor().shape())) return value;
+        // Reshape to the value's own extents: the declaration is a runtime
+        // assertion, not a way to coerce a row of the wrong shape.
+        return RuntimeShapeOps.reshape(value, RuntimeShapeOps.shape(value), true, expected);
+    }
+
+    private static boolean coversShape(Shape expected, Shape actual) {
+        if (!expected.isRanked()) return true;
+        if (!actual.isRanked() || actual.rank() != expected.rank()) return false;
+        for (int i = 0; i < expected.rank(); i++) {
+            var dim = expected.dimension(i);
+            if (dim.isStatic() && !dim.equals(actual.dimension(i))) return false;
+        }
+        return true;
+    }
+
+    private static Shape tensorShape(Port port) {
+        if (port.type() instanceof ValueType.Tensor tensor && tensor.descriptor().shape().isRanked())
+            return tensor.descriptor().shape();
+        throw new Unsupported();
+    }
+
+    private static Port append(List<Step> steps, Step step) {
+        steps.add(step);
+        return step.outputs().getFirst();
     }
 
     private List<Group> map(SequenceMap map, Map<String, Group> scope, List<Step> steps) {

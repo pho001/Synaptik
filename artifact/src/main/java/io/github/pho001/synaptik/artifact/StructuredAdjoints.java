@@ -544,9 +544,9 @@ public final class StructuredAdjoints {
     }
 
     /**
-     * Plans private streams for fixed-shape samples, dropout masks and branch selections,
-     * including within nested conditional arms. Unbatched scans can also observe fixed-length
-     * unbatched recurrences in their bodies; the histories must stack along the scan axis.
+     * Plans private streams for samples, dropout masks and branch selections, including
+     * within nested conditional arms. Batched scans stack fixed-shape observations;
+     * unbatched scans can keep varying extents as a sequence in traversal order.
      * @param scan forward scan to observe
      * @param temporary supplies fresh names in the enclosing scope
      * @return the candidate observations, with stable names for repeated derivative requests

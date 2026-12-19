@@ -62,7 +62,10 @@ final class StructuredScan {
         var arguments = new Object[inputs.size()];
         var initialTypes = new ValueType[states];
         var actual = Arrays.asList(arguments);
-        var output = new Output[emissions];
+        var output = new Emission[emissions];
+        for (int i = 0; i < emissions; i++)
+            if (scan.outputs().get(states + i).type() instanceof ValueType.Sequence sequence)
+                output[i] = new SequenceEmission(sequence);
         var finalStates = batched && batch > 0 ? new Output[states] : null;
         var body = scan.body();
         // Keep only the current carries alive between invocations of the body.
@@ -225,7 +228,23 @@ final class StructuredScan {
         }
     }
 
-    private static final class Output {
+    private interface Emission {
+        void put(Object input, int batch, int step);
+        Value finish();
+    }
+
+    private static final class SequenceEmission implements Emission {
+        private final ValueType.Sequence type;
+        private final List<Value> elements = new ArrayList<>();
+
+        SequenceEmission(ValueType.Sequence type) { this.type = type; }
+
+        @Override public void put(Object input, int batch, int step) { elements.add(host(input)); }
+
+        @Override public Value finish() { return SequenceValue.of(type.element(), elements); }
+    }
+
+    private static final class Output implements Emission {
         private final ValueType type;
         private final Shape member;
         private final StructuredNumericalValues.Remap values;
@@ -261,7 +280,7 @@ final class StructuredScan {
             }
         }
 
-        void put(Object input, int batch, int step) {
+        @Override public void put(Object input, int batch, int step) {
             require(type.accepts(type(input)) && member.equals(slotShape(input)), "Scan emission changed dtype or shape");
             if (count == 0) return;
             var value = host(input);
@@ -270,7 +289,7 @@ final class StructuredScan {
             for (int from = 0; from < count; from += chunk, target += row) values.copy(value, from, target, chunk);
         }
 
-        Value finish() { return values.finish(); }
+        @Override public Value finish() { return values.finish(); }
     }
 
     private static void require(boolean valid, String message) {
