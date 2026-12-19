@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.ShapeBroadcast;
+import io.github.pho001.synaptik.tensor.shape.ShapeTransforms;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 
 import java.lang.foreign.MemorySegment;
@@ -189,26 +190,8 @@ final class StructuredNumericalValues {
 
     private static Value reshape(Value input, long[] target, boolean allowZero) {
         var source = shape(input);
-        int inferred = -1;
-        for (int i = 0; i < target.length; i++) {
-            long size = target[i];
-            require(size >= -1, "Invalid Reshape extent: " + size);
-            if (size == -1) {
-                require(inferred < 0, "Reshape allows only one inferred extent");
-                inferred = i;
-                target[i] = 1;
-            } else if (size == 0 && !allowZero) {
-                require(i < source.rank(), "Reshape zero cannot copy a missing input axis");
-                target[i] = extent(source, i);
-            }
-        }
-        long elements = source.elementCount();
-        long known = product(target, 0, target.length);
-        if (inferred >= 0) {
-            require(known != 0 && elements % known == 0, "Reshape inferred extent is ambiguous or inexact");
-            target[inferred] = elements / known;
-        } else require(known == elements, "Reshape changes the element count");
-        return view(input, Shape.of(target));
+        var resolved = ShapeTransforms.resolveReshape(source, allowZero, target);
+        return view(input, ShapeTransforms.reshape(source, resolved));
     }
 
     static Value concat(SequenceValue source, int axis, boolean newAxis) {
