@@ -3377,6 +3377,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#compileTr
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#constrainShapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.ArtifactBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#shapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.ArtifactBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#specializationLimit(int):io.github.pho001.synaptik.execution.ArtifactBuilder public
+APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactPaths#followsPublication(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactPaths#samePublicationPath(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactPaths#sameTarget(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.BackwardResult#equals(java.lang.Object):boolean final public
@@ -3777,6 +3778,8 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#source(
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#validationSource():java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#withConfiguration(java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.execution.run.RunCheckpoint public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#withModelMetadata(io.github.pho001.synaptik.artifact.ModelMetadata):io.github.pho001.synaptik.execution.run.RunCheckpoint public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#withOpeningVersion(java.lang.String):io.github.pho001.synaptik.execution.run.RunCheckpoint public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#withOptions(io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.RunCheckpoint public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#bestAlias():java.util.Optional<java.nio.file.Path> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#equals(java.lang.Object):boolean final public
@@ -3803,8 +3806,8 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#load(java.ni
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#load(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpointLimits):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#rebase(io.github.pho001.synaptik.execution.run.RunCheckpoint,java.nio.file.Path,java.nio.file.Path):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#resolvePath(java.util.Map<java.lang.String,java.lang.String>,java.lang.String,java.nio.file.Path):java.nio.file.Path public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#save(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpoint):void public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#save(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpoint,io.github.pho001.synaptik.execution.run.RunCheckpointLimits):void public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#save(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpoint):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunFiles#save(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpoint,io.github.pho001.synaptik.execution.run.RunCheckpointLimits):io.github.pho001.synaptik.execution.run.RunCheckpoint public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#accumulation():java.util.Optional<io.github.pho001.synaptik.training.AccumulationState> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#hashCode():int final public

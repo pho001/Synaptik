@@ -11,10 +11,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
-import java.util.Optional;
 
 public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin origin) {
-    public record Origin(Path path, String version) {}
+    public record Origin(Path path, String version, ModelArtifact artifact) {}
 
     private static final String INPUT_BINDING = "workbench.inputBinding";
     public static boolean isOnnx(Path path) {
@@ -27,7 +26,7 @@ public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin or
         var source = documentPath(path);
         var opened = Artifacts.open(source);
         var model = opened.artifact();
-        return new ModelFile(model, RunFiles.decode(opened, source).orElse(null), new Origin(source, opened.version()));
+        return new ModelFile(model, RunFiles.decode(opened, source).orElse(null), new Origin(source, opened.version(), model));
     }
 
     static Path documentPath(Path path) throws IOException {
@@ -54,7 +53,8 @@ public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin or
 
     public static ModelArtifact forSaveAs(ModelArtifact model, RunCheckpoint checkpoint, Origin origin, Path target) throws IOException {
         if (checkpoint == null) return forSaveAs(model, origin, target);
-        return prepareSave(model, checkpoint, target, false).artifact();
+        boolean edited = origin != null ? model != origin.artifact() : model.program() != checkpoint.model().program();
+        return prepareSave(model, checkpoint, target, edited).artifact();
     }
 
     record RunSave(ModelArtifact artifact, boolean updatesBest) {}
@@ -69,9 +69,7 @@ public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin or
         var opening = checkpoint.opening().orElse(null);
         var source = opening == null ? directory.resolve(targetPath.getFileName()) : opening.path();
         var best = checkpoint.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).orElse(null);
-        boolean updatesBest = best != null && Files.isDirectory(best.getParent()) && (ArtifactPaths.samePublicationPath(best, targetPath)
-                || Files.isSymbolicLink(best) && Files.exists(best)
-                && ArtifactPaths.samePublicationPath(best.toRealPath(), targetPath));
+        boolean updatesBest = best != null && ArtifactPaths.followsPublication(best, targetPath);
         if (updatesBest && opening != null && (!retainsRun || checkpoint.bestDestinationVersion().isPresent()
                 || checkpoint.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion).isPresent()
                 || !ArtifactPaths.samePublicationPath(source, targetPath)))
@@ -81,20 +79,13 @@ public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin or
         // does not retain its opening role after a copy, even with no other edits.
         if (sameDirectory && checkpoint.publishedBest() && !edited) return new RunSave(model, updatesBest);
         var rebased = RunFiles.rebase(checkpoint, source, targetPath);
-        if (rebased == checkpoint) return new RunSave(model, updatesBest);
+        // An ordinary file copy can carry an implicit version. Persist it before editing changes the copy's bytes.
+        if (rebased == checkpoint && (!edited || checkpoint.bestDestinationVersion().isEmpty()
+                && checkpoint.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion).isEmpty()))
+            return new RunSave(model, updatesBest);
         // Keep the edited presentation; only the continuation's paths or receipt changed.
         var section = RunFiles.encode(rebased).runSection().orElseThrow();
         return new RunSave(model.withRunSection(section), updatesBest);
-    }
-
-    static RunCheckpoint withOpeningVersion(RunCheckpoint checkpoint, String version) {
-        var opened = checkpoint.opening().orElseThrow();
-        if (opened.version().equals(version)) return checkpoint;
-        var opening = new RunCheckpoint.OpenedDocument(opened.path(), version, opened.bestAlias());
-        return new RunCheckpoint(checkpoint.model(), checkpoint.options(), checkpoint.source(), checkpoint.progress(),
-                checkpoint.metrics(), checkpoint.validationSource(), checkpoint.configuration(), checkpoint.directory(),
-                checkpoint.pendingBestSave(), Optional.of(opening), checkpoint.publishedBest(),
-                checkpoint.bestDestinationVersion(), checkpoint.requiresDirectory());
     }
 
     public static String inputBinding(ModelArtifact artifact) {

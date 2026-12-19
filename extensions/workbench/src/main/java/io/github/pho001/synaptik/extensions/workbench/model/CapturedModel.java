@@ -176,7 +176,7 @@ final class CapturedModel implements ModelEditor.GraphContent {
         var destination = ModelFile.documentPath(target);
         var copy = ModelFile.forSaveAs(artifact, origin, destination);
         var version = ModelFile.publish(origin.path(), origin.version(), destination, copy);
-        origin = new ModelFile.Origin(destination, version);
+        origin = new ModelFile.Origin(destination, version, copy);
         artifact = copy;
         path = target;
         editor.modelChanged();

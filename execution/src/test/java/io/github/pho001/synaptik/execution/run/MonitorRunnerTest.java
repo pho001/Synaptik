@@ -240,6 +240,9 @@ class MonitorRunnerTest {
             var pending = runner.checkpoint();
             assertEquals(2, pending.progress().completedBatches());
             assertEquals(initialVersion, pending.pendingBestSave().orElseThrow().expectedVersion().orElseThrow());
+            var monitor = pending.options().monitor().orElseThrow();
+            var moved = pending.withOptions(pending.options().monitor(monitor.saveBest(directory.resolve("other.synmodel"))));
+            assertTrue(moved.pendingBestSave().orElseThrow().expectedVersion().isEmpty());
         }
         assertEquals(winner, Artifacts.versionToken(bestPath));
     }

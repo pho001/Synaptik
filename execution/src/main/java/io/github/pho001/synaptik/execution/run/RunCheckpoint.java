@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.execution.run;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.training.AccumulationState;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import java.nio.file.Path;
@@ -249,6 +250,20 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
         return withConfigurationAt(values, directory);
     }
 
+    /** Updates only the opening token after replacing the opened document in place. */
+    public RunCheckpoint withOpeningVersion(String version) {
+        var opened = opening.orElseThrow();
+        return atOrigin(directory, Optional.of(new OpenedDocument(opened.path(), version, opened.bestAlias())));
+    }
+
+    /** Replaces descriptive metadata while retaining the program, learned state and publication guards. */
+    public RunCheckpoint withModelMetadata(ModelMetadata metadata) {
+        var described = new ModelArtifact(model.program().withMetadata(metadata), model.state(),
+                model.storedValues(), model.runSection());
+        return new RunCheckpoint(described, options, source, progress, metrics, validationSource, configuration,
+                directory, pendingBestSave, opening, publishedBest, bestDestinationVersion, requiresDirectory);
+    }
+
     /** Replaces the run plan; a changed best destination does not inherit the previous destination's token. */
     public RunCheckpoint withOptions(RunOptions plan) {
         if (options.equals(plan)) return this;
@@ -281,8 +296,7 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
                 configuration, directory, Optional.empty(), opening, true, Optional.empty(), requiresDirectory);
     }
 
-    RunCheckpoint withBestPublicationVersion(String version) {
-        var token = Optional.of(version);
+    RunCheckpoint withBestPublicationVersion(Optional<String> token) {
         return new RunCheckpoint(model, options, source, progress, metrics, validationSource, configuration,
                 directory, pendingBestSave.map(ignored -> new PendingBestSave(token)), opening,
                 publishedBest, pendingBestSave.isEmpty() ? token : Optional.empty(), requiresDirectory);

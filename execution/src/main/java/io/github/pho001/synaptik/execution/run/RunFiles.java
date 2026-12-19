@@ -20,12 +20,15 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
 
 /** Publishes and admits exact training continuation in the ordinary model document. */
 public final class RunFiles {
     private static final int BINDING_VERSION = 1;
+    // The complete document's own token guards best, even after copying or splitting a hard link.
+    private static final int SELF_GUARDED_BEST = 2;
     private static final int DIGEST_BYTES = 32;
     private static final int MAX_ARRAY_BYTES = Integer.MAX_VALUE - 8;
     private static final String EXPERIMENT_ROOT = "studio.experiment.root";
@@ -34,27 +37,45 @@ public final class RunFiles {
 
     private RunFiles() {}
 
-    /** Atomically publishes the model and its continuation at the same boundary. */
-    public static void save(Path path, RunCheckpoint checkpoint) throws IOException {
-        save(path, checkpoint, RunCheckpointLimits.defaults());
+    /** Publishes the complete run. Retain the returned checkpoint for subsequent saves to the opened document. */
+    public static RunCheckpoint save(Path path, RunCheckpoint checkpoint) throws IOException {
+        return save(path, checkpoint, RunCheckpointLimits.defaults());
     }
 
-    /** Atomically publishes the complete document subject to the supplied admission limits. */
-    public static void save(Path path, RunCheckpoint checkpoint, RunCheckpointLimits limits) throws IOException {
-        publish(path, checkpoint, limits);
-    }
-
-    static String publish(Path path, RunCheckpoint checkpoint, RunCheckpointLimits limits) throws IOException {
+    /** Returns the updated opening version after an in-place save. Saving a copy leaves the opening unchanged. */
+    public static RunCheckpoint save(Path path, RunCheckpoint checkpoint, RunCheckpointLimits limits) throws IOException {
         var opened = checkpoint.opening().orElse(null);
         boolean replace = isOpenedTarget(path, opened);
-        var artifact = encode(atDestination(checkpoint, path), limits);
+        boolean inPlace = replace && ArtifactPaths.followsPublication(opened.path(), path);
+        var best = checkpoint.options().monitor().flatMap(ValidationMonitor::bestCheckpoint);
+        boolean writesBest = best.isPresent() && ArtifactPaths.followsPublication(best.get(), path);
+        var prepared = atDestination(checkpoint, path);
+        String expected = replace ? opened.version() : null;
+        if (writesBest) {
+            var guard = checkpoint.bestDestinationVersion()
+                    .or(() -> checkpoint.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion));
+            if (guard.isEmpty() && opened != null && (checkpoint.publishedBest() || opened.bestAlias().equals(best)))
+                guard = Optional.of(opened.version());
+            if (guard.isPresent()) {
+                if (expected != null && !expected.equals(guard.get()))
+                    throw new IOException("Artifact changed on disk; save as a different file: " + path);
+                expected = guard.get();
+                // The new document's own version becomes the guard when it is opened.
+                prepared = prepared.withBestPublicationVersion(Optional.empty());
+            }
+        }
+        var artifact = encode(prepared, limits,
+                writesBest && !prepared.publishedBest() ? SELF_GUARDED_BEST : BINDING_VERSION);
         var policy = artifactLimits(limits);
-        return replace ? Artifacts.replace(path, opened.version(), artifact, policy) : Artifacts.save(path, artifact, policy);
+        var version = expected == null ? Artifacts.save(path, artifact, policy) : Artifacts.replace(path, expected, artifact, policy);
+        if (!inPlace) return writesBest ? checkpoint.withBestPublicationVersion(Optional.of(version)) : checkpoint;
+        var alias = writesBest && !prepared.publishedBest() ? best : Optional.<Path>empty();
+        return prepared.atOrigin(prepared.directory(), Optional.of(new RunCheckpoint.OpenedDocument(opened.path(), version, alias)));
     }
 
     static void create(Path path, RunCheckpoint checkpoint) throws IOException {
         var limits = RunCheckpointLimits.defaults();
-        Artifacts.replace(path, null, encode(atDestination(checkpoint, path), limits), artifactLimits(limits));
+        Artifacts.replace(path, null, encode(atDestination(checkpoint, path), limits, BINDING_VERSION), artifactLimits(limits));
     }
 
     static String publishArtifact(Path path, ModelArtifact artifact, RunCheckpoint.OpenedDocument opened) throws IOException {
@@ -93,20 +114,21 @@ public final class RunFiles {
                 .orElseThrow(() -> new IOException("Model document has no run continuation; start a new run explicitly"));
     }
 
-    /** Encodes a detached continuation; use {@link #rebase} before publishing at another destination. */
+    /** Encodes a detached continuation with its existing best guard. Use {@link #save} for in-place saves. */
     public static ModelArtifact encode(RunCheckpoint checkpoint) throws IOException {
-        return encode(checkpoint, RunCheckpointLimits.defaults());
+        if (!checkpoint.publishedBest()) checkpoint = protectBestCopy(checkpoint, null);
+        return encode(checkpoint, RunCheckpointLimits.defaults(), BINDING_VERSION);
     }
 
-    private static ModelArtifact encode(RunCheckpoint checkpoint, RunCheckpointLimits limits) throws IOException {
+    private static ModelArtifact encode(RunCheckpoint checkpoint, RunCheckpointLimits limits, int bindingVersion) throws IOException {
         if (checkpoint.requiresDirectory())
             throw new IOException("The streamed run has no known document directory; explicitly rebase it before encoding or saving");
         boolean validation = checkpoint.validationSource().isPresent();
-        byte[] receipt = binding(checkpoint.model(), validation, limits);
+        byte[] receipt = binding(checkpoint.model(), validation, limits, bindingVersion);
         var bytes = new ByteArrayOutputStream();
         var bounded = new RunSectionCodec.LimitedOutput(bytes, Math.min(MAX_ARRAY_BYTES, artifactLimits(limits).maxFileBytes()));
         var output = new DataOutputStream(bounded);
-        output.writeInt(BINDING_VERSION);
+        output.writeInt(bindingVersion);
         output.writeBoolean(validation);
         output.write(receipt);
         RunSectionCodec.writeTo(output, checkpoint, limits);
@@ -133,13 +155,15 @@ public final class RunFiles {
         if (bytes.length > limits.maxFileBytes()) throw new IOException("Run section exceeds byte limit");
         var body = new ByteArrayInputStream(bytes);
         var input = new DataInputStream(body);
-        if (input.readInt() != BINDING_VERSION) throw new IOException("Unsupported run continuation version");
+        int bindingVersion = input.readInt();
+        if (bindingVersion != BINDING_VERSION && bindingVersion != SELF_GUARDED_BEST)
+            throw new IOException("Unsupported run continuation version");
         int flag = input.readUnsignedByte();
         if (flag > 1) throw new IOException("Invalid run validation phase tag");
         boolean validation = flag == 1;
         byte[] expected = new byte[DIGEST_BYTES];
         input.readFully(expected);
-        if (!MessageDigest.isEqual(expected, binding(artifact, validation, limits))) {
+        if (!MessageDigest.isEqual(expected, binding(artifact, validation, limits, bindingVersion))) {
             throw new IOException("Run continuation model, phase or exact snapshot fingerprint mismatch");
         }
         var result = RunSectionCodec.readFrom(body, body.available(), artifact.withoutRunSection(), limits);
@@ -161,19 +185,34 @@ public final class RunFiles {
                     && (path.equals(best) || Files.exists(path) && Files.exists(best) && Files.isSameFile(path, best));
             opening = Optional.of(new RunCheckpoint.OpenedDocument(path, version, self ? Optional.of(best) : Optional.empty()));
         }
+        if (bindingVersion == SELF_GUARDED_BEST) {
+            if (result.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).isEmpty()
+                    || result.publishedBest() || result.bestDestinationVersion().isPresent()
+                    || result.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion).isPresent())
+                throw new IOException("Inconsistent self-guarded best checkpoint");
+            if (opening.flatMap(RunCheckpoint.OpenedDocument::bestAlias).isEmpty()) {
+                // A detached model has no opening token. Recreate the exact canonical document, without buffering it.
+                if (version == null) {
+                    var digest = sha256();
+                    Artifacts.writeTo(new DigestOutputStream(OutputStream.nullOutputStream(), digest), artifact, artifactLimits(limits));
+                    version = HexFormat.of().formatHex(digest.digest());
+                }
+                result = result.withBestPublicationVersion(Optional.of(version));
+            }
+        }
         var run = section.orElseThrow();
         result = result.atOrigin(run.directory(), opening);
         return Optional.of(run.needsDirectory() ? result.requiringDirectory() : result);
     }
 
-    private static byte[] binding(ModelArtifact artifact, boolean validation, RunCheckpointLimits limits) throws IOException {
+    private static byte[] binding(ModelArtifact artifact, boolean validation, RunCheckpointLimits limits, int bindingVersion) throws IOException {
         if (artifact.program().training().isEmpty() || validation && artifact.program().evaluation().isEmpty()) {
             throw new IOException("Run continuation requires the selected training and validation phases");
         }
         var digest = sha256();
         var output = new RunSectionCodec.LimitedOutput(new DigestOutputStream(OutputStream.nullOutputStream(), digest),
                 artifactLimits(limits).maxFileBytes());
-        output.write(BINDING_VERSION);
+        output.write(bindingVersion);
         output.write(validation ? 1 : 0);
         Artifacts.writeContinuationFingerprint(output, artifact.program(), limits.artifactLimits(), validation);
         Checkpoint.writeTo(output, artifact.state(), limits.artifactLimits().stateLimits());
@@ -194,11 +233,10 @@ public final class RunFiles {
         // Changing the policy clears the receipt, not the original file's opening record.
         if (best == null || !checkpoint.publishedBest() && (opening == null || opening.bestAlias().filter(best::equals).isEmpty()))
             return checkpoint;
-        if (Files.isDirectory(best.getParent()) && (ArtifactPaths.samePublicationPath(best, destination)
-                || Files.isSymbolicLink(best) && Files.exists(best) && ArtifactPaths.samePublicationPath(best.toRealPath(), destination)))
+        if (destination != null && ArtifactPaths.followsPublication(best, destination))
             return checkpoint;
         if (opening == null) throw new IOException("Open the best checkpoint with its exact document version before saving a copy");
-        return checkpoint.withBestPublicationVersion(opening.version());
+        return checkpoint.withBestPublicationVersion(Optional.of(opening.version()));
     }
 
     private static RunCheckpoint rebaseDirectories(RunCheckpoint checkpoint, Path source, Path destination) throws IOException {

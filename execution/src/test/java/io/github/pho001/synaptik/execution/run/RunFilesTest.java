@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.RunSection;
@@ -871,6 +872,133 @@ class RunFilesTest {
         var disabled = directory.resolve("no-best.synmodel");
         RunFiles.save(disabled, opened.withOptions(opened.options().monitor(ValidationMonitor.minimize("loss"))));
         assertTrue(RunFiles.load(disabled).bestDestinationVersion().isEmpty());
+    }
+
+    @Test void replacingTheTargetOfAnOpenedSymbolicLinkRefreshesTheOpening() throws Exception {
+        Path target = directory.resolve("run.synmodel");
+        RunFiles.save(target, validationCheckpoint());
+        Path link = Files.createSymbolicLink(directory.resolve("link.synmodel"), target.getFileName());
+        var opened = RunFiles.load(link).withConfiguration(Map.of("label", "edited"));
+        var saved = RunFiles.save(target, opened);
+        assertEquals(Artifacts.versionToken(link), saved.opening().orElseThrow().version());
+        RunFiles.save(link, saved.withConfiguration(Map.of("label", "again")));
+        assertEquals("again", RunFiles.load(link).configuration().get("label"));
+        assertEquals("edited", RunFiles.load(target).configuration().get("label"));
+    }
+
+    @Test void replacingAHardLinkKeepsTheOriginalBestVersionInMemoryAndOnDisk() throws Exception {
+        Path best = directory.resolve("best.synmodel");
+        RunFiles.save(best, monitoredCheckpoint(ValidationMonitor.minimize("loss").saveBest(best)));
+        Path alias = Files.createLink(directory.resolve("alias.synmodel"), best);
+        var opened = RunFiles.load(alias).withConfiguration(Map.of("label", "edited"));
+        var saved = RunFiles.save(alias, opened);
+        var reloaded = RunFiles.load(alias);
+        assertNotEquals(Artifacts.versionToken(best), Artifacts.versionToken(alias));
+        assertEquals(Artifacts.versionToken(best), saved.bestDestinationVersion().orElseThrow());
+        assertEquals(reloaded.bestDestinationVersion(), saved.bestDestinationVersion());
+        assertEquals(reloaded.opening().orElseThrow().version(), saved.opening().orElseThrow().version());
+    }
+
+    @Test void retargetingBestToTheOpenedDocumentGuardsSubsequentCopies() throws Exception {
+        Path file = directory.resolve("run.synmodel");
+        var policy = ValidationMonitor.minimize("loss");
+        RunFiles.save(file, monitoredCheckpoint(policy.saveBest(directory.resolve("other.synmodel"))));
+        var opened = RunFiles.load(file);
+        var saved = RunFiles.save(file, opened.withOptions(opened.options().monitor(policy.saveBest(file))));
+        assertEquals(RunFiles.load(file).opening(), saved.opening());
+        Path copy = directory.resolve("copy.synmodel");
+        RunFiles.save(copy, saved);
+        assertEquals(Artifacts.versionToken(file), RunFiles.load(copy).bestDestinationVersion().orElseThrow());
+    }
+
+    @Test void savingOverBestUsesItsGuardOnlyForTheCurrentReplacement() throws Exception {
+        Path best = directory.resolve("best.synmodel");
+        RunFiles.save(best, monitoredCheckpoint(ValidationMonitor.minimize("loss").saveBest(best)));
+        var original = RunFiles.load(best).withBestPublicationVersion(Optional.of(Artifacts.versionToken(best)));
+        var saved = RunFiles.save(best, original.withConfiguration(Map.of("label", "edited")));
+        assertTrue(saved.bestDestinationVersion().isEmpty());
+        assertTrue(RunFiles.load(best).bestDestinationVersion().isEmpty());
+        assertEquals(RunFiles.load(best).opening(), saved.opening());
+        assertThrows(IOException.class, () -> RunFiles.save(best, original));
+        assertEquals("edited", RunFiles.load(best).configuration().get("label"));
+    }
+
+    @Test void aDanglingBestSymlinkDoesNotPreventSavingACopy() throws Exception {
+        Path old = Files.createDirectory(directory.resolve("old"));
+        Path original = old.resolve("run.synmodel");
+        Path best = directory.resolve("best.synmodel");
+        RunFiles.save(original, monitoredCheckpoint(ValidationMonitor.minimize("loss").saveBest(best)));
+        Files.createSymbolicLink(best, original);
+        var opened = RunFiles.load(best);
+        Files.move(old, directory.resolve("moved"));
+        Path copy = Files.createDirectory(directory.resolve("backup")).resolve("run.synmodel");
+        RunFiles.save(copy, opened);
+        assertEquals(opened.opening().orElseThrow().version(), RunFiles.load(copy).bestDestinationVersion().orElseThrow());
+    }
+
+    @Test void aDetachedCopyOfAnOrdinaryBestCannotOverwriteANewerVersion() throws Exception {
+        Path best = directory.resolve("best.synmodel");
+        RunFiles.save(best, monitoredCheckpoint(ValidationMonitor.minimize("loss").saveBest(best)));
+        var guard = Optional.of(Artifacts.versionToken(best));
+        var guarded = RunFiles.load(best).withBestPublicationVersion(guard);
+        var saved = RunFiles.save(best, guarded.withConfiguration(Map.of("label", "edited")));
+        var token = Optional.of(Artifacts.versionToken(best));
+        assertNotEquals(guard, token);
+        var encoded = RunFiles.decode(RunFiles.encode(RunFiles.load(best))).orElseThrow();
+        var copy = Files.copy(best, directory.resolve("copy.synmodel"));
+        var alias = Files.createLink(directory.resolve("alias.synmodel"), best);
+        RunFiles.save(best, saved.withConfiguration(Map.of("label", "winner")));
+        for (var detached : List.of(encoded, RunFiles.load(copy), RunFiles.load(alias),
+                RunFiles.decode(Artifacts.load(copy)).orElseThrow())) {
+            assertFalse(detached.publishedBest());
+            assertEquals(token, detached.bestDestinationVersion());
+            assertThrows(IOException.class, () -> RunFiles.save(best, detached));
+            assertEquals("winner", RunFiles.load(best).configuration().get("label"));
+        }
+    }
+
+    @Test void aCycleAtBestDoesNotPreventRescuingAnUnrelatedCheckpoint() throws Exception {
+        Path best = directory.resolve("best.synmodel");
+        Path link = Files.createSymbolicLink(directory.resolve("link.synmodel"), best);
+        Files.createSymbolicLink(best, link);
+        Path latest = directory.resolve("latest.synmodel");
+        var checkpoint = monitoredCheckpoint(ValidationMonitor.minimize("loss").saveBest(best));
+        RunFiles.save(latest, checkpoint);
+        assertEquals(checkpoint.options(), RunFiles.load(latest).options());
+        assertEquals(best, Files.readSymbolicLink(link));
+        assertEquals(link, Files.readSymbolicLink(best));
+
+        Path rootLink = Files.createSymbolicLink(directory.resolve("root.synmodel"), directory.getRoot());
+        var redirected = checkpoint.withOptions(checkpoint.options().monitor(ValidationMonitor.minimize("loss").saveBest(rootLink)));
+        RunFiles.save(latest, redirected);
+        assertEquals(redirected.options(), RunFiles.load(latest).options());
+    }
+
+    @Test void metadataAndOpeningEditsPreserveTheRunAndGuardCopiesOfBest() throws Exception {
+        Path best = directory.resolve("best.synmodel");
+        RunFiles.save(best, monitoredCheckpoint(ValidationMonitor.minimize("loss").saveBest(best)));
+        var opened = RunFiles.load(best);
+        var token = "b".repeat(64);
+        var versioned = opened.withOpeningVersion(token);
+        assertEquals(new RunCheckpoint.OpenedDocument(best, token, Optional.of(best)), versioned.opening().orElseThrow());
+        assertSame(versioned, versioned.withOpeningVersion(token));
+        assertEquals(opened, versioned.withOpeningVersion(opened.opening().orElseThrow().version()));
+
+        var guarded = versioned.withBestPublicationVersion(Optional.of("a".repeat(64)));
+        var metadata = new ModelMetadata("edited", "", "", "", 0, "", Map.of(), "", Map.of());
+        var described = guarded.withModelMetadata(metadata);
+        assertEquals(metadata, described.model().program().metadata().orElseThrow());
+        assertSame(guarded.model().state(), described.model().state());
+        assertEquals(guarded.opening(), described.opening());
+        assertEquals(guarded.bestDestinationVersion(), described.bestDestinationVersion());
+        assertEquals(guarded.directory(), described.directory());
+        assertEquals(guarded.source(), described.source());
+        assertEquals(guarded.validationSource(), described.validationSource());
+        assertEquals(guarded.metrics(), described.metrics());
+
+        var copy = directory.resolve("copy.synmodel");
+        assertSame(described, RunFiles.save(copy, described));
+        assertEquals(described.bestDestinationVersion(), RunFiles.load(copy).bestDestinationVersion());
     }
 
     private static RunCheckpoint monitoredCheckpoint(ValidationMonitor policy) {

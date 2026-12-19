@@ -4,12 +4,14 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.data.Dataset;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelFile;
 import io.github.pho001.synaptik.extensions.workbench.workflow.Workflow.Type;
 import io.github.pho001.synaptik.signal.Fourier;
 import io.github.pho001.synaptik.signal.Lti;
 import io.github.pho001.synaptik.signal.TrigonometricTransforms;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
@@ -122,7 +124,12 @@ interface WorkflowValue {
         @Override public Type type() { return Type.CHARACTER_BATCHES; }
     }
 
-    record Checkpoint(RunCheckpoint run) implements WorkflowValue {
+    final class Checkpoint implements WorkflowValue {
+        private volatile RunCheckpoint run;
+
+        Checkpoint(RunCheckpoint run) { this.run = run; }
+        RunCheckpoint run() { return run; }
+        synchronized void save(Path path) throws IOException { run = RunFiles.save(path, run); }
         @Override public Type type() { return Type.CHECKPOINT; }
     }
 

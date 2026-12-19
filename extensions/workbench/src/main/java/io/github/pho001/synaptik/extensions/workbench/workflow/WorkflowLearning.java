@@ -317,15 +317,14 @@ final class WorkflowLearning {
     private static Node trainingResult(RunCheckpoint saved, RunCheckpoint previous, long elapsed, String profile,
                                        List<ValuesTable> compiler, boolean stopped, WorkflowEncoding encoding) {
         long resumedAfter = previous == null ? 0 : completedEpochs(previous);
-        var artifact = ModelProperties.update(saved.model(), properties -> {
+        var metadata = ModelProperties.editedMetadata(saved.model(), properties -> {
             updateTrainingProperties(properties, saved, previous != null, resumedAfter, elapsed, profile);
             if (encoding != null) encoding.bind(properties);
         });
-        var trained = new Model(artifact);
-        var checkpoint = new RunCheckpoint(trained.model(), saved.options(), saved.source(), saved.progress(), saved.metrics(),
-                saved.validationSource(), saved.configuration(), saved.directory());
+        var checkpoint = saved.withModelMetadata(metadata);
+        var trained = new Model(checkpoint.model());
         var value = new Checkpoint(checkpoint);
-        var file = new FileOutput("Save resumable model…", "training.synmodel", path -> RunFiles.save(path, checkpoint));
+        var file = new FileOutput("Save resumable model…", "training.synmodel", value::save);
         var figures = new ArrayList<Figure>(List.of(lossHistory(checkpoint, resumedAfter),
                 runSummary(checkpoint, previous, saved.options().epochs(), elapsed, profile),
                 trainingTiming(trained.model()), savedSettings(value)));

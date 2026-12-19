@@ -121,9 +121,8 @@ final class AuthoredModel implements ModelEditor.Content {
     private ModelLayerCatalog resultBlock;
     private Draft saved;
     private Draft draft;
-    private record Publication(ModelFile.Origin origin, ModelArtifact artifact) {}
-    private Publication publication;
-    private Publication originalPublication;
+    private ModelFile.Origin publication;
+    private ModelFile.Origin originalPublication;
     private RunCheckpoint checkpoint;
     private Path path;
     private String selection;
@@ -151,7 +150,7 @@ final class AuthoredModel implements ModelEditor.Content {
         draft = new Draft(artifact, loaded.revision(), layoutOf(artifact), inputBindings(artifact), Set.of(), null);
         if (loaded.origin() != null) {
             saved = draft;
-            publication = originalPublication = new Publication(loaded.origin(), artifact);
+            publication = originalPublication = loaded.origin();
         }
         viewport.getAccessibleContext().setAccessibleName("Model canvas");
         viewport.getVerticalScrollBar().setUnitIncrement(24);
@@ -1593,10 +1592,10 @@ final class AuthoredModel implements ModelEditor.Content {
         if (!draft.disconnected().isEmpty()) throw new IOException(missingInput());
         var destination = ModelFile.documentPath(target);
         var artifact = draft.artifact();
-        var original = originalPublication == null ? null : originalPublication.origin();
+        var original = originalPublication;
         boolean replacesOriginal = original != null && ArtifactPaths.sameTarget(original.path(), destination);
         boolean replacesCurrent = publication == originalPublication ? replacesOriginal
-                : ArtifactPaths.sameTarget(publication.origin().path(), destination);
+                : ArtifactPaths.sameTarget(publication.path(), destination);
         if (replacesCurrent) protectState(publication, artifact);
         if (replacesOriginal && originalPublication != publication) protectState(originalPublication, artifact);
         var priorBindings = inputBindings(artifact);
@@ -1612,23 +1611,23 @@ final class AuthoredModel implements ModelEditor.Content {
         var runSave = ModelFile.prepareSave(artifact, checkpoint, destination,
                 artifact != opened.artifact() || !Objects.equals(original, opened.origin()));
         boolean writesOriginalEntry = replacesOriginal && ArtifactPaths.samePublicationPath(original.path(), destination);
-        var expected = replacesOriginal ? original : replacesCurrent ? publication.origin() : null;
+        var expected = replacesOriginal ? original : replacesCurrent ? publication : null;
         // Don't probe the alias again: an atomic competing publication can have split a hard link.
         var version = expected == null && publication != null ? Artifacts.save(destination, runSave.artifact())
                 : Artifacts.replace(destination, expected == null ? null : expected.version(), runSave.artifact());
-        publication = new Publication(new ModelFile.Origin(destination, version), runSave.artifact());
+        publication = new ModelFile.Origin(destination, version, runSave.artifact());
         if (originalPublication == null || writesOriginalEntry) originalPublication = publication;
-        if (runSave.updatesBest()) checkpoint = ModelFile.withOpeningVersion(checkpoint, version);
+        if (runSave.updatesBest()) checkpoint = checkpoint.withOpeningVersion(version);
         path = target;
         saved = draft;
         message("Ready");
         editor.modelChanged();
     }
 
-    private static void protectState(Publication publication, ModelArtifact after) throws IOException {
+    private static void protectState(ModelFile.Origin publication, ModelArtifact after) throws IOException {
         var before = publication.artifact();
         if ((hasTraining(before) && !hasTraining(after)) || !retainsState(before, after))
-            throw new IOException("Save As a new .synmodel to keep the original model and its state: " + publication.origin().path());
+            throw new IOException("Save As a new .synmodel to keep the original model and its state: " + publication.path());
     }
 
     private static boolean retainsState(ModelArtifact before, ModelArtifact after) {

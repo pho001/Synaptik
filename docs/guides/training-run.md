@@ -61,7 +61,7 @@ Another thread can read `snapshot()` or request pause and stop. Neither request 
 | When | Action |
 | --- | --- |
 | **The run is active or paused** | Queue `runner.saveRun(latestPath)`. Check its `CompletableFuture<Path>` from a different thread; enqueueing alone does not save the file. The owner thread must not wait on itself. |
-| **`run()` has returned** | While the runner is open, call `RunFiles.save(latestPath, runner.checkpoint())` for a coherent save. |
+| **`run()` has returned** | While the runner is open, call `var saved = RunFiles.save(latestPath, runner.checkpoint())`. Retain the returned checkpoint when replacing the opened document again so the next save checks the new version. |
 | **Validation reaches a new best** | Attach `saveBest(bestPath)` to the monitor policy to save a resumable `.synmodel` at the completed-validation boundary. |
 
 If a best-file write fails, the previous file remains usable. Retry just the write with `runner.retryBestSave()`, or save the current run elsewhere and resume from that file; the runner retries the pending publication before consuming a batch. Neither operation repeats the validation decision. A latest save also remembers the exact version of the last successful best write, so restarting cannot overwrite a best file advanced by another writer.

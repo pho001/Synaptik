@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
-import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.execution.run.RunFiles;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -65,10 +65,16 @@ final class Experiment {
                     var values = new java.util.TreeMap<>(TrainingConfiguration.absoluteConfiguration(document.run(), origin));
                     values.put("studio.configuration", "1");
                     if (version != null) replaceSources(values, version);
-                    if (document.run().options().monitor().flatMap(io.github.pho001.synaptik.execution.run.ValidationMonitor::bestCheckpoint).isPresent())
-                        values.put("policy.best-checkpoint", phase.resolve("best.synmodel").toString());
-                    Path snapshot = SnapshotFiles.suggest(phase, SnapshotFiles.epochs(document.run()));
-                    var portable = experiment.portable(document.run().withConfiguration(values), snapshot, phase);
+                    var run = document.run();
+                    var monitor = run.options().monitor().orElse(null);
+                    if (monitor != null && monitor.bestCheckpoint().isPresent()) {
+                        var best = phase.resolve("best.synmodel");
+                        run = run.withOptions(run.options().monitor(monitor.saveBest(best)));
+                        values.put("policy.best-checkpoint", best.toString());
+                    }
+                    Path snapshot = SnapshotFiles.suggest(phase, SnapshotFiles.epochs(run));
+                    var portable = RunFiles.rebase(run, origin, snapshot)
+                            .withConfiguration(experiment.decorate(values, snapshot, phase));
                     SnapshotFiles.saveNew(snapshot, portable);
                     properties.setProperty("active", staging.relativize(snapshot).toString());
                     writeProperties(staging.resolve(FILE), properties, true);
@@ -217,11 +223,6 @@ final class Experiment {
             }
         }
         return Map.copyOf(values);
-    }
-    RunCheckpoint portable(RunCheckpoint checkpoint, Path destination, Path phase) throws IOException {
-        return new RunCheckpoint(checkpoint.model(), checkpoint.options(), checkpoint.source(), checkpoint.progress(),
-                checkpoint.metrics(), checkpoint.validationSource(), decorate(checkpoint.configuration(), destination, phase),
-                java.util.Optional.empty(), checkpoint.pendingBestSave());
     }
     private void setDataset(Path phase, ExperimentData.Version version) throws IOException {
         var p = readProperties(phase.resolve(PHASE)); p.setProperty("dataset", relative(version.directory())); writeProperties(phase.resolve(PHASE), p, true);

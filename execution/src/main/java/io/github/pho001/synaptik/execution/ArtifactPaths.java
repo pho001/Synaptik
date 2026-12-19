@@ -67,6 +67,27 @@ public final class ArtifactPaths {
         return leftName.equals(rightName) || caseInsensitive(parent);
     }
 
+    /**
+     * Checks whether replacing a directory entry changes the file read via the opening path.
+     * Symbolic links follow replacements at each hop. A separate hard link keeps its original bytes.
+     * @param opening path whose subsequent reads matter
+     * @param destination directory entry to replace atomically
+     * @return true if the destination is on the path, false for an unrelated or unresolved chain
+     * @throws IOException if a link or the filesystem case rules cannot be read
+     */
+    public static boolean followsPublication(Path opening, Path destination) throws IOException {
+        HashSet<Path> visited = null;
+        while (true) {
+            Path parent = opening.toAbsolutePath().getParent();
+            if (parent == null || !Files.isDirectory(parent)) return false;
+            if (samePublicationPath(opening, destination)) return true;
+            if (!Files.isSymbolicLink(opening)) return false;
+            if (visited == null) visited = new HashSet<>();
+            if (!visited.add(opening) || visited.size() > 40) return false;
+            opening = opening.resolveSibling(Files.readSymbolicLink(opening));
+        }
+    }
+
     private record Resolved(Path parent, String suffix) {
         Path path() { return parent.resolve(suffix).normalize(); }
     }

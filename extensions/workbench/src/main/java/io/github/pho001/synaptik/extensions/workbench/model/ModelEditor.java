@@ -154,7 +154,7 @@ public final class ModelEditor implements WorkbenchDocument {
             var embedded = OnnxDocument.openEmbedded(source, artifact);
             if (embedded.isPresent()) return new OnnxSource(embedded.orElseThrow(), version);
         }
-        var origin = new ModelFile.Origin(document, version);
+        var origin = new ModelFile.Origin(document, version, artifact);
         if (artifact.program().structuredInference().isPresent()) return new StructuredSource(artifact, origin);
         var checkpoint = artifact.program().source().isPresent() && artifact.runSection().isPresent()
                 ? RunFiles.decode(opened, document).orElseThrow() : null;

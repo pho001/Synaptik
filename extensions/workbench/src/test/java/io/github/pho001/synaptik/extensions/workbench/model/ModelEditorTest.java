@@ -3455,6 +3455,30 @@ class ModelEditorTest {
             assertEquals(expectedBest, contender.bestDestinationVersion().orElseThrow());
             assertEquals("projection", authored(contender.model()).structure().children().getFirst().layer().name());
 
+            var physicalCopy = Files.copy(best, temp.resolve("physical-copy.synmodel"));
+            var openedCopy = ModelFile.read(physicalCopy, false);
+            for (int i = 0; i < 2; i++) {
+                var unchanged = ModelFile.forSaveAs(openedCopy.model(), openedCopy.checkpoint(), openedCopy.origin(), physicalCopy);
+                assertEquals(expectedBest, ModelFile.publish(physicalCopy, openedCopy.origin().version(), physicalCopy, unchanged));
+            }
+            var copySource = ModelEditor.readSource(physicalCopy, false);
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new ModelEditor(physicalCopy, copySource, () -> {});
+                try {
+                    for (int i = 0; i < 2; i++) {
+                        assertDoesNotThrow(() -> editor.save(physicalCopy));
+                        assertEquals(expectedBest, assertDoesNotThrow(() -> Artifacts.versionToken(physicalCopy)));
+                    }
+                } finally { editor.close(); }
+            });
+            var edited = ModelProperties.update(openedCopy.model(), props -> props.put("label", "edited"));
+            var editedCopy = ModelFile.forSaveAs(edited, openedCopy.checkpoint(), openedCopy.origin(), physicalCopy);
+            var viaOrigin = ModelFile.forSaveAs(edited, openedCopy.origin(), physicalCopy);
+            assertArrayEquals(editedCopy.runSection().orElseThrow().bytes(), viaOrigin.runSection().orElseThrow().bytes());
+            Artifacts.replace(physicalCopy, openedCopy.origin().version(), editedCopy);
+            assertNotEquals(expectedBest, Artifacts.versionToken(physicalCopy));
+            assertEquals(expectedBest, RunFiles.load(physicalCopy).bestDestinationVersion().orElseThrow());
+
             var alias = Files.createLink(temp.resolve("alias.synmodel"), best);
             var aliasOpening = ModelEditor.readSource(alias, false);
             SwingUtilities.invokeAndWait(() -> {
@@ -3480,7 +3504,7 @@ class ModelEditorTest {
             }
             var winner = Artifacts.versionToken(best);
             assertTrue(RunFiles.load(best).publishedBest());
-            for (var copyToResume : List.of(contender, RunFiles.load(alias))) {
+            for (var copyToResume : List.of(contender, RunFiles.load(alias), RunFiles.load(physicalCopy))) {
                 try (var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
                      var runner = TrainingRunner.resume(runtime, copyToResume, train, valid, new RunTrace())) {
                     var conflict = assertThrows(IOException.class, runner::run);
@@ -3587,7 +3611,8 @@ class ModelEditorTest {
         assertEquals(latestBestVersion, Artifacts.versionToken(best));
         assertTrue(Artifacts.load(derivedFile).runSection().isEmpty());
 
-        var monitoredLink = Files.createSymbolicLink(temp.resolve("monitored-link.synmodel"), best);
+        var intermediate = Files.createSymbolicLink(temp.resolve("intermediate.synmodel"), best);
+        var monitoredLink = Files.createSymbolicLink(temp.resolve("monitored-link.synmodel"), intermediate);
         var separateEntry = Files.createLink(temp.resolve("hard-link.synmodel"), best);
         var linkedRun = temp.resolve("linked-run.synmodel");
         RunFiles.save(linkedRun, RunFiles.load(original).withOptions(RunOptions.epochs(1).monitor(monitor.saveBest(monitoredLink))));
@@ -3599,6 +3624,8 @@ class ModelEditorTest {
                 button(canvas(editor), "head").doClick(0);
                 control(editor.parameters, JTextField.class, "New output features").setText("3");
                 button(editor.parameters, "Replace Linear head").doClick(0);
+                var middle = assertThrows(IOException.class, () -> editor.save(intermediate));
+                assertTrue(middle.getMessage().contains("cannot replace the monitored file"), middle::getMessage);
                 var refused = assertThrows(IOException.class, () -> editor.save(resolved));
                 assertTrue(refused.getMessage().contains("cannot replace the monitored file"), refused::getMessage);
                 assertDoesNotThrow(() -> editor.save(separateEntry));

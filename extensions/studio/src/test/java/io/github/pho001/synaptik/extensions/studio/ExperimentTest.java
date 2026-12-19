@@ -123,7 +123,9 @@ class ExperimentTest {
                     java.util.Optional.empty(), java.util.Optional.of(MonitorState.initial()), java.util.Optional.of(LearningRateState.from(prepared.model().state(), captured.optimizer())),
                     java.util.Optional.empty(), java.util.Optional.of(io.github.pho001.synaptik.training.AccumulationState.from(prepared.model().state(), captured.optimizer())), java.util.List.of());
             RunFiles.save(file, new RunCheckpoint(prepared.model(), prepared.runOptions(), prepared.source().snapshot(),
-                    new RunProgress(0, 0, 0, java.util.OptionalDouble.empty(), 0, 0), metrics, java.util.Optional.of(prepared.validation().snapshot()), prepared.configuration()));
+                    new RunProgress(0, 0, 0, java.util.OptionalDouble.empty(), 0, 0), metrics, java.util.Optional.of(prepared.validation().snapshot()), prepared.configuration(),
+                    java.util.Optional.empty(), java.util.Optional.empty(), java.util.Optional.empty(), false,
+                    java.util.Optional.of("a".repeat(64))));
         }
         var opened = ArtifactInspection.open(file);
         var copy = ExperimentData.plan(new ExperimentData.Source(train, null), new ExperimentData.Source(valid, null), directory.resolve("project/data/v001"));
@@ -135,6 +137,7 @@ class ExperimentTest {
         Files.delete(train); Files.delete(valid); Files.delete(model); Files.delete(file);
         try (var prepared = RunPreparation.open(CliOptions.parse("resume", "--run", project.active().toString(), "--epochs", "3"))) {
             assertTrue(Files.isSameFile(moved.resolve("data/v001/validation.synbatches"), prepared.options().validationData()));
+            assertTrue(prepared.saved().bestDestinationVersion().isEmpty());
             assertEquals(moved.toRealPath().resolve("snapshots/initial-training/best.synmodel"),
                     prepared.runOptions().monitor().orElseThrow().bestCheckpoint().orElseThrow());
             assertEquals("@/snapshots/initial-training/best.synmodel", prepared.configuration().get("policy.best-checkpoint"));

@@ -941,7 +941,7 @@ public final class TrainingRunner implements AutoCloseable {
     private void publishBest() throws IOException {
         Path target = options.monitor().orElseThrow().bestCheckpoint().orElseThrow();
         var opened = openingAt(target);
-        boolean replacesOpening = opened != null && ArtifactPaths.samePublicationPath(opening.path(), target);
+        boolean replacesOpening = opened != null && ArtifactPaths.followsPublication(opening.path(), target);
         if (bestVersion == null && opened != null) bestVersion = opened.version();
         bestVersion = RunFiles.publishBest(target, bestVersion, checkpointAtBoundary());
         if (replacesOpening) opening = new RunCheckpoint.OpenedDocument(opening.path(), bestVersion, Optional.of(target));
@@ -1190,9 +1190,10 @@ public final class TrainingRunner implements AutoCloseable {
             }
             var path = command.path();
             var opened = openingAt(path);
-            boolean replacesOpening = opened != null && ArtifactPaths.samePublicationPath(opening.path(), path);
+            boolean replacesOpening = opened != null && ArtifactPaths.followsPublication(opening.path(), path);
             String version = switch (command.kind()) {
-                case RUN -> RunFiles.publish(path, checkpointAtBoundary(opened), RunCheckpointLimits.defaults());
+                case RUN -> RunFiles.save(path, checkpointAtBoundary(opened)).opening()
+                        .map(RunCheckpoint.OpenedDocument::version).orElse(null);
                 case MODEL -> RunFiles.publishArtifact(path, session.artifact().withoutRunSection(), opened);
                 case INFERENCE -> RunFiles.publishArtifact(path, session.inferenceArtifact().withoutRunSection(), opened);
             };

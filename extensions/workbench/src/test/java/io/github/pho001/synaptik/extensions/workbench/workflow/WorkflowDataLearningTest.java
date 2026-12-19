@@ -646,6 +646,16 @@ class WorkflowDataLearningTest {
         assertEquals(first.metrics().lossHistory(), resumed.metrics().lossHistory().subList(0, 1));
         assertArrayEquals(new float[]{3.125f}, parameter(resumed, "/weight"));
         assertArrayEquals(new float[]{1.5625f}, parameter(resumed, "/bias"));
+        var output = new WorkflowValue.Checkpoint(resumed);
+        output.save(run);
+        assertEquals(Artifacts.versionToken(run), output.run().opening().orElseThrow().version());
+        output.save(run);
+        var next = trainDirect(output, sample, null,
+                Map.of("epoch", "3", WorkflowLearning.RUN_MODE, WorkflowLearning.RESUME_RUN));
+        assertEquals(3, next.progress().completedBatches());
+        var competing = Artifacts.save(run, RunFiles.encode(first));
+        assertThrows(IOException.class, () -> output.save(run));
+        assertEquals(competing, Artifacts.versionToken(run));
         var noContinuation = assertThrows(IllegalArgumentException.class, () -> trainDirect(WorkflowModels.read(model),
                 sample, null, Map.of(WorkflowLearning.RUN_MODE, WorkflowLearning.RESUME_RUN)));
         assertTrue(noContinuation.getMessage().contains("run continuation"));
@@ -866,7 +876,7 @@ class WorkflowDataLearningTest {
         return new WorkflowRun.Node(new WorkflowValue.CharacterBatches(Datasets.memory(data), 1, 3, vocabulary), null, List.of(), null);
     }
 
-    private static RunCheckpoint trainDirect(WorkflowValue.Model model, WorkflowRun.Node train, WorkflowRun.Node valid,
+    private static RunCheckpoint trainDirect(WorkflowValue model, WorkflowRun.Node train, WorkflowRun.Node valid,
                                              Map<String, String> settings) throws Exception {
         var workflow = new Workflow();
         var parameters = new LinkedHashMap<>(settings);
