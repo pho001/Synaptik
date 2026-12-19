@@ -1314,16 +1314,6 @@ public final class TrainingRunner implements AutoCloseable {
         for (Command command : commands) command.result().completeExceptionally(failure);
     }
 
-
-    private static void requireMetricNames(MetricProgress progress, List<String> expected) {
-        if (progress.totals().size() != expected.size()) throw new IllegalArgumentException("Metric names differ from frozen graph");
-        for (int i = 0; i < expected.size(); i++) {
-            if (!expected.get(i).equals(progress.totals().get(i).name())) {
-                throw new IllegalArgumentException("Metric names differ from frozen graph");
-            }
-        }
-    }
-
     private static final class MetricAccumulator {
         private final List<String> names;
         private final double[] totals;
@@ -1331,7 +1321,7 @@ public final class TrainingRunner implements AutoCloseable {
         private long observedBatches;
 
         private MetricAccumulator(List<String> names, MetricProgress progress) {
-            requireMetricNames(progress, names);
+            progress.requireNames(names);
             this.names = List.copyOf(names);
             totals = new double[names.size()];
             counts = new long[names.size()];

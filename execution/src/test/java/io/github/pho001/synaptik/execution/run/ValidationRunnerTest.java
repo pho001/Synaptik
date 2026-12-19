@@ -93,6 +93,34 @@ class ValidationRunnerTest {
     }
 
     @Test
+    void rejectsReorderedMetricNamesAtCheckpointAndRestorePreflight() throws Exception {
+        Path data = directory.resolve("ordered.batches");
+        BatchFiles.save(data, List.of(batch(new double[]{1, 2}, new double[]{1, 1})));
+        var model = Model.builder().input(DataType.FLOAT64, 2, 1).precision(PrecisionPolicy.FLOAT64).linear(1).build();
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var train = BatchFiles.open(data);
+             var runner = TrainingRunner.create(Execution.on(runtime).training(model)
+                     .objective(model.outputDescriptor(), (p, y) -> p.sub(y).sum())
+                     .metric("a", (p, y) -> MetricValue.mean(p, y.cast(DataType.BOOL)))
+                     .metric("b", (p, y) -> MetricValue.mean(y, y.cast(DataType.BOOL)))
+                     .optimizer(new Sgd(.125)), train, RunOptions.epochs(1))) {
+            var saved = runner.checkpoint();
+            var names = saved.model().program().training().orElseThrow().metrics();
+            assertEquals(List.of("a", "b"), names);
+            var metrics = saved.metrics();
+            var reversed = new RunMetrics(metrics.stage(), MetricProgress.empty(List.of("b", "a")),
+                    metrics.validation(), metrics.lastEpoch(), metrics.monitor(), metrics.learningRate(),
+                    metrics.plateau(), metrics.accumulation(), metrics.lossHistory());
+            RunValidation.validateMetrics(names, List.of(), saved.source(), null, train, null, metrics);
+            assertThrows(IllegalArgumentException.class, () -> RunValidation.validateMetrics(
+                    names, List.of(), saved.source(), null, train, null, reversed));
+            assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(saved.model(), saved.options(),
+                    saved.source(), saved.progress(), reversed, saved.validationSource()));
+            assertEquals(saved.source(), train.snapshot());
+        }
+    }
+
+    @Test
     void aggregatesValidElementsRatherThanBatchMeansAndDownloadsOnlyScalarPublications() throws Exception {
         Path data = directory.resolve("weighted.batches");
         BatchFiles.save(data, List.of(batch(new double[]{1, 999, 999, 999}, new double[]{1, 0, 0, 0}),

@@ -30,6 +30,15 @@ public record MetricProgress(long observedBatches, List<MetricTotal> totals) {
         }
     }
 
+    void requireNames(List<String> expected) {
+        if (totals.size() != expected.size()) throw new IllegalArgumentException("Metric count differs from frozen program");
+        for (int i = 0; i < totals.size(); i++) {
+            if (!totals.get(i).name().equals(expected.get(i))) {
+                throw new IllegalArgumentException("Expected metric " + expected.get(i) + " at index " + i);
+            }
+        }
+    }
+
     /**
      * Creates immutable zero-observation total/count accumulators, optionally preserving an explicit ordered name set.
      *

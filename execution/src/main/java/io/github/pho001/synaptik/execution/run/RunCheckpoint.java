@@ -5,7 +5,6 @@ import io.github.pho001.synaptik.training.AccumulationState;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import java.nio.file.Path;
 import java.util.Objects;
-import java.util.List;
 import java.util.Optional;
 
 /**
@@ -140,22 +139,21 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
                 throw new IllegalArgumentException("accumulation progress differs from raw model state");
             }
         });
-        requireNames(metrics.training(), training.metrics());
+        metrics.training().requireNames(training.metrics());
         if (metrics.validation().isPresent() != validationSource.isPresent()) {
             throw new IllegalArgumentException("validation source and progress must be present together");
         }
         if (validationSource.isPresent()) {
             var evaluation = model.program().evaluation().orElseThrow(
                     () -> new IllegalArgumentException("validation requires an evaluation program"));
-            requireNames(metrics.validation().orElseThrow().metrics(), evaluation.metrics());
+            metrics.validation().orElseThrow().metrics().requireNames(evaluation.metrics());
         }
         metrics.lastEpoch().ifPresent(epoch -> {
-            requireNames(epoch.training(), training.metrics());
+            epoch.training().requireNames(training.metrics());
             if (epoch.validation().isPresent() != validationSource.isPresent()) {
                 throw new IllegalArgumentException("epoch validation differs from run plan");
             }
-            epoch.validation().ifPresent(value -> requireNames(value,
-                    model.program().evaluation().orElseThrow().metrics()));
+            epoch.validation().ifPresent(value -> value.requireNames(model.program().evaluation().orElseThrow().metrics()));
         });
         if (options.monitor().isPresent() != metrics.monitor().isPresent()) {
             throw new IllegalArgumentException("monitor policy and state must be present together");
@@ -348,12 +346,6 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
         if (state.lastEvaluatedEpoch() != epoch - 1
                 && !(state.lastEvaluatedEpoch() == epoch && completed)) {
             throw new IllegalArgumentException("controller decision differs from source epoch");
-        }
-    }
-
-    private static void requireNames(MetricProgress progress, List<String> names) {
-        if (!progress.totals().stream().map(MetricTotal::name).toList().equals(names)) {
-            throw new IllegalArgumentException("metric names differ from frozen program");
         }
     }
 }

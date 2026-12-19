@@ -128,19 +128,19 @@ public final class RunValidation {
     public static void validateMetrics(List<String> trainingNames, List<String> evaluationNames,
                                        BatchSourceState trainCursor, BatchSourceState validationCursor,
                                        BatchSource train, BatchSource validation, RunMetrics metrics) {
-        requireMetricNames(metrics.training(), trainingNames);
+        metrics.training().requireNames(trainingNames);
         if (metrics.validation().isPresent() != (validation != null)) {
             throw new IllegalArgumentException("Validation progress/source mismatch");
         }
         if (validation != null) {
             ValidationProgress progress = metrics.validation().orElseThrow();
-            requireMetricNames(progress.metrics(), evaluationNames);
+            progress.metrics().requireNames(evaluationNames);
             validateValidationGeometry(progress, validation.batchesPerEpoch(), validation.examplesPerEpoch());
         }
         if (metrics.lastEpoch().isPresent()) {
             EpochMetrics previous = metrics.lastEpoch().orElseThrow();
-            requireMetricNames(previous.training(), trainingNames);
-            previous.validation().ifPresent(value -> requireMetricNames(value, evaluationNames));
+            previous.training().requireNames(trainingNames);
+            previous.validation().ifPresent(value -> value.requireNames(evaluationNames));
         }
         validateTrainingBoundary(trainCursor, metrics, train.batchesPerEpoch());
         validateMetricCursors(trainCursor, validation == null ? null : validationCursor, metrics);
@@ -202,15 +202,6 @@ public final class RunValidation {
                     || (previous.epoch() == trainCursor.epoch()
                     && validationCursor != null && (metrics.stage() != RunStage.VALIDATION || !validationComplete))) {
                 throw new IllegalArgumentException("Reported epoch has not completed");
-            }
-        }
-    }
-
-    private static void requireMetricNames(MetricProgress progress, List<String> expected) {
-        if (progress.totals().size() != expected.size()) throw new IllegalArgumentException("Metric names differ from frozen graph");
-        for (int i = 0; i < expected.size(); i++) {
-            if (!expected.get(i).equals(progress.totals().get(i).name())) {
-                throw new IllegalArgumentException("Metric names differ from frozen graph");
             }
         }
     }
