@@ -44,10 +44,44 @@ final class TuiOptimization {
                 configuration.put("execution.transition.completed-batches", Long.toString(saved.progress().completedBatches()));
                 configuration.put("execution.transition.checked-at", java.time.Instant.now().toString());
             }
-            result = new RuntimeOptimization.Result(result.selected(), configuration, result.cached());
+            result = new RuntimeOptimization.Result(result.profile(), configuration, result.cached());
         }
         return result;
     }
+
+    static List<String> describe(RuntimeOptimization.Profile profile, String status, boolean previous) {
+        var lines = new ArrayList<String>();
+        lines.add("Optimization status: " + status);
+        if (profile == null) return lines;
+        lines.add(previous ? "Previous profile:" : "Selected profile:");
+        lines.add("Compiler: " + profile.selected().provider().toUpperCase(Locale.ROOT));
+        lines.add("Device: " + profile.deviceName());
+        lines.add("Profile: " + profile.name());
+        var parameters = profile.selected().options();
+        lines.add("Parameters: " + (parameters.isEmpty() ? "Compiler defaults" : new TreeMap<>(parameters)));
+        var median = profile.medianBatchNanos();
+        lines.add("Measured batch time: " + (median.isPresent() ? milliseconds(median.getAsLong()) : "Not measured (explicit target)"));
+        lines.add("Preparation / warmup: " + String.format(Locale.ROOT, "%.3f s", profile.preparationNanos() / 1e9));
+        return lines;
+    }
+
+    static void appendCandidates(List<String> lines, RuntimeOptimization.Profile profile, boolean showParameters) {
+        if (profile == null || profile.attempts().isEmpty()) return;
+        lines.add("Candidate comparison:");
+        for (var attempt : profile.attempts()) {
+            String status = switch (attempt.outcome()) {
+                case MEASURED -> "Measured";
+                case SKIPPED -> "Skipped: " + attempt.details();
+                case UNAVAILABLE -> "Unavailable: " + attempt.details();
+            };
+            var median = attempt.medianBatchNanos();
+            lines.add(attempt.target() + ": " + status + (median.isPresent() ? " | " + milliseconds(median.getAsLong()) : ""));
+            if (showParameters && !attempt.parameters().isEmpty()) lines.add("Parameters: " + attempt.parameters());
+        }
+    }
+
+    private static String milliseconds(long nanos) { return String.format(Locale.ROOT, "%.3f ms", nanos / 1e6); }
+
     private static RuntimeOptimization.Workload workload(CliOptions options, RunPreparation prepared,
                                                          ModelArtifact predictionModel, BooleanSupplier cancelled) throws IOException {
         ModelArtifact model;

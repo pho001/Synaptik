@@ -12,6 +12,7 @@ import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.execution.RuntimeOptimization;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
@@ -50,6 +51,7 @@ import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
 import io.github.pho001.synaptik.training.optimizer.Sgd;
@@ -61,6 +63,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -476,8 +479,9 @@ class WorkflowDataLearningTest {
         nodes.forEach((id, node) -> assertNull(node.error(), () -> id + ": " + node.error()));
 
         var training = new WorkflowRun.TrainResult(nodes.get("train"), "epochs").checkpoint();
-        assertEquals("xla", training.configuration().get("optimization.selected.provider"));
-        assertEquals("on", training.configuration().get("optimization.autotuning"));
+        var profile = RuntimeOptimization.savedProfile(training.configuration()).orElseThrow();
+        assertEquals("xla", profile.selected().provider());
+        assertEquals(RuntimeOptimization.Autotuning.ON, profile.settings().autotuning());
         assertEquals(8, training.progress().completedBatches());
         assertTrue(messages.stream().anyMatch(message -> message.startsWith("Autotuning ")));
         var compiler = report(nodes.get("infer"), "Compiler settings · effective");
@@ -552,8 +556,9 @@ class WorkflowDataLearningTest {
         var checkpoint = new WorkflowRun.TrainResult(result, "epochs").checkpoint();
         assertEquals(1, checkpoint.progress().completedBatches());
         assertEquals("features=1", ModelFile.inputBinding(checkpoint.model()));
-        assertEquals("xla", checkpoint.configuration().get("optimization.selected.provider"));
-        assertEquals("cpu", checkpoint.configuration().get("optimization.selected.device"));
+        var selected = RuntimeOptimization.savedSelection(checkpoint.configuration()).orElseThrow();
+        assertEquals("xla", selected.provider());
+        assertEquals("cpu", selected.deviceType());
     }
 
     @Test void freshTrainingWithAutoMeasuresAnotherCompilerWhenTheFirstCannotOpen() {
@@ -564,8 +569,9 @@ class WorkflowDataLearningTest {
         assertNull(result.error(), result::error);
         var checkpoint = new WorkflowRun.TrainResult(result, "epochs").checkpoint();
         assertEquals(1, checkpoint.progress().completedBatches());
-        assertEquals("iree", checkpoint.configuration().get("optimization.selected.provider"));
-        assertEquals("cpu", checkpoint.configuration().get("optimization.selected.device"));
+        var selected = RuntimeOptimization.savedSelection(checkpoint.configuration()).orElseThrow();
+        assertEquals("iree", selected.provider());
+        assertEquals("cpu", selected.deviceType());
         assertTrue(report(result, "Compiler benchmarks").rows().stream()
                 .anyMatch(row -> row.getFirst().startsWith("XLA / CPU") && row.getLast().contains("Unsupported XLA runtime option: workers")));
     }
@@ -582,8 +588,9 @@ class WorkflowDataLearningTest {
         var admitted = freshTrain("IREE", configuration);
         assertNull(admitted.error(), admitted::error);
         var checkpoint = new WorkflowRun.TrainResult(admitted, "epochs").checkpoint();
-        assertEquals("iree", checkpoint.configuration().get("optimization.selected.provider"));
-        assertEquals("0", checkpoint.configuration().get("optimization.selected.ordinal"));
+        var selected = RuntimeOptimization.savedSelection(checkpoint.configuration()).orElseThrow();
+        assertEquals("iree", selected.provider());
+        assertEquals(0, selected.deviceOrdinal());
 
         var unavailable = freshTrain("IREE", configuration.device(1));
         assertEquals("IREE supports only selected device ordinal 0", unavailable.error());
@@ -599,8 +606,9 @@ class WorkflowDataLearningTest {
             assertNull(result.error(), result::error);
             var checkpoint = new WorkflowRun.TrainResult(result, "epochs").checkpoint();
             assertEquals(1, checkpoint.progress().completedBatches());
-            assertEquals(alias, checkpoint.configuration().get("optimization.selected.provider"));
-            assertEquals("second", checkpoint.configuration().get("optimization.selected.profile"));
+            var profile = RuntimeOptimization.savedProfile(checkpoint.configuration()).orElseThrow();
+            assertEquals(alias, profile.selected().provider());
+            assertEquals("second", profile.name());
             assertTrue(report(result, "Compiler benchmarks").rows().stream()
                     .anyMatch(row -> row.getFirst().endsWith(" / first") && row.getLast().contains("Unsupported XLA runtime option: workers")));
         }
@@ -809,7 +817,17 @@ class WorkflowDataLearningTest {
             var beforeTraining = train.snapshot();
             var beforeValidation = valid.snapshot();
             var plan = WorkflowCompiler.training(block, context, artifact, train, valid, 1, Map.of());
-            assertTrue(plan.provenance().containsValue("Measured"));
+            assertTrue(plan.profile().attempts().stream().anyMatch(attempt -> attempt.outcome() == RuntimeOptimization.Outcome.MEASURED));
+            var corrupted = new LinkedHashMap<>(plan.provenance());
+            corrupted.remove("optimization.candidate.0.target");
+            var restored = WorkflowCompiler.training(block, context, artifact, train, valid, 1, corrupted);
+            assertEquals(plan.target(), restored.target());
+            try (var runtime = restored.open(TraceContext.disabled())) {
+                var reports = restored.reports(runtime);
+                assertTrue(reports.stream().noneMatch(report -> report.title().equals("Compiler benchmarks")));
+                assertTrue(reports.stream().flatMap(report -> report.rows().stream())
+                        .anyMatch(row -> row.equals(List.of("Selection", "Restored saved target; profile unreadable"))));
+            }
             assertEquals(beforeTraining, train.snapshot());
             assertEquals(beforeValidation, valid.snapshot());
             beforeValues.forEach((name, data) -> assertArrayEquals(data, artifact.state().data(name).toArray(JAVA_BYTE), name));
@@ -905,12 +923,12 @@ class WorkflowDataLearningTest {
     }
 
     @Test void showsUnavailableCompilerAttemptsWithElapsedTimeAndReason() {
-        var report = WorkflowCompiler.benchmarkReport(Map.of(
-                "optimization.candidate.0.target", "XLA / METAL / Default",
-                "optimization.candidate.0.elapsed-ns", "2500000",
-                "optimization.candidate.0.status", "Unavailable: UnsupportedOperationException: gradient operation is unsupported",
-                "optimization.candidate.1.target", "IREE / CPU / O3",
-                "optimization.candidate.1.status", "Skipped: tuning budget exhausted"));
+        var absent = OptionalLong.empty();
+        var report = WorkflowCompiler.benchmarkReport(List.of(
+                new RuntimeOptimization.Attempt("XLA / METAL / Default", RuntimeOptimization.Outcome.UNAVAILABLE,
+                        absent, absent, OptionalLong.of(2_500_000), "", "UnsupportedOperationException: gradient operation is unsupported"),
+                new RuntimeOptimization.Attempt("IREE / CPU / O3", RuntimeOptimization.Outcome.SKIPPED,
+                        absent, absent, absent, "", "tuning budget exhausted")));
         assertEquals(List.of(
                 List.of("XLA / METAL / Default", "—", "—", "2.500", "Unavailable", "UnsupportedOperationException: gradient operation is unsupported"),
                 List.of("IREE / CPU / O3", "—", "—", "—", "Skipped", "tuning budget exhausted")), report.rows());

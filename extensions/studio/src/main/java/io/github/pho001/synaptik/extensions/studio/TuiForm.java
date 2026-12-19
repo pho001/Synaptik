@@ -23,7 +23,8 @@ final class TuiForm {
     private CompilerChoices compilerChoices;
     private boolean runtimeTouched;
     private RuntimeOptimization.Settings retainedOptimization = RuntimeOptimization.Settings.defaults();
-    private java.util.Map<String, String> optimizationProfile = java.util.Map.of();
+    private Map<String, String> optimizationProfile = Map.of();
+    private RuntimeOptimization.Profile savedProfile;
     private boolean optimizationTouched, refreshOptimization;
     private String optimizationStatus = "Waiting for confirmed start";
     private boolean executionSettingsUnlocked;
@@ -141,36 +142,45 @@ final class TuiForm {
                 Integer.parseInt(value("tuning-budget")), refreshOptimization); }
         catch (IllegalArgumentException invalid) { throw new IllegalArgumentException("Invalid --autotune or --tuning-budget: " + invalid.getMessage(), invalid); }
     }
-    void optimizationConfiguration(RuntimeOptimization.Settings settings, java.util.Map<String, String> profile, boolean explicit) {
+    void optimizationConfiguration(RuntimeOptimization.Settings settings, Map<String, String> profile, boolean explicit) {
         retainedOptimization = settings; refreshOptimization = settings.refresh();
         value("autotune", settings.autotuning().name().toLowerCase(java.util.Locale.ROOT)); value("tuning-budget", settings.budgetSeconds());
-        optimizationTouched = explicit; optimizationProfile = java.util.Map.copyOf(profile);
-        optimizationStatus = profile.containsKey("optimization.selected.provider") ? "Saved profile; compatibility checked on start" : "Waiting for confirmed start";
+        optimizationTouched = explicit;
+        retainProfile(profile);
+        optimizationStatus = savedProfile != null ? "Saved profile; compatibility checked on start" : "Waiting for confirmed start";
     }
-    void optimizationProfile(java.util.Map<String, String> profile, String status) {
-        optimizationProfile = java.util.Map.copyOf(profile); optimizationStatus = status;
+    void optimizationProfile(Map<String, String> profile, String status) {
+        retainProfile(profile);
+        optimizationStatus = status;
+    }
+    private void retainProfile(Map<String, String> profile) {
+        if (optimizationProfile == profile) return;
+        optimizationProfile = Map.copyOf(profile);
+        savedProfile = RuntimeOptimization.savedProfile(optimizationProfile).orElse(null);
     }
     void optimizationStatus(String status) { optimizationStatus = status; }
-    java.util.Map<String, String> optimizationProfile() { return optimizationProfile; }
+    Map<String, String> optimizationProfile() { return optimizationProfile; }
     boolean executionSettingsLocked() { return command.equals("resume") && savedProgress() != null && !executionSettingsUnlocked; }
     void unlockExecutionSettings() { executionSettingsUnlocked = true; }
     boolean readOnly(String field) {
         return executionSettingsLocked() && (RUNTIME.contains(field) || Set.of("autotune", "tuning-budget").contains(field));
     }
-    List<String> optimizationDetails() {
-        boolean changed = optimizationProfile.containsKey("optimization.selected.provider") &&
-                (!value("runtime").equals(optimizationProfile.get("optimization.requested.provider"))
-                || !value("backend").equals(optimizationProfile.get("optimization.requested.device"))
-                || !value("autotune").equals(optimizationProfile.get("optimization.autotuning"))
-                || !value("tuning-budget").equals(optimizationProfile.get("optimization.budget-seconds")));
-        var lines = new ArrayList<>(RuntimeOptimization.describe(optimizationProfile,
-                refreshOptimization ? "Rebenchmark requested" : changed ? "Settings changed; profile will be re-evaluated" : optimizationStatus));
-        if (changed) java.util.Collections.replaceAll(lines, "Selected profile:", "Previous profile:");
+    List<String> optimizationDetails() { return optimizationDetails(false); }
+
+    List<String> optimizationDetails(boolean showCandidates) {
+        boolean changed = savedProfile != null &&
+                (!value("runtime").equals(savedProfile.requestedProvider())
+                || !value("backend").equals(savedProfile.requestedDevice())
+                || !value("autotune").equalsIgnoreCase(savedProfile.settings().autotuning().name())
+                || !value("tuning-budget").equals(Integer.toString(savedProfile.settings().budgetSeconds())));
+        var lines = TuiOptimization.describe(savedProfile,
+                refreshOptimization ? "Rebenchmark requested" : changed ? "Settings changed; profile will be re-evaluated" : optimizationStatus, changed);
         if (executionSettingsLocked()) {
             lines.add("Resume policy: Keep saved compiler, device and profile; no automatic replacement.");
             lines.add("Change execution settings to edit, or Rebenchmark / retune to measure again.");
         }
         lines.addAll(io.github.pho001.synaptik.execution.RuntimeTransition.describe(optimizationProfile));
+        if (showCandidates) TuiOptimization.appendCandidates(lines, savedProfile, true);
         return List.copyOf(lines);
     }
     void retune() { refreshOptimization = true; optimizationTouched = true; }

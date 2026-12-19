@@ -80,6 +80,25 @@ public final class RuntimeOptimization {
          * @return immutable AUTO/30-seconds/no-refresh settings
          */
         public static Settings defaults() { return new Settings(Autotuning.AUTO, 30, false); }
+
+        /**
+         * Reads the saved search policy, using the defaults for absent settings. Refresh is never persisted.
+         * @param configuration saved selection provenance
+         * @return the policy to use when reopening the workload
+         */
+        public static Settings saved(Map<String, String> configuration) {
+            return new Settings(Autotuning.valueOf(configuration.getOrDefault("optimization.autotuning", "auto").toUpperCase(Locale.ROOT)),
+                    Integer.parseInt(configuration.getOrDefault("optimization.budget-seconds", "30")), false);
+        }
+
+        /**
+         * Encodes the policy for a reopen recipe before a selected profile is available.
+         * @return immutable persistence properties, excluding the one-shot refresh flag
+         */
+        public Map<String, String> configuration() {
+            return Map.of("optimization.autotuning", autotuning.name().toLowerCase(Locale.ROOT),
+                    "optimization.budget-seconds", Integer.toString(budgetSeconds));
+        }
     }
     /**
      * Detached representative inputs and private frozen state used for measurement, never the live run cursor.
@@ -129,62 +148,78 @@ public final class RuntimeOptimization {
         }
     }
     /**
-     * Detached result of the enclosing preparation operation with immutable recorded provenance.
+     * Detached selection and its immutable persistence properties.
      *
-     * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
-     * @param selected concrete proposed provider/device/options to probe without mutating the original run
-     * @param configuration immutable measured-selection fingerprint, chosen target, options, timings and attempted-candidate diagnostics
-     * @param cached whether a compatible saved/cache profile was reused instead of freshly selected
+     * @param profile typed selection and measurement results
+     * @param configuration opaque properties to persist for cache reuse and exact restoration
+     * @param cached whether the selection was restored rather than freshly prepared
      */
-    public record Result(RuntimeConfiguration selected, Map<String, String> configuration, boolean cached) {
+    public record Result(Profile profile, Map<String, String> configuration, boolean cached) {
         /**
-         * Validates and snapshots the immutable Result components described by this record.
-         *
-         * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
-         * @param selected concrete proposed provider/device/options to probe without mutating the original run
-         * @param configuration immutable measured-selection fingerprint, chosen target, options, timings and attempted-candidate diagnostics
-         * @param cached whether a compatible saved/cache profile was reused instead of freshly selected
+         * Copies the selection's persistence properties.
+         * @param profile typed selection and measurement results
+         * @param configuration opaque properties to persist for cache reuse and exact restoration
+         * @param cached whether the selection was restored rather than freshly prepared
          */
-        public Result { Objects.requireNonNull(selected); configuration = Map.copyOf(configuration); }
-        /**
-         * Formats detached optimization/transition provenance for display; it performs no benchmark or state mutation.
-         *
-         * <p>Consumer example (explicit initialization and ownership):</p>
-         * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
-         * @return immutable human-readable status/provenance lines without executing a probe
-         */
-        public List<String> describe() { return RuntimeOptimization.describe(configuration, cached ? "Using saved profile" : "Complete"); }
+        public Result { Objects.requireNonNull(profile); configuration = Map.copyOf(configuration); }
+
+        /** {@return the concrete provider, device, ordinal and option values to open} */
+        public RuntimeConfiguration selected() { return profile.selected(); }
     }
+
+    /**
+     * The concrete selection, policy and ordered candidate comparisons, detached from any live runtime.
+     *
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
+     * @param requestedProvider the original provider request, possibly automatic
+     * @param requestedDevice the original device type request, possibly automatic
+     * @param settings the recorded search policy, excluding the one-shot refresh flag
+     * @param selected the concrete runtime configuration
+     * @param deviceName the selected device description
+     * @param name the selected compiler profile name
+     * @param preparationNanos setup and warmup in nanoseconds, zero for an unmeasured selection
+     * @param medianBatchNanos median host-to-host batch time, empty for an unmeasured selection
+     * @param attempts ordered candidate comparisons, empty if no benchmarking was needed
+     */
+    public record Profile(String requestedProvider, String requestedDevice, Settings settings,
+                          RuntimeConfiguration selected, String deviceName, String name, long preparationNanos,
+                          OptionalLong medianBatchNanos, List<Attempt> attempts) {
+        /** Requires a selected runtime and copies the candidate comparisons. */
+        public Profile { Objects.requireNonNull(selected); attempts = List.copyOf(attempts); }
+    }
+
+    /**
+     * Outcome of an individual compiler candidate, independent of how an application labels it.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
+     */
+    public enum Outcome {
+        /** Completed setup, warmup and timed traversals. */
+        MEASURED,
+        /** Not started because the additional-candidate budget expired. */
+        SKIPPED,
+        /** Could not complete preparation or measurement. */
+        UNAVAILABLE
+    }
+
+    /**
+     * A single attempted or skipped candidate, including its available raw timings.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
+     * @param target recorded provider, device and compiler profile description
+     * @param outcome measurement outcome
+     * @param preparationNanos setup and warmup in nanoseconds, if measured
+     * @param medianBatchNanos median host-to-host batch time in nanoseconds, if measured
+     * @param elapsedNanos total elapsed time in nanoseconds, if attempted
+     * @param parameters recorded compiler option description, or empty
+     * @param details parity validation or the reason the candidate did not complete, or empty
+     */
+    public record Attempt(String target, Outcome outcome, OptionalLong preparationNanos, OptionalLong medianBatchNanos,
+                          OptionalLong elapsedNanos, String parameters, String details) {}
+
     private record Candidate(RuntimeConfiguration target, String name, boolean additional) {}
     private record Measurement(Candidate candidate, String device, long compileNanos, long medianNanos) {}
     private static final String METAL_VALIDATION = "XLA CPU parity";
-
-    /**
-     * Formats detached optimization/transition provenance for display; it performs no benchmark or state mutation.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
-     * @param values detached normalized string properties to retain as reopen/selection provenance
-     * @param status human-readable status prefix for formatting saved optimization provenance
-     * @return immutable human-readable status/provenance lines without executing a probe
-     */
-    public static List<String> describe(Map<String, String> values, String status) {
-        var lines = new ArrayList<String>();
-        lines.add("Optimization status: " + status);
-        if (!values.containsKey("optimization.selected.provider")) return List.copyOf(lines);
-        lines.add("Selected profile:");
-        lines.add("Compiler: " + values.get("optimization.selected.provider").toUpperCase(Locale.ROOT));
-        lines.add("Device: " + values.get("optimization.selected.device-name"));
-        lines.add("Profile: " + values.get("optimization.selected.profile"));
-        var parameters = new TreeMap<String, String>();
-        values.forEach((key, value) -> { if (key.startsWith("optimization.selected.option.")) parameters.put(key.substring(29), value); });
-        lines.add("Parameters: " + (parameters.isEmpty() ? "Compiler defaults" : parameters));
-        long nanos = Long.parseLong(values.getOrDefault("optimization.selected.median-ns", "0"));
-        lines.add("Measured batch time: " + (nanos == 0 ? "Not measured (explicit target)" : String.format(Locale.ROOT, "%.3f ms", nanos / 1e6)));
-        lines.add("Preparation / warmup: " + String.format(Locale.ROOT, "%.3f s", Long.parseLong(values.getOrDefault("optimization.selected.compile-ns", "0")) / 1e9));
-        return List.copyOf(lines);
-    }
+    private static final int MAX_REUSABLE_CANDIDATES = 128;
 
     /**
      * Lists concrete targets for preparing a workload before it can be benchmarked.
@@ -251,47 +286,44 @@ public final class RuntimeOptimization {
         // Explicit selections keep their existing compilation path unless tuning/measurement is requested.
         if (!requiresMeasurement(requested, settings)) {
             var selected = candidates.getFirst();
-            var result = result(requested, settings, fingerprint,
-                    new Measurement(selected, selected.target().deviceType() + ":" + selected.target().deviceOrdinal(), 0, 0), new ArrayList<>());
-            return result;
+            return result(requested, settings, fingerprint, unmeasured(selected), List.of(), false);
         }
         var parity = metalParity ? new MetalParity(workload, catalog) : null;
         long started = System.nanoTime();
         long budget = settings.budgetSeconds() * 1_000_000_000L;
         Measurement best = null;
-        var attempts = new ArrayList<Map<String, String>>();
+        var attempts = new ArrayList<Attempt>(candidates.size());
         for (var candidate : candidates) {
             check(cancelled);
+            String target = label(candidate);
             if (candidate.additional() && System.nanoTime() - started >= budget) {
-                attempts.add(Map.of("target", label(candidate), "status", "Skipped: tuning budget exhausted")); continue;
+                attempts.add(new Attempt(target, Outcome.SKIPPED, OptionalLong.empty(), OptionalLong.empty(),
+                        OptionalLong.empty(), "", "tuning budget exhausted"));
+                continue;
             }
-            progress.accept((candidate.additional() ? "Autotuning " : "Benchmarking ") + label(candidate)
+            progress.accept((candidate.additional() ? "Autotuning " : "Benchmarking ") + target
                     + " (" + (attempts.size() + 1) + "/" + candidates.size() + ")");
             long attemptStarted = System.nanoTime();
             try {
                 boolean verify = metalParity && isXlaMetal(candidate.target());
                 var measured = measure(candidate, workload, parity, verify, cancelled);
-                String target = label(candidate), parameters = parameters(candidate);
-                String median = Long.toString(measured.medianNanos()), compile = Long.toString(measured.compileNanos());
-                String elapsed = Long.toString(System.nanoTime() - attemptStarted);
-                attempts.add(verify
-                        ? Map.of("target", target, "status", "Measured", "median-ns", median, "compile-ns", compile,
-                                "parameters", parameters, "elapsed-ns", elapsed, "validation", METAL_VALIDATION)
-                        : Map.of("target", target, "status", "Measured", "median-ns", median, "compile-ns", compile,
-                                "parameters", parameters, "elapsed-ns", elapsed));
+                attempts.add(new Attempt(target, Outcome.MEASURED, OptionalLong.of(measured.compileNanos()),
+                        OptionalLong.of(measured.medianNanos()), OptionalLong.of(System.nanoTime() - attemptStarted),
+                        parameters(candidate), verify ? METAL_VALIDATION : ""));
                 if (best == null || measured.medianNanos() < best.medianNanos()) best = measured;
             } catch (CancellationException failure) { throw failure; }
             catch (RuntimeException | LinkageError failure) {
                 check(cancelled);
                 String message = diagnostic(failure);
                 // Run checkpoints bound each UTF-8 configuration string; leave room for prefixes and Unicode.
-                attempts.add(Map.of("target", label(candidate), "elapsed-ns", Long.toString(System.nanoTime() - attemptStarted),
-                        "status", "Unavailable: " + message.substring(0, Math.min(512, message.length()))));
+                attempts.add(new Attempt(target, Outcome.UNAVAILABLE, OptionalLong.empty(), OptionalLong.empty(),
+                        OptionalLong.of(System.nanoTime() - attemptStarted), "", message.substring(0, Math.min(512, message.length()))));
             }
         }
         check(cancelled);
-        if (best == null) throw new IllegalArgumentException("No compatible compiler/device completed the benchmark: " + attempts);
-        var result = result(requested, settings, fingerprint, best, attempts);
+        if (best == null) throw new IllegalArgumentException("No compatible compiler/device completed the benchmark: "
+                + attempts.stream().map(RuntimeOptimization::failureDiagnostic).toList());
+        var result = result(requested, settings, fingerprint, best, attempts, false);
         if (cache != null) {
             try { write(cache, result.configuration()); }
             catch (IOException failure) { progress.accept("Profile selected; cache could not be written: " + failure.getMessage()); }
@@ -580,12 +612,17 @@ public final class RuntimeOptimization {
     private static String diagnostic(Throwable failure) { return failure.getClass().getSimpleName() + ": " + Objects.toString(failure.getMessage(), "No details"); }
     private static void check(BooleanSupplier cancelled) { if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new CancellationException("Optimization cancelled"); }
 
-    private static Result result(RuntimeConfiguration requested, Settings settings, String fingerprint, Measurement best, List<Map<String, String>> attempts) {
+    private static Measurement unmeasured(Candidate candidate) {
+        var target = candidate.target();
+        return new Measurement(candidate, target.deviceType() + ":" + target.deviceOrdinal(), 0, 0);
+    }
+
+    private static Result result(RuntimeConfiguration requested, Settings settings, String fingerprint, Measurement best,
+                                 List<Attempt> attempts, boolean cached) {
         var values = new TreeMap<String, String>();
         values.put("optimization.version", "2"); values.put("optimization.fingerprint", fingerprint);
         values.put("optimization.requested.provider", requested.provider()); values.put("optimization.requested.device", requested.deviceType());
-        values.put("optimization.autotuning", settings.autotuning().name().toLowerCase(Locale.ROOT));
-        values.put("optimization.budget-seconds", Integer.toString(settings.budgetSeconds()));
+        values.putAll(settings.configuration());
         var target = best.candidate().target();
         values.put("optimization.selected.provider", target.provider()); values.put("optimization.selected.device", target.deviceType());
         values.put("optimization.selected.ordinal", Integer.toString(target.deviceOrdinal()));
@@ -593,21 +630,109 @@ public final class RuntimeOptimization {
         values.put("optimization.selected.median-ns", Long.toString(best.medianNanos())); values.put("optimization.selected.compile-ns", Long.toString(best.compileNanos()));
         target.options().forEach((key, value) -> values.put("optimization.selected.option." + key, value));
         values.put("optimization.candidate.count", Integer.toString(attempts.size()));
-        for (int i = 0; i < attempts.size(); i++) { final int index = i; attempts.get(i).forEach((key, value) -> values.put("optimization.candidate." + index + "." + key, value)); }
-        return new Result(target, values, false);
+        for (int i = 0; i < attempts.size(); i++) writeAttempt(values, candidatePrefix(i), attempts.get(i));
+        var profile = new Profile(requested.provider(), requested.deviceType(),
+                settings.refresh() ? new Settings(settings.autotuning(), settings.budgetSeconds(), false) : settings,
+                target, best.device(), best.candidate().name(), best.compileNanos(), batchTime(best.medianNanos()), attempts);
+        return new Result(profile, values, cached);
     }
-    private static Result reuse(Map<String, String> values, String fingerprint) {
+
+    private static String candidatePrefix(int index) { return "optimization.candidate." + index + "."; }
+
+    private static String recordedStatus(Attempt attempt) {
+        return switch (attempt.outcome()) {
+            case MEASURED -> "Measured";
+            case SKIPPED -> "Skipped: " + attempt.details();
+            case UNAVAILABLE -> "Unavailable: " + attempt.details();
+        };
+    }
+
+    private static String failureDiagnostic(Attempt attempt) {
+        var elapsed = attempt.elapsedNanos();
+        return attempt.target() + ": " + recordedStatus(attempt)
+                + (elapsed.isPresent() ? " (elapsed-ns=" + elapsed.getAsLong() + ")" : "");
+    }
+
+    private static void writeAttempt(Map<String, String> values, String prefix, Attempt attempt) {
+        values.put(prefix + "target", attempt.target());
+        values.put(prefix + "status", recordedStatus(attempt));
+        attempt.preparationNanos().ifPresent(nanos -> values.put(prefix + "compile-ns", Long.toString(nanos)));
+        attempt.medianBatchNanos().ifPresent(nanos -> values.put(prefix + "median-ns", Long.toString(nanos)));
+        attempt.elapsedNanos().ifPresent(nanos -> values.put(prefix + "elapsed-ns", Long.toString(nanos)));
+        if (!attempt.parameters().isEmpty()) values.put(prefix + "parameters", attempt.parameters());
+        if (attempt.outcome() == Outcome.MEASURED && !attempt.details().isEmpty())
+            values.put(prefix + "validation", attempt.details());
+    }
+
+    private static Attempt readAttempt(Map<String, String> values, String prefix) {
+        String target = Objects.requireNonNull(values.get(prefix + "target"));
+        String status = values.getOrDefault(prefix + "status", "");
+        if ("Measured".equals(status)) {
+            return new Attempt(target, Outcome.MEASURED, readNanos(values, prefix + "compile-ns"),
+                    readNanos(values, prefix + "median-ns"), readElapsed(values, prefix),
+                    Objects.requireNonNull(values.get(prefix + "parameters")), values.getOrDefault(prefix + "validation", ""));
+        }
+        if (status.startsWith("Skipped: ")) {
+            return new Attempt(target, Outcome.SKIPPED, OptionalLong.empty(), OptionalLong.empty(),
+                    OptionalLong.empty(), "", status.substring("Skipped: ".length()));
+        }
+        if (status.startsWith("Unavailable: ")) {
+            return new Attempt(target, Outcome.UNAVAILABLE, OptionalLong.empty(), OptionalLong.empty(),
+                    readElapsed(values, prefix), "", status.substring("Unavailable: ".length()));
+        }
+        throw new IllegalArgumentException("Invalid optimization candidate status: " + status);
+    }
+
+    private static OptionalLong readElapsed(Map<String, String> values, String prefix) {
+        // Early V2 profiles predate elapsed timing.
+        String key = prefix + "elapsed-ns";
+        return values.containsKey(key) ? readNanos(values, key) : OptionalLong.empty();
+    }
+
+    private static OptionalLong readNanos(Map<String, String> values, String key) {
+        long nanos = Long.parseLong(values.get(key));
+        if (nanos < 0) throw new IllegalArgumentException("Negative optimization timing: " + key);
+        return OptionalLong.of(nanos);
+    }
+
+    private static OptionalLong batchTime(long nanos) { return nanos == 0 ? OptionalLong.empty() : OptionalLong.of(nanos); }
+
+    /**
+     * Decodes a saved profile for inspection without checking its compatibility or opening a device.
+     * A missing or malformed candidate makes the profile unreadable; {@link #savedSelection(Map)}
+     * can still recover the recorded target independently.
+     * @param values persisted optimization provenance
+     * @return the recorded measurements and selection if readable, otherwise empty
+     */
+    public static Optional<Profile> savedProfile(Map<String, String> values) {
+        // Every stored candidate has at least a target and a status. Bound allocation by the actual data.
+        return readProfile(values, values.size() / 2);
+    }
+
+    private static Optional<Profile> readProfile(Map<String, String> values, int candidateLimit) {
+        if (!values.containsKey("optimization.selected.provider")) return Optional.empty();
         try {
-            if (!"2".equals(values.get("optimization.version")) || !fingerprint.equals(values.get("optimization.fingerprint"))) return null;
-            var parameters = new TreeMap<String, String>();
-            values.forEach((key, value) -> { if (key.startsWith("optimization.selected.option.")) parameters.put(key.substring(29), value); });
-            if (Long.parseLong(values.get("optimization.selected.median-ns")) < 0 || Long.parseLong(values.get("optimization.selected.compile-ns")) < 0
-                    || Integer.parseInt(values.get("optimization.candidate.count")) < 0 || Integer.parseInt(values.get("optimization.candidate.count")) > 128
-                    || values.get("optimization.selected.profile") == null || values.get("optimization.selected.device-name") == null) return null;
-            var profile = new TreeMap<String, String>(); values.forEach((key, value) -> { if (key.startsWith("optimization.")) profile.put(key, value); });
-            return new Result(new RuntimeConfiguration(values.get("optimization.selected.provider"), values.get("optimization.selected.device"),
-                    Integer.parseInt(values.get("optimization.selected.ordinal")), parameters), profile, true);
-        } catch (RuntimeException invalid) { return null; }
+            var selected = savedSelection(values).orElseThrow();
+            long median = Long.parseLong(values.get("optimization.selected.median-ns"));
+            long preparation = Long.parseLong(values.get("optimization.selected.compile-ns"));
+            int count = Integer.parseInt(values.get("optimization.candidate.count"));
+            String name = values.get("optimization.selected.profile"), device = values.get("optimization.selected.device-name");
+            if (preparation < 0 || median < 0 || count < 0 || count > candidateLimit || name == null || device == null) return Optional.empty();
+            var attempts = new ArrayList<Attempt>(count);
+            for (int i = 0; i < count; i++) attempts.add(readAttempt(values, candidatePrefix(i)));
+            return Optional.of(new Profile(values.getOrDefault("optimization.requested.provider", selected.provider()),
+                    values.getOrDefault("optimization.requested.device", selected.deviceType()), Settings.saved(values),
+                    selected, device, name, preparation, batchTime(median), attempts));
+        } catch (IllegalArgumentException | NullPointerException invalid) { return Optional.empty(); }
+    }
+
+    private static Result reuse(Map<String, String> values, String fingerprint) {
+        if (!"2".equals(values.get("optimization.version")) || !fingerprint.equals(values.get("optimization.fingerprint"))) return null;
+        var profile = readProfile(values, MAX_REUSABLE_CANDIDATES).orElse(null);
+        if (profile == null) return null;
+        var configuration = new TreeMap<String, String>();
+        values.forEach((key, value) -> { if (key.startsWith("optimization.")) configuration.put(key, value); });
+        return new Result(profile, configuration, true);
     }
 
     private static Result reuseMigrated(Map<String, String> saved, String fingerprint, String currentProgram,
@@ -627,7 +752,7 @@ public final class RuntimeOptimization {
         updated.remove("optimization.migration.current-program");
         updated.remove("optimization.migration.legacy-program");
         updated.put("optimization.fingerprint", fingerprint);
-        return new Result(old.selected(), updated, true);
+        return new Result(old.profile(), updated, true);
     }
 
     private static Result compatible(Result reused, RuntimeConfiguration requested, Settings settings,
@@ -636,17 +761,14 @@ public final class RuntimeOptimization {
         var selected = reused.selected();
         // A persisted native binding must be a current candidate, not an arbitrary path from the cache.
         if (!metalParity && !(selected.provider().equals("xla") && hasNativeBinding(selected.options()))) return reused;
-        var values = reused.configuration();
         for (var candidate : candidates(requested, settings, catalog)) {
             if (!candidate.target().equals(selected)) continue;
             if (!metalParity || !isXlaMetal(selected)) return reused;
-            if (!candidate.name().equals(values.get("optimization.selected.profile"))) continue;
+            if (!candidate.name().equals(reused.profile().name())) continue;
             String target = label(candidate), parameters = parameters(candidate);
-            int count = Integer.parseInt(values.get("optimization.candidate.count"));
-            for (int i = 0; i < count; i++) {
-                String prefix = "optimization.candidate." + i + ".";
-                if (target.equals(values.get(prefix + "target")) && parameters.equals(values.get(prefix + "parameters"))
-                        && "Measured".equals(values.get(prefix + "status")) && METAL_VALIDATION.equals(values.get(prefix + "validation")))
+            for (var attempt : reused.profile().attempts()) {
+                if (target.equals(attempt.target()) && parameters.equals(attempt.parameters())
+                        && attempt.outcome() == Outcome.MEASURED && METAL_VALIDATION.equals(attempt.details()))
                     return reused;
             }
         }
@@ -680,10 +802,7 @@ public final class RuntimeOptimization {
         // Checkpoints predating measured selection recorded a concrete execution target.
         var legacy = candidates(requested, new Settings(Autotuning.OFF, settings.budgetSeconds(), false), catalog);
         if (legacy.isEmpty()) throw new IllegalArgumentException("Saved compiler/device is not installed; use Change execution settings before resuming");
-        var target = new Candidate(requested, "Saved target", false);
-        var result = result(requested, settings, fingerprint,
-                new Measurement(target, target.target().deviceType() + ":" + target.target().deviceOrdinal(), 0, 0), List.of());
-        return new Result(result.selected(), result.configuration(), true);
+        return result(requested, settings, fingerprint, unmeasured(new Candidate(requested, "Saved target", false)), List.of(), true);
     }
 
     /**

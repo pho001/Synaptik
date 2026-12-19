@@ -86,6 +86,20 @@ class RuntimeTransitionTest {
         assertTrue(assertThrows(IllegalArgumentException.class, () -> RuntimeTransition.verify(target, target, invalid, () -> false, message -> {}))
                 .getMessage().contains("non-finite"));
     }
+    @Test void allFailedBenchmarksReportElapsedTimeAndFailureReason() {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 1).relu().build();
+        var artifact = ModelPreparation.inference(model, model.initialState());
+        var workload = new RuntimeOptimization.Workload(artifact,
+                List.of(new TrainingBatch(List.of(HostValue.floats(Shape.of(1, 1), 1)), 1)), false, 1, "fixed");
+        var requested = RuntimeConfiguration.cpu("xla").option("workers", "1");
+        var settings = new RuntimeOptimization.Settings(RuntimeOptimization.Autotuning.OFF, 1, true);
+        var failure = assertThrows(IllegalArgumentException.class,
+                () -> RuntimeOptimization.select(requested, settings, workload, Map.of(), null, () -> false, ignored -> {}));
+        String message = failure.getMessage();
+        assertTrue(message.contains("XLA / CPU") && message.contains("Unsupported XLA runtime option: workers"), message);
+        assertTrue(java.util.regex.Pattern.compile("elapsed-ns=\\d+").matcher(message).find(), message);
+    }
+
     @Test void numericalGuardRejectsMaterialDifferencesAndDoesNotRoundIntegerCountersThroughDouble() {
         var close = HostValue.floats(Shape.scalar(), 1.000001f); var exact = HostValue.floats(Shape.scalar(), 1);
         RuntimeTransition.compare("weight", exact.descriptor(), exact.data(), close.data());
@@ -138,7 +152,8 @@ class RuntimeTransitionTest {
             var defaults = RuntimeOptimization.select(request, RuntimeOptimization.Settings.defaults(),
                     inference, Map.of(), cache, () -> false, ignored -> {});
             assertEquals(request, defaults.selected(), "Configuring metaljax must not change the default client");
-            assertEquals("0", defaults.configuration().get("optimization.candidate.count"));
+            assertTrue(defaults.profile().attempts().isEmpty());
+            assertTrue(defaults.profile().medianBatchNanos().isEmpty());
 
             var forward = RuntimeOptimization.select(request, settings, inference, Map.of(), cache, () -> false, ignored -> {});
             var backward = RuntimeOptimization.select(request, settings, training, Map.of(), cache, () -> false, ignored -> {});
@@ -146,12 +161,12 @@ class RuntimeTransitionTest {
                     backward.configuration().get("optimization.fingerprint"));
             for (var result : List.of(forward, backward)) {
                 assertFalse(result.cached());
-                assertEquals("2", result.configuration().get("optimization.candidate.count"));
-                for (int i = 0; i < 2; i++) {
-                    String prefix = "optimization.candidate." + i + ".";
-                    assertEquals("XLA / METAL / " + (i == 0 ? "Graft" : "metaljax"), result.configuration().get(prefix + "target"));
-                    assertEquals("Measured", result.configuration().get(prefix + "status"));
-                    assertEquals("XLA CPU parity", result.configuration().get(prefix + "validation"));
+                var attempts = result.profile().attempts();
+                assertEquals(List.of("XLA / METAL / Graft", "XLA / METAL / metaljax"),
+                        attempts.stream().map(RuntimeOptimization.Attempt::target).toList());
+                for (var attempt : attempts) {
+                    assertEquals(RuntimeOptimization.Outcome.MEASURED, attempt.outcome());
+                    assertEquals("XLA CPU parity", attempt.details());
                 }
                 try (var runtime = Runtimes.open(result.selected())) {
                     String platform = result.selected().options().containsKey("library") ? "metal" : "mtl";
@@ -160,7 +175,7 @@ class RuntimeTransitionTest {
             }
             var cached = RuntimeOptimization.select(request, settings, training, Map.of(), cache, () -> false, ignored -> {});
             assertTrue(cached.cached());
-            assertEquals(backward.selected(), cached.selected());
+            assertEquals(backward.profile(), cached.profile());
 
             var nonfinite = new RuntimeOptimization.Workload(artifact,
                     List.of(new TrainingBatch(List.of(value(DataType.FLOAT32, Double.NaN)), 1)), false, 1, "nonfinite");
@@ -174,7 +189,10 @@ class RuntimeTransitionTest {
             var changed = RuntimeOptimization.select(request, settings, inference, Map.of(), cache, () -> false, ignored -> {});
             assertFalse(changed.cached());
             assertEquals(request, changed.selected());
-            assertTrue(changed.configuration().get("optimization.candidate.1.status").contains("SHA-256 mismatch"));
+            var unavailable = changed.profile().attempts().get(1);
+            assertEquals(RuntimeOptimization.Outcome.UNAVAILABLE, unavailable.outcome());
+            assertTrue(unavailable.medianBatchNanos().isEmpty());
+            assertTrue(unavailable.details().contains("SHA-256 mismatch"));
         } finally {
             if (previousLibrary == null) System.clearProperty(libraryKey); else System.setProperty(libraryKey, previousLibrary);
             if (previousHash == null) System.clearProperty(hashKey); else System.setProperty(hashKey, previousHash);

@@ -790,19 +790,7 @@ final class TuiApplication {
                                 editor.form().unlockExecutionSettings();
                                 notice = "Execution settings unlocked. Resume preserves training state and verifies a changed backend before continuing.";
                             }
-                            case "$actionProfile" -> {
-                                var lines = new ArrayList<>(editor.form().optimizationDetails());
-                                var profile = editor.form().optimizationProfile();
-                                int count = Integer.parseInt(profile.getOrDefault("optimization.candidate.count", "0"));
-                                if (count > 0) lines.add("Candidate comparison:");
-                                for (int i = 0; i < count; i++) {
-                                    String prefix = "optimization.candidate." + i + ".";
-                                    lines.add(profile.get(prefix + "target") + ": " + profile.get(prefix + "status"));
-                                    if (profile.containsKey(prefix + "median-ns")) lines.add("Measured batch time: " + String.format(java.util.Locale.ROOT, "%.3f ms", Long.parseLong(profile.get(prefix + "median-ns")) / 1e6));
-                                    if (profile.containsKey(prefix + "parameters")) lines.add("Parameters: " + profile.get(prefix + "parameters"));
-                                }
-                                TuiScreens.text(console, "DEVICE / Selected profile", lines);
-                            }
+                            case "$actionProfile" -> TuiScreens.text(console, "DEVICE / Selected profile", editor.form().optimizationDetails(true));
                             case "$actionRetune" -> {
                                 if (active()) { notice = "Stop the active execution before benchmarking so timings can be compared fairly."; continue; }
                                 editor.form().retune();

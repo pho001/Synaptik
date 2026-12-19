@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 
 import static io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning;
@@ -41,26 +42,27 @@ final class WorkflowCompiler {
 
     static boolean isSetting(String id) { return FIELDS.stream().anyMatch(field -> field.id().equals(id)); }
 
-    record Plan(RuntimeConfiguration target, Map<String, String> provenance, boolean inherited, boolean reused) {
+    record Plan(RuntimeConfiguration target, RuntimeOptimization.Profile profile, Map<String, String> provenance,
+                boolean inherited, boolean reused) {
         DeviceRuntime open(TraceContext trace) { return inherited ? null : Runtimes.open(target, trace); }
 
         String runtimeLabel(DeviceRuntime runtime) {
             var device = runtime.device();
             return target.provider().toUpperCase(Locale.ROOT) + " / " + device.platform().toUpperCase(Locale.ROOT)
                     + (device.ordinal() == 0 ? "" : " #" + device.ordinal()) + " / "
-                    + (inherited ? "Default" : provenance.getOrDefault("optimization.selected.profile", "Explicit target"));
+                    + (inherited ? "Default" : profile == null ? "Explicit target" : profile.name());
         }
 
         List<Figure.ValuesTable> reports(DeviceRuntime runtime) {
             var rows = new ArrayList<List<String>>();
             rows.add(List.of("Compiler", target.provider()));
             rows.add(List.of("Device", runtime.device().toString()));
-            var benchmarks = benchmarkReport(provenance);
+            var benchmarks = profile == null ? null : benchmarkReport(profile.attempts());
             if (!inherited) {
-                var profile = provenance.get("optimization.selected.profile");
-                if (profile != null) rows.add(List.of("Profile", profile));
-                rows.add(List.of("Selection", reused ? "Reused saved profile"
-                        : benchmarks == null ? "Explicit target" : "Lowest measured batch median"));
+                if (profile != null) rows.add(List.of("Profile", profile.name()));
+                String selection = reused ? (profile == null ? "Restored saved target; profile unreadable" : "Reused saved profile")
+                        : benchmarks == null ? "Explicit target" : "Lowest measured batch median";
+                rows.add(List.of("Selection", selection));
                 var transition = provenance.get("execution.transition.status");
                 if (transition != null) rows.add(List.of("Transition", transition));
             }
@@ -69,38 +71,24 @@ final class WorkflowCompiler {
         }
     }
 
-    static Figure.ValuesTable benchmarkReport(Map<String, String> provenance) {
-        var candidates = new ArrayList<List<String>>();
-        for (int i = 0; ; i++) {
-            String prefix = "optimization.candidate." + i + ".";
-            var target = provenance.get(prefix + "target");
-            if (target == null) break;
-            var status = provenance.getOrDefault(prefix + "status", "—");
-            var details = provenance.getOrDefault(prefix + "validation", "");
-            int colon = status.indexOf(": ");
-            if (colon >= 0) {
-                details = status.substring(colon + 2);
-                status = status.substring(0, colon);
-            }
-            candidates.add(List.of(target, milliseconds(provenance.get(prefix + "compile-ns")),
-                    milliseconds(provenance.get(prefix + "median-ns")), milliseconds(provenance.get(prefix + "elapsed-ns")),
-                    status, details));
+    static Figure.ValuesTable benchmarkReport(List<RuntimeOptimization.Attempt> attempts) {
+        if (attempts.isEmpty()) return null;
+        var candidates = new ArrayList<List<String>>(attempts.size());
+        for (var attempt : attempts) {
+            String status = switch (attempt.outcome()) {
+                case MEASURED -> "Measured";
+                case SKIPPED -> "Skipped";
+                case UNAVAILABLE -> "Unavailable";
+            };
+            candidates.add(List.of(attempt.target(), milliseconds(attempt.preparationNanos()),
+                    milliseconds(attempt.medianBatchNanos()), milliseconds(attempt.elapsedNanos()), status, attempt.details()));
         }
-        return candidates.isEmpty() ? null : new Figure.ValuesTable("Compiler benchmarks",
-                List.of("Compiler / device / profile", "Setup + warmup (ms)", "Median / batch (ms)",
-                        "Total (ms)", "Status", "Details"), candidates, true);
+        return new Figure.ValuesTable("Compiler benchmarks", List.of("Compiler / device / profile", "Setup + warmup (ms)",
+                "Median / batch (ms)", "Total (ms)", "Status", "Details"), candidates, true);
     }
 
-    private static String milliseconds(String nanos) {
-        if (nanos != null) {
-            try {
-                long value = Long.parseLong(nanos);
-                if (value >= 0) return String.format(Locale.ROOT, "%.3f", value / 1e6);
-            } catch (NumberFormatException ignored) {
-                // Saved checkpoints may contain unknown or malformed benchmark metadata.
-            }
-        }
-        return "—";
+    private static String milliseconds(OptionalLong nanos) {
+        return nanos.isPresent() ? String.format(Locale.ROOT, "%.3f", nanos.getAsLong() / 1e6) : "—";
     }
 
     static Plan training(Workflow.Block block, WorkflowRun.Context context, ModelArtifact model,
@@ -109,8 +97,11 @@ final class WorkflowCompiler {
         boolean defaults = defaults(block, settings);
         var previous = RuntimeOptimization.savedSelection(saved).orElse(null);
         if (previous != null) validateSavedTarget(previous);
-        if (previous != null && (defaults || matches(block, saved))) return new Plan(previous, saved, false, true);
-        if (defaults) return new Plan(context.configuration(), saved, true, false);
+        if (previous != null && (defaults || matches(block, saved))) {
+            var profile = RuntimeOptimization.savedProfile(saved).orElse(null);
+            return new Plan(previous, profile, saved, false, true);
+        }
+        if (defaults) return new Plan(context.configuration(), null, saved, true, false);
 
         String identity = train.snapshot().identity();
         if (validation != null) identity += "/validation=" + validation.snapshot().identity();
@@ -126,16 +117,16 @@ final class WorkflowCompiler {
             configuration.keySet().removeIf(key -> key.startsWith("execution.transition."));
             configuration.putAll(transition.configuration());
         }
-        return new Plan(result.selected(), Map.copyOf(configuration), false, result.cached());
+        return new Plan(result.selected(), result.profile(), Map.copyOf(configuration), false, result.cached());
     }
 
     static Plan inference(Workflow.Block block, WorkflowRun.Context context, ModelArtifact model,
                           List<HostValue> values) throws IOException {
         var settings = settings(block);
-        if (defaults(block, settings)) return new Plan(context.configuration(), Map.of(), true, false);
+        if (defaults(block, settings)) return new Plan(context.configuration(), null, Map.of(), true, false);
         var workload = new Workload(model, List.of(new TrainingBatch(values, 1)), false, 1, "workbench-inference");
         var result = select(block, context, settings, workload, Map.of());
-        return new Plan(result.selected(), result.configuration(), false, result.cached());
+        return new Plan(result.selected(), result.profile(), result.configuration(), false, result.cached());
     }
 
     private static RuntimeOptimization.Result select(Workflow.Block block, WorkflowRun.Context context,

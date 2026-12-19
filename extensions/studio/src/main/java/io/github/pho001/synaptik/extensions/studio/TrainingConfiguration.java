@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.execution.RuntimeOptimization;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
@@ -37,8 +38,7 @@ final class TrainingConfiguration {
         values.put("original.seed", Long.toString(options.seed()));
         values.put("original.shuffle", Boolean.toString(options.shuffle()));
         values.putAll(options.optimizationProfile());
-        values.put("optimization.autotuning", options.optimization().autotuning().name().toLowerCase(java.util.Locale.ROOT));
-        values.put("optimization.budget-seconds", Integer.toString(options.optimization().budgetSeconds()));
+        values.putAll(options.optimization().configuration());
         return Map.copyOf(values);
     }
 
@@ -88,9 +88,7 @@ final class TrainingConfiguration {
         var profile = new TreeMap<String, String>();
         saved.forEach((key, value) -> { if (key.startsWith("optimization.") || key.startsWith("execution.transition.")) profile.put(key, value); });
         if (!options.optimizationProfile().isEmpty()) { profile.clear(); profile.putAll(options.optimizationProfile()); }
-        var tuning = options.optimizationExplicit() ? options.optimization() : new io.github.pho001.synaptik.execution.RuntimeOptimization.Settings(
-                io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning.valueOf(saved.getOrDefault("optimization.autotuning", "auto").toUpperCase(java.util.Locale.ROOT)),
-                Integer.parseInt(saved.getOrDefault("optimization.budget-seconds", "30")), false);
+        var tuning = options.optimizationExplicit() ? options.optimization() : RuntimeOptimization.Settings.saved(saved);
         return new CliOptions(options.command(), options.model(), trainingExplicit ? options.data() : path(saved, "training.data", options.run()),
                 validationExplicit ? options.validationData() : path(saved, "validation.data", options.run()), options.run(), options.output(),
                 epochs, options.startPaused(), options.headless(), output,

@@ -398,10 +398,10 @@ public final class TrainingExamples {
                 null, () -> false, messages::add);
         // Explicit target + OFF keeps that concrete target without measurements or a disk cache.
         var restored = RuntimeOptimization.restore(target, settings, workload, selected.configuration());
-        var recordedTarget = RuntimeOptimization.savedSelection(selected.configuration()).orElseThrow();
-        var displayed = RuntimeOptimization.describe(selected.configuration(), "Prepared");
-        if (!recordedTarget.equals(restored.selected()) || displayed.isEmpty() || restored.describe().isEmpty())
-            throw new AssertionError("Detached profile provenance");
+        var recorded = RuntimeOptimization.savedProfile(selected.configuration()).orElseThrow();
+        if (!recorded.equals(restored.profile()) || !recorded.selected().equals(restored.selected())
+                || recorded.medianBatchNanos().isPresent() || !recorded.attempts().isEmpty())
+            throw new AssertionError("Detached, unmeasured profile");
         var transition = RuntimeTransition.verify(target, restored.selected(), workload, () -> false, messages::add);
         // Private compatibility probes execute real updates; the original detached checkpoint stays weight 2.
         if (!restored.cached() || !transition.configuration().get("execution.transition.status")
@@ -749,10 +749,13 @@ public final class TrainingExamples {
         var automatic = new RuntimeOptimization.Settings(RuntimeOptimization.Autotuning.AUTO, 30, false);
         var search = new RuntimeOptimization.Settings(RuntimeOptimization.Autotuning.ON, 60, true);
         var explicit = new RuntimeOptimization.Settings(RuntimeOptimization.Autotuning.OFF, 30, false);
+        // Save the policy, not the one-shot refresh request.
+        var reopened = RuntimeOptimization.Settings.saved(search.configuration());
         // Before/after: immutable policies only; no compilation, measurement, state or source consumption.
         // AUTO searches default targets; ON additionally requests advertised profiles.
         // OFF disables extra profiles, not default-target measurement when provider/device is automatic.
         if (!defaults.equals(automatic) || !search.refresh()
+                || !reopened.equals(new RuntimeOptimization.Settings(RuntimeOptimization.Autotuning.ON, 60, false))
                 || search.autotuning() != RuntimeOptimization.Autotuning.ON
                 || explicit.autotuning() != RuntimeOptimization.Autotuning.OFF)
             throw new AssertionError("Runtime selection policies");

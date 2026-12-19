@@ -386,15 +386,9 @@ final class Workflow implements RunSession {
         });
         checkStopped(); selectedRuntime = result.selected(); optimizationProfile = result.configuration(); usingSavedProfile = result.cached();
         optimizationStatus = result.cached() ? "Using saved profile" : "Complete";
-        var lines = new ArrayList<>(base); lines.addAll(result.describe());
+        var lines = new ArrayList<>(base); lines.addAll(TuiOptimization.describe(result.profile(), optimizationStatus, false));
         lines.addAll(io.github.pho001.synaptik.execution.RuntimeTransition.describe(optimizationProfile));
-        int count = Integer.parseInt(optimizationProfile.getOrDefault("optimization.candidate.count", "0"));
-        if (count > 0) lines.add("Candidate comparison:");
-        for (int i = 0; i < count; i++) {
-            String prefix = "optimization.candidate." + i + ".";
-            lines.add(optimizationProfile.get(prefix + "target") + ": " + optimizationProfile.get(prefix + "status")
-                    + (optimizationProfile.containsKey(prefix + "median-ns") ? " | " + String.format(java.util.Locale.ROOT, "%.3f ms", Long.parseLong(optimizationProfile.get(prefix + "median-ns")) / 1e6) : ""));
-        }
+        TuiOptimization.appendCandidates(lines, result.profile(), false);
         details = List.copyOf(lines);
         optimizing = false;
     }

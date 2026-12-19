@@ -52,24 +52,24 @@ class RuntimeOptimizationTest {
         var request = CliOptions.parse("train", "--model", modelFile.toString(), "--data", data.toString(), "--epochs", "1",
                 "--runtime", "auto", "--backend", "cpu", "--autotune", "on", "--tuning-budget", "90",
                 "--checkpoint", directory.resolve("first.synmodel").toString());
-        io.github.pho001.synaptik.execution.RuntimeOptimization.Result tuned;
+        RuntimeOptimization.Result tuned;
         try (var prepared = RunPreparation.open(request)) {
             var before = prepared.source().snapshot();
             tuned = TuiOptimization.select(request, prepared, () -> false, message -> {});
             assertEquals(before, prepared.source().snapshot(), "benchmarking uses an independent source");
-            assertEquals(5, Integer.parseInt(tuned.configuration().get("optimization.candidate.count")));
+            var attempts = tuned.profile().attempts();
+            assertEquals(5, attempts.size());
             long fastest = Long.MAX_VALUE;
-            for (int i = 0; i < 5; i++) {
-                String prefix = "optimization.candidate." + i + ".";
-                assertEquals("Measured", tuned.configuration().get(prefix + "status"), tuned.configuration().toString());
-                fastest = Math.min(fastest, Long.parseLong(tuned.configuration().get(prefix + "median-ns")));
+            for (var attempt : attempts) {
+                assertEquals(RuntimeOptimization.Outcome.MEASURED, attempt.outcome(), attempt.toString());
+                fastest = Math.min(fastest, attempt.medianBatchNanos().orElseThrow());
             }
-            assertEquals(fastest, Long.parseLong(tuned.configuration().get("optimization.selected.median-ns")));
+            assertEquals(fastest, tuned.profile().medianBatchNanos().orElseThrow());
             assertEquals("cpu", tuned.selected().deviceType());
             assertTrue(Set.of("iree", "xla").contains(tuned.selected().provider()));
             assertTrue(tuned.selected().options().containsKey("optimization-level"));
             var cached = TuiOptimization.select(request, prepared, () -> false, message -> {});
-            assertTrue(cached.cached()); assertEquals(tuned.selected(), cached.selected());
+            assertTrue(cached.cached()); assertEquals(tuned.profile(), cached.profile());
         }
         assertArrayEquals(modelBytes, Files.readAllBytes(modelFile)); assertArrayEquals(dataBytes, Files.readAllBytes(data));
         var first = complete(request);
@@ -77,8 +77,7 @@ class RuntimeOptimizationTest {
         var saved = RunFiles.load(request.checkpoint());
         assertEquals("auto", saved.configuration().get("runtime.provider"));
         assertEquals("cpu", saved.configuration().get("runtime.backend"));
-        assertEquals("on", saved.configuration().get("optimization.autotuning"));
-        assertEquals(tuned.selected().provider(), saved.configuration().get("optimization.selected.provider"));
+        assertEquals(tuned.profile(), RuntimeOptimization.savedProfile(saved.configuration()).orElseThrow());
         assertEquals(2, saved.progress().completedBatches(), "benchmark steps are not counted as training");
         assertEquals("2", saved.configuration().get("optimization.version"));
         var olderProfile = new TreeMap<>(saved.configuration());
@@ -107,6 +106,42 @@ class RuntimeOptimizationTest {
         assertArrayEquals(modelBytes, Files.readAllBytes(modelFile)); assertArrayEquals(dataBytes, Files.readAllBytes(data));
     }
 
+    @Test void inspectsEveryCandidateInALargeSavedProfile() throws Exception {
+        var checkpoint = RunFiles.load(ExperimentFixture.checkpoint(directory));
+        var stored = new TreeMap<>(checkpoint.configuration());
+        stored.putAll(Map.of(
+                "optimization.version", "2",
+                "optimization.selected.provider", "xla",
+                "optimization.selected.device", "cpu",
+                "optimization.selected.ordinal", "0",
+                "optimization.selected.profile", "LLVM O3",
+                "optimization.selected.device-name", "cpu:0",
+                "optimization.selected.median-ns", "3500000",
+                "optimization.selected.compile-ns", "10000000",
+                "optimization.candidate.count", "129"));
+        stored.putAll(Map.of(
+                "optimization.candidate.0.target", "XLA / CPU / LLVM O3",
+                "optimization.candidate.0.status", "Measured",
+                "optimization.candidate.0.compile-ns", "10000000",
+                "optimization.candidate.0.median-ns", "3500000",
+                "optimization.candidate.0.elapsed-ns", "20000000",
+                "optimization.candidate.0.parameters", "{optimization-level=3}"));
+        for (int i = 1; i < 129; i++) {
+            stored.put("optimization.candidate." + i + ".target", "XLA / CPU / Profile " + i);
+            stored.put("optimization.candidate." + i + ".status", "Skipped: tuning budget exhausted");
+        }
+
+        Path file = directory.resolve("large-profile.synmodel");
+        RunFiles.save(file, checkpoint.withConfiguration(stored));
+        var opened = ArtifactInspection.open(file);
+        var form = TuiForm.forArtifact("resume", opened.options(), opened.document());
+        var lines = form.optimizationDetails(true);
+        assertTrue(lines.contains("Measured batch time: 3.500 ms"), lines.toString());
+        assertTrue(lines.contains("XLA / CPU / LLVM O3: Measured | 3.500 ms"), lines.toString());
+        assertEquals(128, lines.stream().filter(line -> line.endsWith(": Skipped: tuning budget exhausted")).count());
+        assertTrue(lines.contains("XLA / CPU / Profile 128: Skipped: tuning budget exhausted"), lines.toString());
+    }
+
     @Test void cancellationAndUnavailableExplicitGpuNeverChangeSourcesOrProduceProfiles() throws Exception {
         var checkpoint = ExperimentFixture.checkpoint(directory);
         var base = CliOptions.parse("resume", "--run", checkpoint.toString(), "--runtime", "auto", "--backend", "cpu", "--autotune", "on");
@@ -127,6 +162,13 @@ class RuntimeOptimizationTest {
         assertEquals("auto", form.fieldValue("runtime")); assertEquals("auto", form.fieldValue("backend")); assertEquals("auto", form.fieldValue("autotune"));
         Path checkpoint = ExperimentFixture.checkpoint(directory);
         var opened = ArtifactInspection.open(checkpoint);
+        try (var prepared = RunPreparation.open(CliOptions.parse("resume", "--run", checkpoint.toString()))) {
+            var result = TuiOptimization.select(prepared.options(), prepared, () -> false,
+                    message -> fail("Restore must not benchmark: " + message));
+            assertTrue(result.cached());
+            assertEquals(RuntimeConfiguration.cpu("xla"), result.selected());
+            assertTrue(result.profile().medianBatchNanos().isEmpty());
+        }
         var restored = TuiForm.forArtifact("resume", opened.options(), opened.document());
         assertEquals("xla", restored.fieldValue("runtime")); assertEquals("cpu", restored.fieldValue("backend"));
         assertTrue(restored.executionSettingsLocked());
@@ -217,10 +259,26 @@ class RuntimeOptimizationTest {
         Artifacts.save(model, ExperimentFixture.model());
         var options = CliOptions.parse("train", "--model", model.toString(), "--data", data.toString(), "--epochs", "1",
                 "--validation-data", validation.toString(), "--runtime", "auto", "--backend", "cpu");
-        io.github.pho001.synaptik.execution.RuntimeOptimization.Result first;
+        RuntimeOptimization.Result first;
         try (var prepared = RunPreparation.open(options)) {
             var before = prepared.validation().snapshot();
             first = TuiOptimization.select(options, prepared, () -> false, message -> {});
+            Path file = directory.resolve(".synaptik/optimization-profiles")
+                    .resolve(first.configuration().get("optimization.fingerprint") + ".properties");
+            var stale = new Properties();
+            try (var input = Files.newInputStream(file)) { stale.load(input); }
+            stale.setProperty("optimization.fingerprint", "old-profile");
+            try (var output = Files.newOutputStream(file)) { stale.store(output, null); }
+
+            var messages = new ArrayList<String>();
+            first = TuiOptimization.select(options, prepared, () -> false, messages::add);
+            assertFalse(first.cached());
+            assertTrue(messages.stream().anyMatch(message -> message.startsWith("Benchmarking ")), messages.toString());
+            assertTrue(first.profile().medianBatchNanos().isPresent());
+            var reused = TuiOptimization.select(options, prepared, () -> false,
+                    message -> assertEquals("Using saved optimization profile", message));
+            assertTrue(reused.cached());
+            assertEquals(first.profile(), reused.profile());
             assertEquals(before, prepared.validation().snapshot());
         }
         var next = options.withSources(data, null, changed, null).withOptimization(options.optimization(), first.configuration(), true);
