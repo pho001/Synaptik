@@ -428,14 +428,14 @@ final class OnnxStructuredImport {
     private record DenseCapture(Region scope, Map<String, Tensor> expressions, boolean unpinned) {}
 
     private record MaskPlan(Step forward, Function<Set<String>, ? extends Step> retain) {
-        static MaskPlan record(Step step, Supplier<String> names) {
+        static MaskPlan record(Step step, Function<String, ValueType> enclosingType, Supplier<String> names) {
             return switch (MaskObservation.operation(step)) {
                 case Loop loop -> {
-                    var masks = StructuredAdjoints.recordLoopMasks(loop, names);
+                    var masks = StructuredAdjoints.recordLoopMasks(loop, enclosingType, names);
                     yield new MaskPlan(masks.forward(), masks::retaining);
                 }
                 case Scan scan -> {
-                    var masks = StructuredAdjoints.recordScanMasks(scan, names);
+                    var masks = StructuredAdjoints.recordScanMasks(scan, enclosingType, names);
                     yield new MaskPlan(masks.forward(), masks::retaining);
                 }
                 default -> throw new AssertionError(step);
@@ -1935,7 +1935,7 @@ final class OnnxStructuredImport {
                 var candidate = candidates.get(forward.get(i));
                 if (candidate == null) continue;
                 var masks = candidate.masks() == null
-                        ? MaskPlan.record(candidate.original(), region::freshGradientValue) : candidate.masks();
+                        ? MaskPlan.record(candidate.original(), region.values::get, region::freshGradientValue) : candidate.masks();
                 if (masks.forward() == MaskObservation.operation(candidate.published())) continue;
                 if (observed == forward) observed = new ArrayList<>(forward);
                 observed.set(i, candidate.atSite(masks.forward()));

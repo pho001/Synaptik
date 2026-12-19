@@ -479,8 +479,8 @@ public final class StructuredAdjoints {
     }
 
     /**
-     * Plans private, stacked observations for supported dropout inside conditional arms of a
-     * structured loop, including nested conditionals. Use {@link LoopMasks#forward()} to
+     * Plans private, stacked observations for supported dropout inside conditional arms or fixed-length,
+     * unbatched scans nested in a structured loop. Use {@link LoopMasks#forward()} to
      * construct a {@link #jacobianFromLoopMasks}, then
      * publish the observed loop or just its selected histories. An unsupported loop has no new observations.
      *
@@ -489,7 +489,18 @@ public final class StructuredAdjoints {
      * @return the candidate observations, with stable names for repeated derivative requests
      */
     public static LoopMasks recordLoopMasks(Loop loop, Supplier<String> temporary) {
-        return new LoopMasks(loop, RecordedLoopMasks.recordConditionals(loop, temporary));
+        return recordLoopMasks(loop, _ -> null, temporary);
+    }
+
+    /**
+     * Plans loop observations using types already visible at the loop site, including lexical captures.
+     * @param loop forward loop to observe
+     * @param enclosingType resolves enclosing value names, or returns {@code null} if unknown
+     * @param temporary supplies fresh names in the enclosing scope
+     * @return the candidate observations
+     */
+    public static LoopMasks recordLoopMasks(Loop loop, Function<String, ValueType> enclosingType, Supplier<String> temporary) {
+        return new LoopMasks(loop, RecordedLoopMasks.recordConditionals(loop, enclosingType, temporary));
     }
 
     /** Candidate observations of a typed loop; only retained histories need be published by the forward. */
@@ -522,13 +533,25 @@ public final class StructuredAdjoints {
 
     /**
      * Plans private mask and branch streams for supported dropout, including within nested
-     * conditional arms. Batched scans also support fixed-shape samples.
+     * conditional arms. Unbatched scans can also observe fixed-length unbatched scans in their bodies.
+     * Batched scans also support fixed-shape samples.
      * @param scan forward scan to observe
      * @param temporary supplies fresh names in the enclosing scope
      * @return the candidate observations, with stable names for repeated derivative requests
      */
     public static ScanMasks recordScanMasks(Scan scan, Supplier<String> temporary) {
-        return new ScanMasks(scan, RecordedScanMasks.record(scan, temporary));
+        return recordScanMasks(scan, _ -> null, temporary);
+    }
+
+    /**
+     * Plans scan observations using types already visible at the scan site, including lexical captures.
+     * @param scan forward scan to observe
+     * @param enclosingType resolves enclosing value names, or returns {@code null} if unknown
+     * @param temporary supplies fresh names in the enclosing scope
+     * @return the candidate observations
+     */
+    public static ScanMasks recordScanMasks(Scan scan, Function<String, ValueType> enclosingType, Supplier<String> temporary) {
+        return new ScanMasks(scan, RecordedScanMasks.record(scan, enclosingType, temporary));
     }
 
     /** Candidate observations of a scan, in traversal order within each row. */

@@ -44,6 +44,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** Fixed-shape random observations shared by loop and scan bodies and their conditional arms. */
@@ -54,21 +55,24 @@ final class RecordedLoopMasks {
 
     private RecordedLoopMasks() {}
 
-    static Loop recordConditionals(Loop loop, Supplier<String> names) {
+    static Loop recordConditionals(Loop loop, Function<String, ValueType> enclosing, Supplier<String> names) {
         var body = loop.body();
         if (!withinExpansionBudget(body)) return loop;
         var fresh = freshNames(localNames(body), names);
-        var recorded = recordBody(body, false, false, fresh);
+        var recorded = recordBody(body, false, false, enclosing, fresh);
         if (recorded == null || recorded.outputs().size() == body.outputs().size()) return loop;
         var publications = new ArrayList<>(loop.outputs());
-        for (var tape : recorded.outputs().subList(body.outputs().size(), recorded.outputs().size()))
+        for (var tape : recorded.outputs().subList(body.outputs().size(), recorded.outputs().size())) {
+            if (!stackable(tape)) return loop;
             publications.add(new Port(fresh.get(), StructuredOps.stackedHistoryType(tape.type())));
+        }
         return new Loop(loop.tripCount(), loop.condition(), loop.initial(), recorded, publications);
     }
 
-    private static If record(If branch, Port predicate, boolean samples, Supplier<String> fresh) {
-        var yes = recordBody(branch.whenTrue(), true, samples, fresh);
-        var no = recordBody(branch.whenFalse(), true, samples, fresh);
+    private static If record(If branch, Port predicate, boolean batched, Function<String, ValueType> visible,
+                             Supplier<String> fresh) {
+        var yes = recordBody(branch.whenTrue(), true, batched, visible, fresh);
+        var no = recordBody(branch.whenFalse(), true, batched, visible, fresh);
         if (yes == null || no == null) return null;
         int originals = branch.outputs().size();
         if (yes.outputs().size() == originals && no.outputs().size() == originals) return null;
@@ -93,36 +97,48 @@ final class RecordedLoopMasks {
                 withOutputs(no, noSteps, noOutputs), publications);
     }
 
-    static Block recordBody(Block body, boolean direct, boolean samples, Supplier<String> fresh) {
+    static Block recordBody(Block body, boolean direct, boolean batched, Function<String, ValueType> enclosing,
+                            Supplier<String> fresh) {
         var steps = new ArrayList<Step>(body.steps().size());
         var observations = new ArrayList<>(body.outputs());
+        var locals = new HashMap<String, ValueType>();
+        body.inputs().forEach(port -> locals.put(port.name(), port.type()));
+        Function<String, ValueType> visible = name -> {
+            var local = locals.get(name);
+            return local == null ? enclosing.apply(name) : local;
+        };
         for (var step : body.steps()) {
+            Step recorded;
             if (!StructuredOps.hasRandomUpdates(step)) {
                 if (StructuredAdjoints.containsDraw(step)) return null;
-                steps.add(step);
-                continue;
-            }
-            switch (unannotated(step)) {
-                case If branch -> {
-                    var predicate = bind(new Port(branch.condition(), PREDICATE), steps, fresh);
-                    var recorded = record(branch, predicate, samples, fresh);
-                    if (recorded == null) return null;
-                    steps.add(replace(step, recorded));
-                    observations.add(predicate);
-                    observations.addAll(recorded.outputs().subList(branch.outputs().size(), recorded.outputs().size()));
+                recorded = step;
+            } else {
+                switch (unannotated(step)) {
+                    case If branch -> {
+                        var predicate = bind(new Port(branch.condition(), PREDICATE), steps, fresh);
+                        recorded = record(branch, predicate, batched, visible, fresh);
+                        observations.add(predicate);
+                    }
+                    case Scan scan when !batched -> recorded = RecordedScanMasks.recordNested(scan, visible, fresh);
+                    case Kernel kernel when direct -> recorded = record(kernel, batched, fresh);
+                    default -> { return null; }
                 }
-                case Kernel kernel when direct -> {
-                    var recorded = record(kernel, observations, samples, fresh);
-                    if (recorded == null) return null;
-                    steps.add(replace(step, recorded));
-                }
-                default -> { return null; }
+                if (recorded == null) return null;
+                observations.addAll(recorded.outputs().subList(step.outputs().size(), recorded.outputs().size()));
+                recorded = replace(step, recorded);
             }
+            steps.add(recorded);
+            step.outputs().forEach(port -> locals.put(port.name(), port.type()));
         }
         return withOutputs(body, steps, observations);
     }
 
-    private static Kernel record(Kernel kernel, List<Port> observations, boolean samples, Supplier<String> fresh) {
+    static boolean stackable(Port observation) {
+        return observation.type() instanceof ValueType.Tensor tensor && tensor.descriptor().shape().isFullyStatic()
+                && tensor.descriptor().shape().rank() < 32;
+    }
+
+    private static Kernel record(Kernel kernel, boolean samples, Supplier<String> fresh) {
         var stateful = kernel.graph();
         var captured = stateful.graph();
         var graph = captured.graph();
@@ -156,7 +172,6 @@ final class RecordedLoopMasks {
                 var port = new Port(fresh.get(), new ValueType.Tensor(descriptor));
                 ports.add(port);
                 values.add(value);
-                observations.add(port);
                 cursors.add(node.outputs().getLast());
             } else if (node.inputs().stream().anyMatch(cursors::contains)
                     || primitive.operation() instanceof StructuredOperation.Dropout) return null;
@@ -242,6 +257,8 @@ final class RecordedLoopMasks {
                 // Recording inserts a predicate binding just before the modified conditional.
                 var modified = (If) unannotated(observed.steps().get(cursor++));
                 steps.add(replace(step, retain(branch, modified, next, live, steps)));
+            } else if (unannotated(step) instanceof Scan scan) {
+                steps.add(replace(step, RecordedScanMasks.retain(scan, (Scan) unannotated(next), live)));
             } else {
                 steps.add(replace(step, retain((Kernel) unannotated(step), (Kernel) unannotated(next), live)));
             }
@@ -370,14 +387,14 @@ final class RecordedLoopMasks {
         var inputs = new LinkedHashMap<String, Port>();
         objective.inputs().forEach(port -> inputs.put(port.name(), port));
         var steps = new ArrayList<Step>(objective.steps().size());
-        var replayed = Collections.newSetFromMap(new IdentityHashMap<Kernel, Boolean>());
-        var scanInputs = new IdentityHashMap<Scan, Integer>();
+        var replay = new PackedReplaySlice.Replay(Collections.newSetFromMap(new IdentityHashMap<Kernel, Boolean>()),
+                new IdentityHashMap<>());
         for (var step : objective.steps()) {
             if (StructuredOps.hasRandomUpdates(step)) {
                 switch (unannotated(step)) {
                     case Loop loop -> {
                         var prelude = new ArrayList<Step>();
-                        var frozen = freeze(loop, inputs, prelude, replayed, fresh);
+                        var frozen = freeze(loop, inputs, prelude, replay, fresh);
                         if (frozen != null) {
                             steps.addAll(prelude);
                             steps.add(frozen);
@@ -385,9 +402,8 @@ final class RecordedLoopMasks {
                         }
                     }
                     case Scan scan -> {
-                        var frozen = RecordedScanMasks.freeze(scan, inputs, replayed, fresh);
+                        var frozen = RecordedScanMasks.freeze(scan, inputs, replay, fresh);
                         if (frozen != null) {
-                            scanInputs.put(frozen, scan.inputs().size());
                             steps.add(frozen);
                             continue;
                         }
@@ -399,8 +415,7 @@ final class RecordedLoopMasks {
             steps.add(step);
         }
         return inputs.size() == objective.inputs().size() ? null
-                : new Frozen(new Block(List.copyOf(inputs.values()), steps, objective.outputs()),
-                        new PackedReplaySlice.Replay(replayed, scanInputs));
+                : new Frozen(new Block(List.copyOf(inputs.values()), steps, objective.outputs()), replay);
     }
 
     private static final class Histories {
@@ -424,7 +439,8 @@ final class RecordedLoopMasks {
         }
     }
 
-    private static Loop freeze(Loop loop, Map<String, Port> inputs, List<Step> prelude, Set<Kernel> replayed, Supplier<String> names) {
+    private static Loop freeze(Loop loop, Map<String, Port> inputs, List<Step> prelude,
+                               PackedReplaySlice.Replay replay, Supplier<String> names) {
         var body = loop.body();
         var iteration = body.inputs().getFirst();
         var localNames = localNames(body);
@@ -432,14 +448,18 @@ final class RecordedLoopMasks {
         var histories = new Histories(localNames, prelude, fresh);
         int carry = loop.initial().size();
         var available = new HashMap<String, Port>();
-        for (int i = carry; i < loop.outputs().size(); i++)
-            available.merge(body.outputs().get(i + 1).name(), loop.outputs().get(i), RecordedLoopMasks::rankedHistory);
+        for (int i = carry; i < loop.outputs().size(); i++) {
+            var history = loop.outputs().get(i);
+            // An independent public coordinate cannot supply the private recurrence.
+            if (!inputs.containsKey(history.name()))
+                available.merge(body.outputs().get(i + 1).name(), history, RecordedLoopMasks::rankedHistory);
+        }
         var steps = new ArrayList<Step>(body.steps().size());
         // Nested arms can have local names matching the loop's iteration formal.
         var index = body.steps().stream().anyMatch(step -> unannotated(step) instanceof If && StructuredOps.hasRandomUpdates(step))
                 ? bind(iteration, steps, fresh) : iteration;
-        if (!freezeBody(body, available, replayed, steps, new Rows(1,
-                (history, _, at) -> gather(histories.read(history), index, at, fresh)))) return null;
+        if (!freezeBody(body, available, replay, steps, new Rows(1,
+                (history, _, at) -> gather(histories.read(history), index, at, fresh)), fresh)) return null;
         var consumed = histories.consumed;
         if (consumed.isEmpty()) return null;
         var history = loop.outputs().stream().filter(port -> consumed.contains(port.name())).findFirst().orElseThrow();
@@ -475,32 +495,33 @@ final class RecordedLoopMasks {
         }
     }
 
-    private static If freeze(If branch, Map<String, Port> available, Set<Kernel> replayed, List<Step> steps, Rows rows) {
+    private static If freeze(If branch, Map<String, Port> available, PackedReplaySlice.Replay replay,
+                             List<Step> steps, Rows rows, Supplier<String> fresh) {
         var predicate = available.get(branch.condition());
         if (predicate == null) return null;
         var selected = rows.read(predicate, PREDICATE.descriptor(), steps);
         if (selected == null) return null;
-        var yes = freezeArm(branch.whenTrue(), branch.outputs(), available, replayed, rows);
-        var no = freezeArm(branch.whenFalse(), branch.outputs(), available, replayed, rows);
+        var yes = freezeArm(branch.whenTrue(), branch.outputs(), available, replay, rows, fresh);
+        var no = freezeArm(branch.whenFalse(), branch.outputs(), available, replay, rows, fresh);
         if (yes == null || no == null) return null;
         // Other instructions in this iteration may still consume the branch's
         // original results, including the mask. Only stacked observations are cut.
         return new If(selected.name(), yes, no, branch.outputs());
     }
 
-    private static Block freezeArm(Block arm, List<Port> publications, Map<String, Port> available, Set<Kernel> replayed,
-                                   Rows rows) {
+    private static Block freezeArm(Block arm, List<Port> publications, Map<String, Port> available,
+                                   PackedReplaySlice.Replay replay, Rows rows, Supplier<String> fresh) {
         var observations = new HashMap<String, Port>();
         for (int i = 0; i < publications.size(); i++) {
             var history = available.get(publications.get(i).name());
             if (history != null) observations.merge(arm.outputs().get(i).name(), history, RecordedLoopMasks::rankedHistory);
         }
         var steps = new ArrayList<Step>(arm.steps().size());
-        return freezeBody(arm, observations, replayed, steps, rows) ? withOutputs(arm, steps, arm.outputs()) : null;
+        return freezeBody(arm, observations, replay, steps, rows, fresh) ? withOutputs(arm, steps, arm.outputs()) : null;
     }
 
-    static boolean freezeBody(Block body, Map<String, Port> available, Set<Kernel> replayed, List<Step> steps,
-                              Rows rows) {
+    static boolean freezeBody(Block body, Map<String, Port> available, PackedReplaySlice.Replay replay, List<Step> steps,
+                              Rows rows, Supplier<String> fresh) {
         var definitions = new HashMap<String, Integer>();
         for (int i = 0; i < body.steps().size(); i++)
             for (var port : body.steps().get(i).outputs()) definitions.put(port.name(), i);
@@ -511,15 +532,17 @@ final class RecordedLoopMasks {
                 steps.add(step);
                 continue;
             }
-            Step replay = switch (unannotated(step)) {
+            Step frozen = switch (unannotated(step)) {
                 // Observations are resolved at body exit, not at this branch's entry.
                 case If branch -> definitions.getOrDefault(branch.condition(), -1) < i
-                        ? freeze(branch, available, replayed, steps, rows) : null;
-                case Kernel kernel -> freeze(kernel, available, replayed, rows, steps);
+                        ? freeze(branch, available, replay, steps, rows, fresh) : null;
+                case Scan scan when rows.axes() == 1 && !scan.batched() && scan.lengths().isEmpty() ->
+                        RecordedScanMasks.freezeNested(scan, available, replay, rows, steps, fresh);
+                case Kernel kernel -> freeze(kernel, available, replay.kernels(), rows, steps);
                 default -> null;
             };
-            if (replay == null) return false;
-            steps.add(replay);
+            if (frozen == null) return false;
+            steps.add(frozen);
         }
         return true;
     }

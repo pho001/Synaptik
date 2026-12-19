@@ -1,10 +1,10 @@
 package io.github.pho001.synaptik.artifact;
 
 import io.github.pho001.synaptik.artifact.StructuredGraph.Block;
-import io.github.pho001.synaptik.artifact.StructuredGraph.Kernel;
 import io.github.pho001.synaptik.artifact.StructuredGraph.Port;
 import io.github.pho001.synaptik.artifact.StructuredGraph.Scan;
 import io.github.pho001.synaptik.artifact.StructuredGraph.Step;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -12,31 +12,51 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
+import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.exactRows;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.freezeBody;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.freshNames;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.localNames;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.recordBody;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.retainBody;
+import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.stackable;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.withinExpansionBudget;
 
 /** Fixed-shape residual streams in traversal order, with a separate prefix for each batch row. */
 final class RecordedScanMasks {
     private RecordedScanMasks() {}
 
-    static Scan record(Scan scan, Supplier<String> names) {
+    static Scan record(Scan scan, Function<String, ValueType> enclosing, Supplier<String> names) {
         var body = scan.body();
         if (!withinExpansionBudget(body)) return scan;
+        return record(scan, null, enclosing, freshNames(localNames(body), names));
+    }
+
+    static Scan recordNested(Scan scan, Function<String, ValueType> visible, Supplier<String> fresh) {
+        if (scan.batched() || scan.lengths().isPresent()) return null;
+        // The enclosing recurrence stacks these whole streams. Without a fixed
+        // inner extent, their shapes could differ at each enclosing iteration.
+        var time = fixedTime(scan, visible);
+        if (time == null) return null;
+        var observed = record(scan, time, visible, fresh);
+        return observed == scan ? null : observed;
+    }
+
+    private static Scan record(Scan scan, StaticDimension time, Function<String, ValueType> visible, Supplier<String> fresh) {
+        var body = scan.body();
         int axis = scan.batched() ? 1 : 0;
-        var fresh = freshNames(localNames(body), names);
-        var recorded = recordBody(body, true, scan.batched(), fresh);
+        var recorded = recordBody(body, true, scan.batched(), visible, fresh);
         if (recorded == null || recorded.outputs().size() == body.outputs().size()) return scan;
         var outputs = new ArrayList<>(scan.outputs());
         var axes = new ArrayList<>(scan.outputAxes());
         var reverse = new ArrayList<>(scan.reverseOutputs());
         for (var tape : recorded.outputs().subList(body.outputs().size(), recorded.outputs().size())) {
-            var history = StructuredOps.stackedHistoryType(tape.type());
+            if (!stackable(tape)) return scan;
+            var history = time == null ? StructuredOps.stackedHistoryType(tape.type())
+                    : ValueTypes.withShape(tape.type(), ValueTypes.insertAxis(ValueTypes.shape(tape.type()), 0, time));
             if (scan.batched()) {
                 if (((ValueType.Tensor) history).descriptor().shape().rank() >= 32) return scan;
                 history = StructuredOps.stackedHistoryType(history);
@@ -46,6 +66,27 @@ final class RecordedScanMasks {
             reverse.add(false);
         }
         return withPublications(scan, recorded, outputs, axes, reverse);
+    }
+
+    private static StaticDimension fixedTime(Scan scan, Function<String, ValueType> visible) {
+        int carry = scan.carried();
+        for (int i = carry; i < scan.inputs().size(); i++) {
+            var time = fixedExtent(visible.apply(scan.inputs().get(i)), scan.inputAxes().get(i - carry));
+            if (time != null) return time;
+        }
+        // A pre-existing typed output can establish the time extent even if the
+        // input is a lexical capture outside the block being observed.
+        for (int i = carry; i < scan.outputs().size(); i++) {
+            var time = fixedExtent(scan.outputs().get(i).type(), scan.outputAxes().get(i - carry));
+            if (time != null) return time;
+        }
+        return null;
+    }
+
+    private static StaticDimension fixedExtent(ValueType type, int axis) {
+        if (type == null) return null;
+        var shape = ValueTypes.shape(type);
+        return shape.isRanked() && shape.dimension(shape.normalizeAxis(axis)) instanceof StaticDimension extent ? extent : null;
     }
 
     static Scan retain(Scan original, Scan observed, Set<String> names) {
@@ -68,25 +109,43 @@ final class RecordedScanMasks {
         return withPublications(original, retainBody(original.body(), body, emissions), outputs, axes, reverse);
     }
 
-    static Scan freeze(Scan scan, Map<String, Port> inputs, Set<Kernel> replayed, Supplier<String> names) {
+    static Scan freeze(Scan scan, Map<String, Port> inputs, PackedReplaySlice.Replay replay, Supplier<String> names) {
+        // An independent public coordinate cannot supply the private recurrence.
+        return freeze(scan, replay, history -> !inputs.containsKey(history.name()), history -> {
+            inputs.put(history.name(), history);
+            return history;
+        }, true, names);
+    }
+
+    static Scan freezeNested(Scan scan, Map<String, Port> enclosing, PackedReplaySlice.Replay replay,
+                             RecordedLoopMasks.Rows parent, List<Step> parentSteps, Supplier<String> names) {
+        return freeze(scan, replay, history -> {
+            var stacked = enclosing.get(history.name());
+            return stacked != null && stackable(history)
+                    && exactRows(stacked, ((ValueType.Tensor) history.type()).descriptor(), parent.axes());
+        }, history -> parent.read(enclosing.get(history.name()), ((ValueType.Tensor) history.type()).descriptor(), parentSteps),
+                false, names);
+    }
+
+    private static Scan freeze(Scan scan, PackedReplaySlice.Replay replay, Predicate<Port> isSaved, Function<Port, Port> saved,
+                               boolean cutPublications, Supplier<String> names) {
         var body = scan.body();
         int carry = scan.carried();
         int axis = scan.batched() ? 1 : 0;
         var available = new HashMap<String, Port>();
         for (int i = carry; i < scan.outputs().size(); i++) {
+            // A saved stream already follows execution order; an original history with
+            // a different axis or direction cannot be substituted without a layout transform.
             var port = scan.outputs().get(i);
-            // An independent public coordinate cannot supply the private recurrence.
-            // Other saved streams must already follow the execution layout.
-            if (!inputs.containsKey(port.name()) && !scan.reverseOutputs().get(i - carry)
-                    && streamsInOrder(port, scan.outputAxes().get(i - carry), axis))
+            if (!scan.reverseOutputs().get(i - carry) && streamsInOrder(port, scan.outputAxes().get(i - carry), axis) && isSaved.test(port))
                 available.merge(body.outputs().get(i).name(), port, RecordedLoopMasks::rankedHistory);
         }
         var fresh = freshNames(localNames(body), names);
         var rows = new LinkedHashMap<Port, Port>();
         var steps = new ArrayList<Step>(body.steps().size());
-        if (!freezeBody(body, available, replayed, steps, new RecordedLoopMasks.Rows(axis + 1, (history, descriptor, _) ->
-                RecordedLoopMasks.exactRows(history, descriptor, axis + 1)
-                        ? rows.computeIfAbsent(history, _ -> new Port(fresh.get(), new ValueType.Tensor(descriptor))) : null)))
+        if (!freezeBody(body, available, replay, steps, new RecordedLoopMasks.Rows(axis + 1, (history, descriptor, _) ->
+                exactRows(history, descriptor, axis + 1)
+                        ? rows.computeIfAbsent(history, _ -> new Port(fresh.get(), new ValueType.Tensor(descriptor))) : null), fresh))
             return null;
         if (rows.isEmpty()) return null;
         var operands = new ArrayList<>(scan.inputs());
@@ -94,8 +153,8 @@ final class RecordedScanMasks {
         var inputAxes = new ArrayList<>(scan.inputAxes());
         var reverseInputs = new ArrayList<>(scan.reverseInputs());
         for (var entry : rows.entrySet()) {
-            var history = entry.getKey();
-            inputs.put(history.name(), history);
+            var history = saved.apply(entry.getKey());
+            if (history == null) return null;
             operands.add(history.name());
             formals.add(entry.getValue());
             // The forward wrote each valid prefix in execution order, regardless of
@@ -109,7 +168,9 @@ final class RecordedScanMasks {
         var reverse = new ArrayList<Boolean>();
         for (int i = 0; i < scan.outputs().size(); i++) {
             var port = scan.outputs().get(i);
-            if (rows.containsKey(port)) continue;
+            // Only a root input replaces the original publication. A nested
+            // tape row has a fresh name and does not stand in for local users.
+            if (cutPublications && rows.containsKey(port)) continue;
             outputs.add(port);
             emissions.add(body.outputs().get(i));
             if (i >= carry) {
@@ -117,8 +178,10 @@ final class RecordedScanMasks {
                 reverse.add(scan.reverseOutputs().get(i - carry));
             }
         }
-        return new Scan(scan.lengths(), scan.batched(), operands, inputAxes, reverseInputs, axes, reverse,
+        var frozen = new Scan(scan.lengths(), scan.batched(), operands, inputAxes, reverseInputs, axes, reverse,
                 new Block(formals, steps, emissions, body.description(), body.quantization()), outputs);
+        replay.scanInputs().put(frozen, scan.inputs().size());
+        return frozen;
     }
 
     private static boolean streamsInOrder(Port history, int axis, int timeAxis) {

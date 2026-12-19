@@ -1296,6 +1296,119 @@ class StructuredOpsExecutionTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void nestedScanKeepsLocallyUsedMasksWhenObservingTheirHistory(boolean publishesMask) {
+        var data = new Port("data", type(DataType.FLOAT32, Shape.of(2)));
+        var limit = new Port("steps", INDEX);
+        var iteration = new Port("iteration", INDEX);
+        var active = new Port("active", BOOL);
+        var carry = new Port("carry", FLOAT);
+        var row = new Port("row", FLOAT);
+        var rng = new StateEntry("stream", StateRole.RNG, INDEX.descriptor().withShape(Shape.of(2)));
+        var schema = new StateSchema(List.of(rng));
+        var draw = recordedScalarDropout(row, rng);
+        var add = StructuredOps.kernel(List.of(carry, draw.outputs().getFirst()), List.of("next"),
+                args -> List.of(args.getFirst().add(args.getLast())));
+        var scan = StructuredOps.scan(Optional.empty(), false, List.of(carry, data), List.of(0), List.of(false),
+                List.of(0), List.of(false), new Block(List.of(carry, row), List.of(draw, add),
+                        List.of(add.outputs().getFirst(), draw.outputs().getLast())), List.of("partial", "mask"));
+        var mask = scan.outputs().getLast();
+        var total = StructuredOps.kernel(List.of(scan.outputs().getFirst(), data, mask), List.of("total"),
+                args -> List.of(args.getFirst().add(args.get(1).mul(args.getLast().cast(DataType.FLOAT32)).sum()
+                        .mul(ScalarValue.float32(3)))));
+        var emissions = new java.util.ArrayList<>(List.of(active, total.outputs().getFirst()));
+        // In one case a user history has the same name as the inner, locally used result;
+        // in the other the public inner result is not saved by the outer loop at all.
+        if (publishesMask) emissions.add(mask);
+        var zero = StructuredOps.kernel(List.of(), List.of("zero"), _ -> List.of(Tensor.scalar(ScalarValue.float32(0))));
+        var loop = StructuredOps.loop(Optional.of(limit), Optional.empty(), zero.outputs(),
+                new Block(List.of(iteration, active, carry), List.of(scan, total), emissions),
+                publishesMask ? List.of("result", "mask") : List.of("result"));
+        var index = new AtomicInteger();
+        java.util.function.Supplier<String> fresh = () -> "nested_tape_" + index.getAndIncrement();
+        var inputs = new java.util.ArrayList<>(List.of(data, limit));
+        var tape = StructuredAdjoints.recordLoopMasks(loop, fresh);
+        var steps = new java.util.ArrayList<StructuredGraph.Step>(List.of(zero, tape.forward()));
+        var result = loop.outputs().getFirst();
+        var outputs = new java.util.ArrayList<Port>();
+        var actuals = new java.util.ArrayList<>(List.of(HostValue.floats(Shape.of(2), 3, 5), HostValue.longs(SCALAR, 1)));
+        if (publishesMask) {
+            var coordinate = new Port("mask", type(DataType.BOOL, Shape.of(1, 2)));
+            inputs.add(coordinate);
+            // The supplied mask is deliberately the opposite of the executed
+            // mask. Only this extra, outer use must see the supplied value.
+            actuals.add(HostValue.copyOf(((ValueType.Tensor) coordinate.type()).descriptor(), new byte[]{0, 1}));
+            var adjusted = StructuredOps.kernel(List.of(result, data, coordinate), List.of("adjusted"),
+                    args -> List.of(args.getFirst().add(args.get(1).mul(args.getLast().cast(DataType.FLOAT32)).sum())));
+            steps.add(adjusted);
+            result = adjusted.outputs().getFirst();
+        }
+        var gradient = StructuredAdjoints.jacobianFromLoopMasks(
+                new Block(inputs, steps, List.of(result)), List.of(0), List.of("dx"), fresh).orElseThrow();
+        var observed = tape.retaining(gradient.inputs().stream().map(Port::name).collect(java.util.stream.Collectors.toSet()));
+        outputs.add(result);
+        if (publishesMask) {
+            // Keep both the forward publication and the independent coordinate
+            // in the executable artifact under separate top-level names.
+            var publications = new java.util.ArrayList<>(observed.outputs());
+            var actualMask = new Port("actual_mask", publications.get(1).type());
+            publications.set(1, actualMask);
+            observed = new StructuredGraph.Loop(observed.tripCount(), observed.condition(), observed.initial(), observed.body(), publications);
+            outputs.add(actualMask);
+        }
+        steps.set(1, observed);
+        steps.addAll(gradient.steps());
+        outputs.add(gradient.outputs().getFirst());
+        var artifact = new ModelArtifact(ModelProgram.structured(new StructuredGraph(new Block(inputs, steps, outputs), schema)),
+                StateSnapshot.of(schema, Map.of(rng.name(), HostValue.longs(Shape.of(2), 19, 0).toByteArray())));
+        for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(artifact).compileInference()) {
+            var values = session.run(actuals);
+            assertArrayEquals(new float[]{publishesMask ? 20 : 15}, values.getFirst().toFloatArray(), backend);
+            if (publishesMask) assertArrayEquals(new byte[]{1, 0}, values.get(1).toByteArray(), backend);
+            assertArrayEquals(new float[]{5, publishesMask ? 1 : 0}, values.getLast().toFloatArray(), backend);
+            assertArrayEquals(new long[]{19, 2}, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED), backend);
+        }
+    }
+
+    @Test void nestedCarryOnlyScanDoesNotUseTheExtentOfAShadowedStream() {
+        var dynamic = type(DataType.FLOAT32, Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty())));
+        var data = new Port("data", dynamic);
+        var limit = new Port("steps", INDEX);
+        var carry = new Port("sum", FLOAT);
+        var active = new Port("active", BOOL);
+        var row = new Port("row", FLOAT);
+        var rng = new StateEntry("stream_rng", StateRole.RNG, INDEX.descriptor().withShape(Shape.of(2)));
+        var draw = recordedScalarDropout(row, rng);
+        var add = StructuredOps.kernel(List.of(carry, draw.outputs().getFirst()), List.of("next"),
+                args -> List.of(args.getFirst().add(args.getLast())));
+        var local = StructuredOps.kernel(List.of(data), List.of("stream"), args -> List.of(args.getFirst()));
+        var scan = StructuredOps.scan(Optional.empty(), false, List.of(carry, local.outputs().getFirst()),
+                List.of(0), List.of(false), List.of(), List.of(),
+                new Block(List.of(carry, row), List.of(draw, add), add.outputs()), List.of("result"));
+        var loop = StructuredOps.loop(Optional.of(limit), Optional.empty(), List.of(new Port("initial", FLOAT)),
+                new Block(List.of(new Port("iteration", INDEX), active, carry), List.of(local, scan),
+                        List.of(active, scan.outputs().getFirst())), List.of("total"));
+        var fixed = type(DataType.FLOAT32, Shape.of(2));
+        var index = new AtomicInteger();
+        var tape = StructuredAdjoints.recordLoopMasks(loop, name -> name.equals("stream") ? fixed : null,
+                () -> "shadow_tape_" + index.getAndIncrement());
+        assertSame(loop, tape.forward(), "the local stream has no fixed time extent");
+    }
+
+    private static Kernel recordedScalarDropout(Port row, StateEntry rng) {
+        var schema = new StateSchema(List.of(rng));
+        var input = Tensor.input(FLOAT.descriptor());
+        var cursor = Tensor.input(rng.descriptor());
+        var dropout = RandomOps.dropoutWithMode(input, Tensor.scalar(ScalarValue.float32(.5f)),
+                Tensor.scalar(ScalarValue.bool(true)), GraphRngState.fromTensor(cursor), Optional.of(19L));
+        return new Kernel(List.of(row.name()), List.of(new Port("kept", FLOAT), new Port("keep", BOOL)),
+                StateCapture.capture(CaptureRequest.forward(List.of(dropout.output(), dropout.mask())).withInputs(List.of(input, cursor)),
+                        schema, Map.of(rng.name(), cursor), Map.of(rng.name(), dropout.nextState().tensor())),
+                Map.of(), Map.of(rng.name(), rng.name()));
+    }
+
     @Test void recordedConditionalLoopAdjointUsesTheExecutedPrefix() {
         var input = new Port("input", FLOAT);
         var limit = new Port("limit", INDEX);
