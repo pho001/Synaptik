@@ -437,11 +437,12 @@ public final class StructuredAdjoints {
      */
     public static Optional<Block> jacobianAt(Block objective, List<Port> point, List<Integer> targets,
                                              List<String> results, Supplier<String> temporary) {
-        return jacobianAt(objective, point, targets, results, objective.inputs().size(), Set.of(), temporary);
+        return jacobianAt(objective, point, targets, results, objective.inputs().size(), PackedReplaySlice.Replay.NONE, temporary);
     }
 
     private static Optional<Block> jacobianAt(Block objective, List<Port> point, List<Integer> targets,
-                                              List<String> results, int userInputs, Set<Kernel> replayed, Supplier<String> temporary) {
+                                              List<String> results, int userInputs, PackedReplaySlice.Replay replay,
+                                              Supplier<String> temporary) {
         if (!floatingResult(objective)) return Optional.empty();
         if (point.size() != objective.inputs().size())
             throw new IllegalArgumentException("Jacobian needs one evaluation port per formal");
@@ -465,8 +466,9 @@ public final class StructuredAdjoints {
             if (!names.add(name)) throw new IllegalArgumentException("Duplicate Jacobian temporary name: " + name);
             return name;
         };
-        var program = PackedReplaySlice.gradient(objective, userInputs, replayed, fresh).orElse(null);
-        if (program == null || !replayed.isEmpty() && program.steps().stream().anyMatch(StructuredAdjoints::containsDraw))
+        var program = PackedReplaySlice.gradient(objective, userInputs, replay, fresh).orElse(null);
+        if (program == null || replay != PackedReplaySlice.Replay.NONE
+                && program.steps().stream().anyMatch(StructuredAdjoints::containsDraw))
             return Optional.empty();
         // Only same-point callers append fixed tape inputs, so no rebinding is lost.
         if (program.inputs().size() != point.size()) {
@@ -518,8 +520,43 @@ public final class StructuredAdjoints {
     }
 
     /**
+     * Plans private Boolean mask streams for an unbatched scan with supported dropout.
+     * @param scan forward scan to observe
+     * @param temporary supplies fresh names in the enclosing scope
+     * @return the candidate observations, with stable names for repeated derivative requests
+     */
+    public static ScanMasks recordScanMasks(Scan scan, Supplier<String> temporary) {
+        return new ScanMasks(scan, RecordedScanMasks.record(scan, temporary));
+    }
+
+    /** Candidate observations of an unbatched scan, in actual traversal order. */
+    public static final class ScanMasks {
+        private final Scan original;
+        private final Scan observed;
+
+        private ScanMasks(Scan original, Scan observed) {
+            this.original = original;
+            this.observed = observed;
+        }
+
+        /** @return the original scan plus all candidate mask histories */
+        public Scan forward() {
+            return observed;
+        }
+
+        /**
+         * Preserves all original results and publishes only the requested mask streams.
+         * @param names requested history names from {@link #forward()}
+         * @return the scan to publish at the forward site
+         */
+        public Scan retaining(Set<String> names) {
+            return RecordedScanMasks.retain(original, observed, names);
+        }
+    }
+
+    /**
      * Builds a same-point Jacobian using dropout masks already published by the executed
-     * loops. The fragment reads their stacked Boolean histories in the enclosing scope.
+     * loops or unbatched scans. The fragment reads their stacked Boolean histories in the enclosing scope.
      * It never reads or advances the private stream. Unsupported effects or unavailable
      * observations produce an empty result.
      */
@@ -527,7 +564,7 @@ public final class StructuredAdjoints {
                                                         List<String> results, Supplier<String> temporary) {
         var frozen = RecordedLoopMasks.freeze(objective, temporary);
         return frozen == null ? Optional.empty() : jacobianAt(frozen.block(), frozen.block().inputs(), targets, results,
-                objective.inputs().size(), frozen.replayed(), temporary);
+                objective.inputs().size(), frozen.replay(), temporary);
     }
 
     /**

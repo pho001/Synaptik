@@ -66,6 +66,8 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -1150,6 +1152,87 @@ class StructuredOpsExecutionTest {
                 assertTrue(((MapValue) session.runValues(List.of(empty, coefficients, scalar(2))).getLast()).entries().isEmpty());
                 assertThrows(IllegalArgumentException.class, () -> session.runValues(List.of(invalid, coefficients, scalar(2))));
             }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void recordedScanRetainsOnlyTheMaskUsedByItsAdjoint(boolean publicMasks) {
+        var input = new Port("input", type(DataType.FLOAT32, Shape.ofDimensions(
+                new StaticDimension(2), DimensionExpressions.unknown(0, Optional.empty()))));
+        var mode = new Port("mode", BOOL);
+        var probability = new Port("probability", FLOAT);
+        var row = new Port("row", type(DataType.FLOAT32, Shape.of(2)));
+        var stream = new StateEntry("stream", StateRole.RNG, new TensorDescriptor(DataType.INT64, Shape.of(2)));
+        var schema = new StateSchema(List.of(stream));
+        var x = Tensor.input(((ValueType.Tensor) row.type()).descriptor());
+        var training = Tensor.input(BOOL.descriptor());
+        var state = Tensor.input(stream.descriptor());
+        var ratio = Tensor.input(FLOAT.descriptor());
+        var ignored = RandomOps.dropoutWithMode(Tensor.concat(0, x, x), ratio, training,
+                GraphRngState.fromTensor(state), Optional.empty());
+        var draw = RandomOps.dropoutWithMode(x, ratio, training, ignored.nextState(), Optional.empty());
+        var drawn = new Port("drawn", row.type());
+        var wide = new Port("wide_drawn", type(DataType.FLOAT32, Shape.of(4)));
+        var kernelPorts = publicMasks ? List.of(drawn, wide, new Port("wide", type(DataType.BOOL, Shape.of(4))),
+                new Port("mask", type(DataType.BOOL, Shape.of(2)))) : List.of(drawn, wide);
+        var kernelValues = publicMasks ? List.of(draw.output(), ignored.output(), ignored.mask(), draw.mask())
+                : List.of(draw.output(), ignored.output());
+        var kernel = new Kernel(List.of(row.name(), mode.name(), probability.name()), kernelPorts,
+                StateCapture.capture(CaptureRequest.forward(kernelValues).withInputs(List.of(x, training, ratio, state)),
+                        schema, Map.of(stream.name(), state), Map.of(stream.name(), draw.nextState().tensor())),
+                Map.of(), Map.of(stream.name(), stream.name()));
+        var relu = StructuredOps.kernel(List.of(drawn, wide), List.of("narrow_relu", "wide_relu"),
+                args -> List.of(args.getFirst().relu(), args.getLast().relu()));
+        var emissions = new java.util.ArrayList<>(relu.outputs());
+        if (publicMasks) emissions.addAll(kernelPorts.subList(2, 4));
+        var scan = StructuredOps.scan(Optional.empty(), false, List.of(input), List.of(1), List.of(true),
+                publicMasks ? List.of(1, 1, -2, -2) : List.of(1, 1),
+                publicMasks ? List.of(true, true, false, false) : List.of(true, true),
+                new Block(List.of(row), List.of(kernel, relu), emissions),
+                publicMasks ? List.of("value", "unused_values", "wide_rows", "kept") : List.of("value", "unused_values"));
+        var names = new AtomicInteger();
+        java.util.function.Supplier<String> fresh = () -> "scan_mask_" + names.getAndIncrement();
+        var tape = StructuredAdjoints.recordScanMasks(scan, fresh);
+        var sum = StructuredOps.kernel(List.of(scan.outputs().getFirst()), List.of("sum"), args -> List.of(args.getFirst().sum()));
+        var inputs = List.of(input, mode, probability);
+        var objective = new Block(inputs, List.of(publicMasks ? scan : tape.forward(), sum), sum.outputs());
+        var gradient = StructuredAdjoints.jacobianFromLoopMasks(objective, List.of(0, 2), List.of("dx", "dr"), fresh).orElseThrow();
+        var observed = publicMasks ? scan : tape.retaining(
+                gradient.inputs().stream().map(Port::name).collect(java.util.stream.Collectors.toSet()));
+        if (publicMasks) {
+            assertTrue(gradient.inputs().contains(scan.outputs().getLast()), "negative axis already gives traversal order");
+            assertFalse(gradient.inputs().contains(scan.outputs().get(2)), "the wide mask is not needed");
+        } else assertEquals(3, observed.outputs().size(), "only the live mask should cross the forward boundary");
+        var retained = (Kernel) observed.body().steps().getFirst();
+        assertEquals(type(DataType.BOOL, Shape.of(2)), retained.outputs().getLast().type());
+        var steps = new java.util.ArrayList<StructuredGraph.Step>(List.of(observed, sum));
+        steps.addAll(gradient.steps());
+        var artifact = new ModelArtifact(ModelProgram.structured(new StructuredGraph(
+                new Block(inputs, steps, List.of(observed.outputs().getFirst(), gradient.outputs().getFirst(), gradient.outputs().getLast())), schema)),
+                StateSnapshot.of(schema, Map.of(stream.name(), HostValue.longs(Shape.of(2), 19, 0).toByteArray())));
+        var data = HostValue.floats(Shape.of(2, 2), 2, 3, 5, 7);
+        var enabled = HostValue.copyOf(BOOL.descriptor(), new byte[]{1});
+        var disabled = HostValue.copyOf(BOOL.descriptor(), new byte[]{0});
+        var half = scalar(.5f);
+        for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(artifact).compileInference()) {
+            var sampled = session.run(List.of(data, enabled, half));
+            var primal = sampled.getFirst().toFloatArray();
+            var derivative = sampled.get(1).toFloatArray();
+            assertArrayEquals(new float[]{0f}, sampled.getLast().toFloatArray(), backend);
+            var original = data.toFloatArray();
+            for (int i = 0; i < original.length; i++) {
+                assertTrue(primal[i] == 0 || primal[i] == 2 * original[i], backend);
+                assertEquals(primal[i] == 0 ? 0f : 2f, derivative[i], backend);
+            }
+            var plain = session.run(List.of(data, disabled, half));
+            assertArrayEquals(original, plain.getFirst().toFloatArray(), backend);
+            assertArrayEquals(new float[]{1, 1, 1, 1}, plain.get(1).toFloatArray(), backend);
+            var empty = session.run(List.of(HostValue.floats(Shape.of(2, 0)), enabled, half));
+            assertEquals(Shape.of(2, 0), empty.getFirst().descriptor().shape());
+            assertEquals(Shape.of(2, 0), empty.get(1).descriptor().shape());
+            assertArrayEquals(new long[]{19, 12}, session.snapshot().data(stream.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED), backend);
         }
     }
 

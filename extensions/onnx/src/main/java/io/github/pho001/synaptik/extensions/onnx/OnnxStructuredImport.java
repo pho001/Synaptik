@@ -59,6 +59,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static io.github.pho001.synaptik.extensions.onnx.Onnx.require;
 
@@ -425,12 +426,28 @@ final class OnnxStructuredImport {
 
     private record DenseCapture(Region scope, Map<String, Tensor> expressions, boolean unpinned) {}
 
-    private record LoopObservation(Step original, Loop loop, StructuredAdjoints.LoopMasks masks, Step published) {
-        static Loop loopOf(Step step) {
-            return (step instanceof Annotated annotated ? annotated.operation() : step) instanceof Loop loop ? loop : null;
+    private record MaskPlan(Step forward, Function<Set<String>, ? extends Step> retain) {
+        static MaskPlan record(Step step, Supplier<String> names) {
+            return switch (MaskObservation.operation(step)) {
+                case Loop loop -> {
+                    var masks = StructuredAdjoints.recordLoopMasks(loop, names);
+                    yield new MaskPlan(masks.forward(), masks::retaining);
+                }
+                case Scan scan -> {
+                    var masks = StructuredAdjoints.recordScanMasks(scan, names);
+                    yield new MaskPlan(masks.forward(), masks::retaining);
+                }
+                default -> throw new AssertionError(step);
+            };
+        }
+    }
+
+    private record MaskObservation(Step original, MaskPlan masks, Step published) {
+        static Step operation(Step step) {
+            return step instanceof Annotated annotated ? annotated.operation() : step;
         }
 
-        Step atSite(Loop replacement) {
+        Step atSite(Step replacement) {
             return original instanceof Annotated annotated
                     ? new Annotated(replacement, annotated.descriptions(), annotated.ports()) : replacement;
         }
@@ -457,7 +474,7 @@ final class OnnxStructuredImport {
         final Set<NodeProto> gradientBoundaries = Collections.newSetFromMap(new IdentityHashMap<>());
         final Set<NodeProto> gradientCone = Collections.newSetFromMap(new IdentityHashMap<>());
         final Set<NodeProto> controlTargets = Collections.newSetFromMap(new IdentityHashMap<>());
-        final Map<Step, LoopObservation> observedLoops = new IdentityHashMap<>();
+        final Map<Step, MaskObservation> observedRegions = new IdentityHashMap<>();
         final Map<NodeProto, List<String>> controlTapes = new IdentityHashMap<>();
         final GraphProto graph;
         final List<Port> inputs = new ArrayList<>();
@@ -876,7 +893,7 @@ final class OnnxStructuredImport {
             if (!values.containsKey(name)) {
                 var snapshot = StructuredOps.randomState(rng, name);
                 // Read the staged value before the effect, not when evaluating Gradient.
-                var observed = observedLoops.get(primal);
+                var observed = observedRegions.get(primal);
                 steps.add(steps.indexOf(observed == null ? primal : observed.published()), snapshot);
                 values.put(name, snapshot.outputs().getFirst().type());
             }
@@ -1576,7 +1593,7 @@ final class OnnxStructuredImport {
             if (pureTypedJacobian(forward, target, cuts, actuals, targets, publications)) return true;
             if (firstEffect == null || cutsRandomResult) return false;
             if (changed.isEmpty() && owner == region) {
-                if (publishLoopMaskJacobian(forward, target, cuts, targets, publications)) return true;
+                if (publishMaskJacobian(forward, target, cuts, targets, publications)) return true;
                 if (hasPackedMapReplay(target.name())) return false;
             }
             var observed = new ArrayList<Port>();
@@ -1843,37 +1860,37 @@ final class OnnxStructuredImport {
                     block, actuals, targets, results, region::freshGradientValue)), region, null, null);
         }
 
-        private boolean publishLoopMaskJacobian(List<Step> forward, Port target, List<Port> cuts,
-                                                List<Integer> targets, List<String> results) {
+        private boolean publishMaskJacobian(List<Step> forward, Port target, List<Port> cuts,
+                                            List<Integer> targets, List<String> results) {
             var pending = new ArrayDeque<String>();
             var visited = Collections.newSetFromMap(new IdentityHashMap<NodeProto, Boolean>());
-            var candidates = new IdentityHashMap<Step, LoopObservation>();
-            for (var previous : region.observedLoops.values()) candidates.put(previous.published(), previous);
+            var candidates = new IdentityHashMap<Step, MaskObservation>();
+            for (var previous : region.observedRegions.values()) candidates.put(previous.published(), previous);
             pending.add(target.name());
             while (!pending.isEmpty()) {
                 var name = pending.removeLast();
                 if (isCut(name)) continue;
                 var producer = region.producers.get(name);
                 if (producer == null || !visited.add(producer)) continue;
-                if (region.controlTargets.contains(producer)) {
-                    var site = region.controlStages.get(producer);
-                    var loop = LoopObservation.loopOf(site);
-                    if (loop != null && !region.observedLoops.containsKey(site))
-                        candidates.put(site, new LoopObservation(site, loop, null, site));
-                }
+                var site = region.controlStages.get(producer);
+                var operation = MaskObservation.operation(site);
+                if ((operation instanceof Loop && region.controlTargets.contains(producer)
+                        || operation instanceof Scan && region.deferredEffects.containsKey(producer))
+                        && !region.observedRegions.containsKey(site))
+                    candidates.put(site, new MaskObservation(site, null, site));
                 pending.addAll(references(producer));
             }
             List<Step> observed = forward;
-            var additions = new LinkedHashMap<Integer, LoopObservation>();
+            var additions = new LinkedHashMap<Integer, MaskObservation>();
             for (int i = 0; i < forward.size(); i++) {
-                var loop = candidates.get(forward.get(i));
-                if (loop == null) continue;
-                var masks = loop.masks() == null
-                        ? StructuredAdjoints.recordLoopMasks(loop.loop(), region::freshGradientValue) : loop.masks();
-                if (masks.forward() == LoopObservation.loopOf(loop.published())) continue;
+                var candidate = candidates.get(forward.get(i));
+                if (candidate == null) continue;
+                var masks = candidate.masks() == null
+                        ? MaskPlan.record(candidate.original(), region::freshGradientValue) : candidate.masks();
+                if (masks.forward() == MaskObservation.operation(candidate.published())) continue;
                 if (observed == forward) observed = new ArrayList<>(forward);
-                observed.set(i, loop.atSite(masks.forward()));
-                additions.put(i, new LoopObservation(loop.original(), loop.loop(), masks, loop.published()));
+                observed.set(i, candidate.atSite(masks.forward()));
+                additions.put(i, new MaskObservation(candidate.original(), masks, candidate.published()));
             }
             var adjoint = StructuredAdjoints.jacobianFromLoopMasks(new Block(cuts, observed, List.of(target)),
                     targets, results, region::freshGradientValue);
@@ -1883,13 +1900,13 @@ final class OnnxStructuredImport {
             if (!additions.isEmpty()) {
                 var used = new HashSet<String>();
                 for (var input : adjoint.orElseThrow().inputs()) used.add(input.name());
-                additions.forEach((i, loop) -> {
-                    int originals = loop.original().outputs().size();
-                    var published = loop.published().outputs();
+                additions.forEach((i, candidate) -> {
+                    int originals = candidate.original().outputs().size();
+                    var published = candidate.published().outputs();
                     for (var port : published.subList(originals, published.size())) used.add(port.name());
-                    var retained = loop.atSite(loop.masks().retaining(used));
+                    var retained = candidate.atSite(candidate.masks().retain().apply(used));
                     if (retained.outputs().size() == published.size()) return;
-                    region.observedLoops.put(loop.original(), new LoopObservation(loop.original(), loop.loop(), loop.masks(), retained));
+                    region.observedRegions.put(candidate.original(), new MaskObservation(candidate.original(), candidate.masks(), retained));
                     region.steps.set(i, retained);
                     for (var port : retained.outputs().subList(originals, retained.outputs().size()))
                         region.values.put(port.name(), port.type());

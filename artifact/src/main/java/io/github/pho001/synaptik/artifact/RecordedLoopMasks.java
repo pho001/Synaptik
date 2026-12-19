@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.artifact.StructuredGraph.If;
 import io.github.pho001.synaptik.artifact.StructuredGraph.Kernel;
 import io.github.pho001.synaptik.artifact.StructuredGraph.Loop;
 import io.github.pho001.synaptik.artifact.StructuredGraph.Port;
+import io.github.pho001.synaptik.artifact.StructuredGraph.Scan;
 import io.github.pho001.synaptik.artifact.StructuredGraph.Step;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
@@ -20,8 +21,11 @@ import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.TensorProducer;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
+import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.ops.RandomOps;
@@ -39,6 +43,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
 /** A pure same-point loop replay with the masks produced by the actual forward iteration. */
@@ -119,7 +124,7 @@ final class RecordedLoopMasks {
         return new Branch(steps, masks);
     }
 
-    private static Kernel record(Kernel kernel, List<Port> masks, Supplier<String> fresh) {
+    static Kernel record(Kernel kernel, List<Port> masks, Supplier<String> fresh) {
         var stateful = kernel.graph();
         var captured = stateful.graph();
         var graph = captured.graph();
@@ -244,7 +249,7 @@ final class RecordedLoopMasks {
         return withOutputs(observed, steps, outputs);
     }
 
-    private static Kernel retain(Kernel original, Kernel observed, Set<String> live) {
+    static Kernel retain(Kernel original, Kernel observed, Set<String> live) {
         var masks = new ArrayList<Port>();
         var values = new ArrayList<ValueId>();
         for (int i = original.outputs().size(); i < observed.outputs().size(); i++) {
@@ -275,11 +280,11 @@ final class RecordedLoopMasks {
         return zero.outputs().getFirst();
     }
 
-    private static Block withOutputs(Block original, List<Step> steps, List<Port> outputs) {
+    static Block withOutputs(Block original, List<Step> steps, List<Port> outputs) {
         return new Block(original.inputs(), steps, outputs, original.description(), original.quantization());
     }
 
-    private static Set<String> localNames(Block body) {
+    static Set<String> localNames(Block body) {
         var used = new HashSet<String>();
         var pending = new ArrayList<Block>();
         var seen = Collections.newSetFromMap(new IdentityHashMap<Block, Boolean>());
@@ -302,7 +307,7 @@ final class RecordedLoopMasks {
         return used;
     }
 
-    private static Supplier<String> freshNames(Set<String> used, Supplier<String> names) {
+    static Supplier<String> freshNames(Set<String> used, Supplier<String> names) {
         return () -> {
             String name;
             do { name = names.get(); } while (!used.add(name));
@@ -310,28 +315,43 @@ final class RecordedLoopMasks {
         };
     }
 
-    record Frozen(Block block, Set<Kernel> replayed) {}
+    record Frozen(Block block, PackedReplaySlice.Replay replay) {}
 
     static Frozen freeze(Block objective, Supplier<String> fresh) {
         var inputs = new LinkedHashMap<String, Port>();
         objective.inputs().forEach(port -> inputs.put(port.name(), port));
         var steps = new ArrayList<Step>(objective.steps().size());
         var replayed = Collections.newSetFromMap(new IdentityHashMap<Kernel, Boolean>());
+        var scanInputs = new IdentityHashMap<Scan, Integer>();
         for (var step : objective.steps()) {
-            if (unannotated(step) instanceof Loop loop && StructuredOps.hasRandomUpdates(loop)) {
-                var prelude = new ArrayList<Step>();
-                var frozen = freeze(loop, inputs, prelude, replayed, fresh);
-                if (frozen != null) {
-                    steps.addAll(prelude);
-                    steps.add(frozen);
-                    continue;
+            if (StructuredOps.hasRandomUpdates(step)) {
+                switch (unannotated(step)) {
+                    case Loop loop -> {
+                        var prelude = new ArrayList<Step>();
+                        var frozen = freeze(loop, inputs, prelude, replayed, fresh);
+                        if (frozen != null) {
+                            steps.addAll(prelude);
+                            steps.add(frozen);
+                            continue;
+                        }
+                    }
+                    case Scan scan -> {
+                        var frozen = RecordedScanMasks.freeze(scan, inputs, replayed, fresh);
+                        if (frozen != null) {
+                            scanInputs.put(frozen, scan.inputs().size());
+                            steps.add(frozen);
+                            continue;
+                        }
+                    }
+                    default -> {}
                 }
             }
             // Unreplayed effects may disappear from the result cone. Never execute one in the adjoint.
             steps.add(step);
         }
         return inputs.size() == objective.inputs().size() ? null
-                : new Frozen(new Block(List.copyOf(inputs.values()), steps, objective.outputs()), replayed);
+                : new Frozen(new Block(List.copyOf(inputs.values()), steps, objective.outputs()),
+                        new PackedReplaySlice.Replay(replayed, scanInputs));
     }
 
     private static final class Histories {
@@ -450,13 +470,13 @@ final class RecordedLoopMasks {
         return withOutputs(arm, steps, arm.outputs());
     }
 
-    private static Port rankedHistory(Port first, Port second) {
+    static Port rankedHistory(Port first, Port second) {
         if (first.type() instanceof ValueType.Tensor a && second.type() instanceof ValueType.Tensor b
                 && !a.descriptor().shape().isRanked() && b.descriptor().shape().isRanked()) return second;
         return first;
     }
 
-    private static boolean exactRows(Port history, TensorDescriptor mask) {
+    static boolean exactRows(Port history, TensorDescriptor mask) {
         if (!(history.type() instanceof ValueType.Tensor tensor)) return false;
         var descriptor = tensor.descriptor();
         var shape = descriptor.shape();
@@ -475,6 +495,11 @@ final class RecordedLoopMasks {
 
     private static Kernel freeze(Kernel kernel, Map<String, Port> available, Histories bindings,
                                  List<Step> steps, Port iteration, Supplier<String> fresh) {
+        return freeze(kernel, available, bindings.replayed, (history, _) -> gather(bindings.read(history), iteration, steps, fresh));
+    }
+
+    static Kernel freeze(Kernel kernel, Map<String, Port> available, Set<Kernel> replayed,
+                         BiFunction<Port, TensorDescriptor, Port> rowMask) {
         var stateful = kernel.graph();
         var captured = stateful.graph();
         var graph = captured.graph();
@@ -536,7 +561,8 @@ final class RecordedLoopMasks {
                 var mask = node.outputs().get(1);
                 var history = histories.get(mask);
                 if (history == null) return null;
-                var row = gather(bindings.read(history), iteration, steps, fresh);
+                var row = rowMask.apply(history, graph.value(mask).descriptor());
+                if (row == null) return null;
                 var observation = Tensor.input(((ValueType.Tensor) row.type()).descriptor());
                 formals.add(observation);
                 names.add(row.name());
@@ -556,17 +582,31 @@ final class RecordedLoopMasks {
             var mask = masks.get(node.outputs().get(1));
             // With its mask fixed, dropout is a diagonal linear map; the same
             // native scaling applies to its primal data and to its cotangent.
-            return List.of(RandomOps.dropoutPullback(args.getFirst(), mask, args.get(1), args.get(2)), mask, args.getLast());
+            return List.of(RandomOps.dropoutPullback(args.getFirst(), mask, fixedRatio(args.get(1)), args.get(2)), mask, args.getLast());
         });
         var outputs = publications.stream().map(id -> values[id.value()]).toList();
         var replay = StateCapture.capture(CaptureRequest.forward(outputs).withInputs(formals),
                 new StateSchema(entries), buffers, Map.of());
         var frozen = new Kernel(names, kernel.outputs(), replay, Map.of(), links);
-        bindings.replayed.add(frozen);
+        replayed.add(frozen);
         return frozen;
     }
 
-    private static Step unannotated(Step step) {
+    private static Tensor fixedRatio(Tensor ratio) {
+        // Preserve the scalar's exact bits. The dropout VJP has no edge to the ratio.
+        var floating = ratio.descriptor();
+        var type = floating.dataType();
+        if (type == DataType.FLOAT32 || type == DataType.FLOAT64) {
+            var word = type == DataType.FLOAT32 ? DataType.INT32 : DataType.INT64;
+            var bits = new TensorProducer(new ElementwiseOperation.BitCast(word), List.of(ratio)).output(0);
+            return new TensorProducer(new ElementwiseOperation.BitCast(type), List.of(bits)).output(0);
+        }
+        var word = new TensorDescriptor(type.bitWidth() == 8 ? NarrowInteger.INT8 : NarrowInteger.INT16, floating.shape());
+        var bits = new TensorProducer(new IndexOperation.LogicalBitCast(floating, word), List.of(ratio)).output(0);
+        return new TensorProducer(new IndexOperation.LogicalBitCast(word, floating), List.of(bits)).output(0);
+    }
+
+    static Step unannotated(Step step) {
         return step instanceof Annotated annotated ? annotated.operation() : step;
     }
 }

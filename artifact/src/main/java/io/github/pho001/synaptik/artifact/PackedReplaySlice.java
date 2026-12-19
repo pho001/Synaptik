@@ -26,6 +26,7 @@ import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -35,6 +36,10 @@ import java.util.function.Supplier;
 final class PackedReplaySlice {
     private PackedReplaySlice() {}
 
+    record Replay(Set<Kernel> kernels, Map<Scan, Integer> scanInputs) {
+        static final Replay NONE = new Replay(Set.of(), Map.of());
+    }
+
     static Block close(Block block, Function<String, ValueType> lexicalType) {
         var all = new BitSet(block.outputs().size());
         all.set(0, block.outputs().size());
@@ -42,11 +47,11 @@ final class PackedReplaySlice {
     }
 
     static Optional<Block> gradient(Block prefix, Supplier<String> temporary) {
-        return gradient(prefix, prefix.inputs().size(), Set.of(), temporary);
+        return gradient(prefix, prefix.inputs().size(), Replay.NONE, temporary);
     }
 
     /** Keeps user formals in place; unused synthetic inputs do not need a forward publication. */
-    static Optional<Block> gradient(Block prefix, int userInputs, Set<Kernel> replayed, Supplier<String> temporary) {
+    static Optional<Block> gradient(Block prefix, int userInputs, Replay replayed, Supplier<String> temporary) {
         var cuts = new HashSet<String>();
         for (var input : prefix.inputs())
             if (!cuts.add(input.name())) throw new IllegalArgumentException("Duplicate Gradient formal " + input.name());
@@ -218,7 +223,7 @@ final class PackedReplaySlice {
         outputs.add(new Port(history, StructuredOps.stackedHistoryType(item)));
         var augmented = new Loop(loop.tripCount(), loop.condition(), loop.initial(),
                 new Block(body.inputs(), body.steps(), emissions), outputs);
-        var projected = loop(augmented, roots, new HashSet<>(), ignored -> null, Set.of());
+        var projected = loop(augmented, roots, new HashSet<>(), ignored -> null, Replay.NONE);
         return projected.body().inputs().stream().anyMatch(port -> port.name().equals(previous))
                 ? Optional.empty() : Optional.of(projected);
     }
@@ -239,11 +244,11 @@ final class PackedReplaySlice {
     }
 
     private static Closed close(Block block, BitSet live, Function<String, ValueType> lexicalType) {
-        return close(block, live, lexicalType, Set.of(), Set.of(), null);
+        return close(block, live, lexicalType, Set.of(), Replay.NONE, null);
     }
 
     private static Closed close(Block block, BitSet live, Function<String, ValueType> lexicalType,
-                                Set<String> cuts, Set<Kernel> replayed, Supplier<String> temporary) {
+                                Set<String> cuts, Replay replayed, Supplier<String> temporary) {
         var visible = new HashMap<String, ValueType>();
         for (var step : block.steps())
             for (var port : step.outputs())
@@ -284,7 +289,7 @@ final class PackedReplaySlice {
     }
 
     private static Step withoutCutPublications(Step step, BitSet used, Set<String> needed,
-                                               Function<String, ValueType> types, Set<String> cuts, Set<Kernel> replayed,
+                                               Function<String, ValueType> types, Set<String> cuts, Replay replayed,
                                                Supplier<String> temporary) {
         return switch (step) {
             case If _, SequenceMap _ -> project(step, used, needed, types, replayed);
@@ -315,7 +320,7 @@ final class PackedReplaySlice {
         return outputs.stream().map(port -> cuts.contains(port.name()) ? new Port(temporary.get(), port.type()) : port).toList();
     }
 
-    private static Step project(Step step, BitSet used, Set<String> needed, Function<String, ValueType> types, Set<Kernel> replayed) {
+    private static Step project(Step step, BitSet used, Set<String> needed, Function<String, ValueType> types, Replay replayed) {
         return switch (step) {
             case If branch -> {
                 needed.add(branch.condition());
@@ -347,7 +352,11 @@ final class PackedReplaySlice {
                 yield new SequenceMap(inputs, body, select(map.outputs(), used));
             }
             case Kernel kernel -> {
-                var projected = replayed.contains(kernel) ? projectKernel(kernel, used, Set.of()).orElseThrow() : kernel;
+                // In a same-point replay, trace through ordinary multi-result
+                // consumers too, so unrelated outputs do not retain observations.
+                boolean project = replayed.kernels().contains(kernel) || replayed != Replay.NONE
+                        && used.cardinality() < kernel.outputs().size() && DenseRowReplay.readOnly(kernel);
+                var projected = project ? projectKernel(kernel, used, Set.of()).orElse(kernel) : kernel;
                 needed.addAll(projected.inputs());
                 yield projected;
             }
@@ -357,7 +366,7 @@ final class PackedReplaySlice {
         };
     }
 
-    private static Loop loop(Loop loop, BitSet used, Set<String> needed, Function<String, ValueType> types, Set<Kernel> replayed) {
+    private static Loop loop(Loop loop, BitSet used, Set<String> needed, Function<String, ValueType> types, Replay replayed) {
         loop.tripCount().ifPresent(needed::add);
         loop.condition().ifPresent(needed::add);
         var roots = new BitSet(loop.body().outputs().size());
@@ -376,7 +385,7 @@ final class PackedReplaySlice {
                 select(loop.outputs(), roots.get(1, loop.body().outputs().size())));
     }
 
-    private static Scan scan(Scan scan, BitSet roots, Set<String> needed, Function<String, ValueType> types, Set<Kernel> replayed) {
+    private static Scan scan(Scan scan, BitSet roots, Set<String> needed, Function<String, ValueType> types, Replay replayed) {
         scan.lengths().ifPresent(needed::add);
         int carried = scan.carried();
         // Even a carry that does not feed a live history determines batch agreement.
@@ -385,18 +394,23 @@ final class PackedReplaySlice {
         closed.captureInto(needed);
         var liveCarries = roots.get(0, carried);
         var histories = roots.get(carried, scan.outputs().size());
+        var streams = new BitSet(scan.inputAxes().size());
+        int originalInputs = replayed.scanInputs().getOrDefault(scan, scan.inputs().size());
+        streams.set(0, originalInputs - carried); // Original streams establish the checked scan geometry.
+        for (int i = originalInputs; i < scan.inputs().size(); i++)
+            if (closed.dependencies().contains(scan.body().inputs().get(i).name())) streams.set(i - carried);
         var inputs = new ArrayList<>(select(scan.inputs().subList(0, carried), liveCarries));
-        inputs.addAll(scan.inputs().subList(carried, scan.inputs().size()));
+        inputs.addAll(select(scan.inputs().subList(carried, scan.inputs().size()), streams));
         needed.addAll(inputs);
         var formals = new ArrayList<Port>(select(scan.body().inputs().subList(0, carried), liveCarries));
-        formals.addAll(scan.body().inputs().subList(carried, scan.body().inputs().size()));
-        return new Scan(scan.lengths(), scan.batched(), inputs, scan.inputAxes(), scan.reverseInputs(),
+        formals.addAll(select(scan.body().inputs().subList(carried, scan.body().inputs().size()), streams));
+        return new Scan(scan.lengths(), scan.batched(), inputs, select(scan.inputAxes(), streams), select(scan.reverseInputs(), streams),
                 select(scan.outputAxes(), histories), select(scan.reverseOutputs(), histories),
                 new Block(formals, closed.block().steps(), closed.block().outputs()), select(scan.outputs(), roots));
     }
 
     private static Closed recurrence(Block body, BitSet roots, int formalOffset, int resultOffset, int carried,
-                                     Function<String, ValueType> types, Set<Kernel> replayed) {
+                                     Function<String, ValueType> types, Replay replayed) {
         for (;;) {
             var closed = close(body, roots, types, Set.of(), replayed, null);
             boolean grew = false;
