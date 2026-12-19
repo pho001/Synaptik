@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.execution.run.data.pipeline;
 
 import io.github.pho001.synaptik.data.Dataset;
+import io.github.pho001.synaptik.data.ManifestRow;
 import io.github.pho001.synaptik.data.internal.FileSamples;
 import io.github.pho001.synaptik.data.image.ImageData;
 import io.github.pho001.synaptik.data.image.ImageReadLimits;
@@ -76,16 +77,7 @@ public final class PipelineConfig {
     private final Properties properties;
     private final Path configurationPath;
     private final String reader;
-    /**
-     * One manifest-order external sample path and its original target-field text.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
-     * @param path filesystem location to read or publish; the filename extension does not determine stored document kind
-     * @param targetValues manifest target-field text retained when copying an unbatched sample
-     */
-    public record Sample(Path path, String targetValues) {}
-    private final List<Sample> sampleRows;
+    private final List<ManifestRow> sampleRows;
     /**
      * Returns immutable manifest-order sample paths and raw target fields, not shuffled current-batch membership.
      *
@@ -93,7 +85,7 @@ public final class PipelineConfig {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
      * @return the immutable external sample paths and raw target fields in manifest order
      */
-    public List<Sample> sampleRows() { return sampleRows; }
+    public List<ManifestRow> sampleRows() { return sampleRows; }
     /**
      * Configures or exposes the positive number of individual samples collated into each full batch.
      *
@@ -181,7 +173,6 @@ public final class PipelineConfig {
         public String contentIdentity() { return contentIdentity; }
     }
 
-    private final List<Path> samples;
     private final List<HostValue> targets;
     private final Set<Path> sourcePaths;
     private final TensorDescriptor target;
@@ -236,23 +227,12 @@ public final class PipelineConfig {
         var protectedPaths = new LinkedHashSet<Path>();
         protectedPaths.add(file);
         protectedPaths.add(manifest);
-        var rows = new ArrayList<Sample>();
-        var paths = new ArrayList<Path>();
-        var labels = new ArrayList<HostValue>();
-        String manifestText = utf8(readBounded(manifest, 16 * MIB));
-        for (String line : manifestText.lines().toList()) {
-            if (paths.size() == 1_000_000) throw invalid("Manifest exceeds one million samples");
-            int tab = line.indexOf('\t');
-            if (tab <= 0 || tab != line.lastIndexOf('\t')) throw invalid("Manifest rows require sample-path TAB target-values");
-            Path sample = resolve(base, line.substring(0, tab));
-            paths.add(sample);
-            protectedPaths.add(sample);
-            labels.add(numbers(line.substring(tab + 1), target, true));
-            rows.add(new Sample(sample, line.substring(tab + 1)));
+        sampleRows = ManifestRow.read(manifest, base);
+        var labels = new ArrayList<HostValue>(sampleRows.size());
+        for (var row : sampleRows) {
+            protectedPaths.add(row.path());
+            labels.add(numbers(row.targetValues(), target, true));
         }
-        if (paths.isEmpty()) throw invalid("Manifest must contain samples");
-        sampleRows = List.copyOf(rows);
-        samples = List.copyOf(paths);
         targets = List.copyOf(labels);
         WhitespaceTokenizer tokens = null;
         PaddingSide pad = null;
@@ -577,10 +557,10 @@ public final class PipelineConfig {
         }
         if (maxSamples == 0) return List.of();
 
-        int count = Math.min(maxSamples, samples.size());
+        int count = Math.min(maxSamples, sampleRows.size());
         var previews = new ArrayList<PreviewSample>(count);
         for (int i = 0; i < count; i++) {
-            Path path = samples.get(i);
+            Path path = sampleRows.get(i).path();
             previews.add(switch (reader) {
                 case "text" -> {
                     String text = TextReaders.read(path, StandardCharsets.UTF_8, TEXT_LIMITS);
@@ -619,17 +599,17 @@ public final class PipelineConfig {
     public SplitInspection inspectForSplit(BooleanSupplier cancelled) throws IOException {
         checkSplitCancelled(cancelled);
         boolean text = tokenizer != null;
-        int[] bucketWidths = bucketed ? new int[samples.size()] : null;
+        int[] bucketWidths = bucketed ? new int[sampleRows.size()] : null;
         int representativeWidth = text ? widths[0] : 0;
-        var sampleSizes = new int[samples.size()];
-        var sampleHashes = new byte[samples.size() * SHA256_BYTES];
+        var sampleSizes = new int[sampleRows.size()];
+        var sampleHashes = new byte[sampleRows.size() * SHA256_BYTES];
         byte[] buffer = text ? null : new byte[8192];
         long rawLimit = reader.equals("image") ? ImageReadLimits.defaults().maxBytes() : TEXT_LIMITS.maxBytes();
         var digest = sha256();
         long sourceBytes = 0;
-        for (int i = 0; i < samples.size(); i++) {
+        for (int i = 0; i < sampleRows.size(); i++) {
             checkSplitCancelled(cancelled);
-            Path path = samples.get(i);
+            Path path = sampleRows.get(i).path();
             try (var stream = Files.newInputStream(path)) {
                 if (text) {
                     var input = new SplitSampleInput(stream, digest, cancelled);
@@ -719,7 +699,7 @@ public final class PipelineConfig {
      * @throws java.io.IOException if source hashing, metadata scanning or source construction fails
      */
     public BatchSource open() throws IOException {
-        var samples = FileSamples.capture(this.samples);
+        var samples = captureSamples();
         if (!bucketed) return openFixed(samples, semanticIdentity);
         var files = samples.dataset(semanticIdentity, PipelineConfig::readText);
         return openBuckets(files, semanticIdentity, buckets(files));
@@ -740,8 +720,12 @@ public final class PipelineConfig {
         }
     }
 
+    private FileSamples captureSamples() throws IOException {
+        return FileSamples.capture(sampleRows.stream().map(ManifestRow::path).toList());
+    }
+
     private BatchSource restoreMigrated(BatchSourceState cursor) throws IOException {
-        var files = FileSamples.capture(samples);
+        var files = captureSamples();
         List<LengthBucket> plans = List.of();
         BatchSource current;
         if (bucketed) {

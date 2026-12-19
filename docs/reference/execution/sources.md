@@ -49,7 +49,7 @@ All source implementations support a nonempty `inputSignatures()` list with a st
 
 ## Closed-schema pipeline configuration
 
-`PipelineConfig.load(path)` parses strict UTF-8 Java Properties with a 1 MiB configuration ceiling; duplicate and unknown keys reject. `restore(originalFile,snapshot)` reuses saved normalized properties while resolving relative inputs against the original configuration's parent. It does not embed the corpus/vocabulary. `configuration()` returns detached properties; `configurationPath()` the original normalized location; `sourcePaths()` includes configuration, manifest, vocabulary and sample inputs for overwrite protection. `summary()` reports reader/geometry/batch/prefetch; `inputNames()` matches source ABI slot order. `sampleRows()` returns immutable `Sample(path,targetValues)` manifest rows and `batchSize()` the declared full size. `open()` constructs the source; text buckets may require bounded length metadata scans.
+`PipelineConfig.load(path)` parses strict UTF-8 Java Properties with a 1 MiB configuration ceiling; duplicate and unknown keys reject. `restore(originalFile,snapshot)` reuses saved normalized properties while resolving relative inputs against the original configuration's parent. It does not embed the corpus/vocabulary. `configuration()` returns detached properties; `configurationPath()` the original normalized location; `sourcePaths()` includes configuration, manifest, vocabulary and sample inputs for overwrite protection. `summary()` reports reader/geometry/batch/prefetch; `inputNames()` matches source ABI slot order. `sampleRows()` returns immutable `ManifestRow(path,targetValues)` manifest rows and `batchSize()` the declared full size. `open()` constructs the source; text buckets may require bounded length metadata scans.
 
 `previewSamples(maxSamples,maxTextChars)` returns an immutable list of detached `PreviewSample` values in **manifest order**, not membership in the next shuffled batch. Pass 0–4 for `maxSamples` and 0–512 UTF-16 code units for `maxTextChars`. A zero sample limit does not read sample files. Each sample has its resolved path and typed source data:
 
@@ -61,7 +61,7 @@ Previewing neither opens nor advances a batch source.
 
 | Property family | Meaning |
 | --- | --- |
-| `reader`, `manifest` | Required `numeric`, `image`, or `text`; manifest rows are sample path, one TAB, target values; paths resolve against configuration directory |
+| `reader`, `manifest` | Required `numeric`, `image`, or `text`; manifest rows are sample path, one TAB, target values. `ManifestRow.read(manifest, base)` resolves sample paths against the configuration directory even when the manifest is in a subdirectory |
 | `batch.size`, `batch.last` | Positive size (up to 1,000,000); explicit `REQUIRE_FULL` or `DROP` |
 | `shuffle`, `seed`, `prefetch` | Default false, 0, 0; prefetch range 0–64 |
 | `target.dtype`, `target.shape` | Explicit target carrier and comma-separated extents; blank shape means scalar |

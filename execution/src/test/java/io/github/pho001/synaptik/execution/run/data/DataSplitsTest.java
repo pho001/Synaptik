@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.execution.run.data;
 
+import io.github.pho001.synaptik.data.ManifestRow;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
@@ -434,7 +435,7 @@ class DataSplitsTest {
     }
 
     private static List<String> manifestTargets(Path pipeline) throws IOException {
-        return PipelineConfig.load(pipeline).sampleRows().stream().map(PipelineConfig.Sample::targetValues).toList();
+        return PipelineConfig.load(pipeline).sampleRows().stream().map(ManifestRow::targetValues).toList();
     }
 
     private Map<Integer, List<Long>> textSamplesByWidth(Path path) throws Exception {

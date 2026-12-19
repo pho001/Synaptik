@@ -363,6 +363,30 @@ class PipelineConfigTest {
         }
     }
 
+    @Test void nestedManifestResolvesSamplesFromTheRecipeAndPreservesRawLabels() throws Exception {
+        Files.createDirectory(directory.resolve("lists"));
+        write("lists/rows.tsv", "input.txt\t 01 \r\n./input.txt\t2\n");
+        var file = write("data.properties", common("numeric").replace("rows.tsv", "lists/rows.tsv")
+                + "numeric.dtype=INT64\nnumeric.shape=1\n");
+        var pipeline = PipelineConfig.load(file);
+        assertEquals(directory.resolve("input.txt"), pipeline.sampleRows().getFirst().path());
+        assertEquals(" 01 ", pipeline.sampleRows().getFirst().targetValues());
+        assertThrows(UnsupportedOperationException.class, () -> pipeline.sampleRows().clear());
+        write("input.txt", "42");
+        try (var source = pipeline.open()) {
+            var batches = drain(source);
+            assertEquals(2, batches.size());
+            assertArrayEquals(new long[]{1}, batches.getFirst().inputs().getLast().toLongArray());
+            assertArrayEquals(new long[]{2}, batches.getLast().inputs().getLast().toLongArray());
+        }
+        for (var invalid : List.of("", "input.txt", "\t1", "input.txt\t1\t2")) {
+            write("lists/rows.tsv", invalid);
+            assertThrows(IOException.class, () -> PipelineConfig.load(file));
+        }
+        Files.write(directory.resolve("lists/rows.tsv"), new byte[]{(byte) 0xc3, 0x28, '\t', '1', '\n'});
+        assertThrows(java.nio.charset.MalformedInputException.class, () -> PipelineConfig.load(file));
+    }
+
     @Test void strictBoundedClosedParsingAndExplicitGeometryRejectMalformedInputs() throws Exception {
         write("a.txt", "1"); write("rows.tsv", "a.txt\t1\n");
         String numeric = common("numeric") + "numeric.dtype=INT64\nnumeric.shape=1\n";

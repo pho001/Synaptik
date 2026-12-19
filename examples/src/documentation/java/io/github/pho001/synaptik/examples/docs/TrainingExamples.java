@@ -563,10 +563,14 @@ public final class TrainingExamples {
         Path directory = Files.createTempDirectory("synaptik-doc-pipeline-");
         try {
             for (int i = 1; i <= 4; i++) Files.writeString(directory.resolve("sample" + i + ".txt"), Integer.toString(i));
-            Files.writeString(directory.resolve("manifest.tsv"),
+            Path manifest = Files.createDirectory(directory.resolve("lists")).resolve("manifest.tsv");
+            Files.writeString(manifest,
                     "sample1.txt\t0\nsample2.txt\t0\nsample3.txt\t0\nsample4.txt\t0\n");
+            var rows = io.github.pho001.synaptik.data.ManifestRow.read(manifest, directory);
+            if (!rows.getFirst().path().equals(directory.resolve("sample1.txt").toAbsolutePath().normalize())
+                    || !rows.getFirst().targetValues().equals("0")) throw new AssertionError("Manifest path and label");
             Path properties = directory.resolve("pipeline.properties");
-            Files.writeString(properties, "reader=numeric\nmanifest=manifest.tsv\nbatch.size=1\n"
+            Files.writeString(properties, "reader=numeric\nmanifest=lists/manifest.tsv\nbatch.size=1\n"
                     + "batch.last=REQUIRE_FULL\nshuffle=false\nprefetch=0\n"
                     + "numeric.dtype=FLOAT64\nnumeric.shape=1\ntarget.dtype=FLOAT64\ntarget.shape=\n");
             var pipeline = PipelineConfig.load(properties);
@@ -583,7 +587,7 @@ public final class TrainingExamples {
                 TrainingBatch first = source.peek();
                 // Per sample F64[1] [1] + scalar target 0 -> batch F64[1,1] [[1]] + F64[1] [0].
                 if (first.inputs().getFirst().toDoubleArray()[0] != 1 || source.batchesPerEpoch() != 4
-                        || pipeline.sampleRows().size() != 4 || pipeline.batchSize() != 1
+                        || rows.size() != 4 || !pipeline.sampleRows().equals(rows) || pipeline.batchSize() != 1
                         || !pipeline.configurationPath().equals(properties.toAbsolutePath().normalize())
                         || pipeline.inputNames().size() != 2 || pipeline.sourcePaths().size() != 6
                         || pipeline.summary().isBlank()) throw new AssertionError("Pipeline metadata");

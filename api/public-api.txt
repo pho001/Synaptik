@@ -213,6 +213,8 @@ APPLICATION COMPONENT io.github.pho001.synaptik.artifact.checkpoint.CheckpointLi
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#maxNameBytes:int position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#maxRank:int position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#maxValueBytes:long position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.data.ManifestRow#path:java.nio.file.Path position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.data.ManifestRow#targetValues:java.lang.String position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.data.SampleContext#epoch:long position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.data.SampleContext#index:int position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.data.SampleContext#seed:long position=0
@@ -401,8 +403,6 @@ APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.pipeline.Pipe
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.ImagePreview#sourceWidth:int position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.NumericPreview#path:java.nio.file.Path position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.NumericPreview#value:io.github.pho001.synaptik.execution.HostValue position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample#path:java.nio.file.Path position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample#targetValues:java.lang.String position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.TextPreview#path:java.nio.file.Path position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.TextPreview#prefix:java.lang.String position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.TextPreview#truncated:boolean position=2
@@ -1493,6 +1493,7 @@ APPLICATION CTOR io.github.pho001.synaptik.artifact.ValueType.SparseSpecial#<ini
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ValueType.Tensor#<init>(io.github.pho001.synaptik.tensor.TensorDescriptor):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ValueType.Text#<init>(io.github.pho001.synaptik.tensor.shape.Shape):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits#<init>(int,int,int,long,long):void public
+APPLICATION CTOR io.github.pho001.synaptik.data.ManifestRow#<init>(java.nio.file.Path,java.lang.String):void public
 APPLICATION CTOR io.github.pho001.synaptik.data.SampleContext#<init>(long,long,int):void public
 APPLICATION CTOR io.github.pho001.synaptik.data.embedding.GloveSource#<init>(java.nio.file.Path):void public
 APPLICATION CTOR io.github.pho001.synaptik.data.embedding.GloveSource.Table#<init>(int,int,float[]):void public
@@ -1548,7 +1549,6 @@ APPLICATION CTOR io.github.pho001.synaptik.execution.run.data.DataSplits.Request
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.data.DataSplits.Result#<init>(java.nio.file.Path,java.nio.file.Path,boolean,long,int,int):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.ImagePreview#<init>(java.nio.file.Path,int,int,int,int,io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.ImageLayout,boolean,double,double,double):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.NumericPreview#<init>(java.nio.file.Path,io.github.pho001.synaptik.execution.HostValue):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample#<init>(java.nio.file.Path,java.lang.String):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.TextPreview#<init>(java.nio.file.Path,java.lang.String,boolean):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.capture.CaptureRequest#<init>(java.util.List<io.github.pho001.synaptik.tensor.Tensor>,java.util.List<io.github.pho001.synaptik.graph.capture.GradientRequest>,java.util.Optional<java.util.List<io.github.pho001.synaptik.tensor.Tensor>>):void public
 APPLICATION CTOR io.github.pho001.synaptik.graph.capture.CapturedGraph#<init>(io.github.pho001.synaptik.graph.ir.Graph,java.util.List<io.github.pho001.synaptik.graph.ir.ValueId>,java.util.List<io.github.pho001.synaptik.graph.capture.GradientPublication>):void public
@@ -3273,6 +3273,12 @@ APPLICATION METHOD io.github.pho001.synaptik.data.Datasets#indexed<T extends jav
 APPLICATION METHOD io.github.pho001.synaptik.data.Datasets#memory<T extends java.lang.Object>(java.util.List<? extends T>):io.github.pho001.synaptik.data.MemoryDataset<T> public static
 APPLICATION METHOD io.github.pho001.synaptik.data.Datasets#texts(java.util.List<java.nio.file.Path>):io.github.pho001.synaptik.data.Dataset<java.lang.String> public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.data.FileDecoder#decode(java.io.InputStream):T abstract public throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.data.ManifestRow#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.data.ManifestRow#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.data.ManifestRow#path():java.nio.file.Path public
+APPLICATION METHOD io.github.pho001.synaptik.data.ManifestRow#read(java.nio.file.Path,java.nio.file.Path):java.util.List<io.github.pho001.synaptik.data.ManifestRow> public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.data.ManifestRow#targetValues():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.data.ManifestRow#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.data.MemoryDataset#get(int):T public
 APPLICATION METHOD io.github.pho001.synaptik.data.MemoryDataset#size():int public
 APPLICATION METHOD io.github.pho001.synaptik.data.SampleContext#epoch():long public
@@ -4068,7 +4074,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.Pipelin
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#openMigrated(io.github.pho001.synaptik.execution.run.BatchSourceState):io.github.pho001.synaptik.execution.run.BatchSource public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#previewSamples(int,int):java.util.List<io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.PreviewSample> public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#restore(java.nio.file.Path,java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#sampleRows():java.util.List<io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#sampleRows():java.util.List<io.github.pho001.synaptik.data.ManifestRow> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#sourcePaths():java.util.Set<java.nio.file.Path> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#summary():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.ImageLayout#valueOf(java.lang.String):io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.ImageLayout public static
@@ -4092,11 +4098,6 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.Pipelin
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.NumericPreview#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.NumericPreview#value():io.github.pho001.synaptik.execution.HostValue public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.PreviewSample#path():java.nio.file.Path abstract public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample#path():java.nio.file.Path public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample#targetValues():java.lang.String public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection#contentIdentity():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection#descriptors():java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection#sameSample(int,io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection,int):boolean public
@@ -8506,6 +8507,7 @@ APPLICATION TYPE io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits 
 APPLICATION TYPE io.github.pho001.synaptik.data.Dataset<T extends java.lang.Object> abstract public interface
 APPLICATION TYPE io.github.pho001.synaptik.data.Datasets final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.data.FileDecoder<T extends java.lang.Object> abstract public interface
+APPLICATION TYPE io.github.pho001.synaptik.data.ManifestRow final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.data.MemoryDataset<T extends java.lang.Object> final public class extends java.lang.Object implements io.github.pho001.synaptik.data.Dataset<T>
 APPLICATION TYPE io.github.pho001.synaptik.data.SampleContext final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.data.SampleReader<T extends java.lang.Object> abstract public interface
@@ -8620,7 +8622,6 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.pipeline.PipelineC
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.ImagePreview final public static record extends java.lang.Record implements io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.PreviewSample
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.NumericPreview final public static record extends java.lang.Record implements io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.PreviewSample
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.PreviewSample abstract public sealed static interface permits io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.ImagePreview,io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.NumericPreview,io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.TextPreview
-APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.SplitInspection final public static class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.TextPreview final public static record extends java.lang.Record implements io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.PreviewSample
 APPLICATION TYPE io.github.pho001.synaptik.graph.capture.CaptureRequest final public record extends java.lang.Record

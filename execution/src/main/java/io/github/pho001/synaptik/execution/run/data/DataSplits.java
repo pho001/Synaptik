@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.execution.run.data;
 
+import io.github.pho001.synaptik.data.ManifestRow;
 import io.github.pho001.synaptik.data.sampling.BatchSampler;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
@@ -164,7 +165,7 @@ public final class DataSplits {
          */
         public Path validation() { return request.destination().resolve("validation").resolve(request.pipeline() ? "pipeline.properties" : "data.synbatch"); }
     }
-    private record ReviewedPipeline(Map<String, String> properties, List<PipelineConfig.Sample> rows,
+    private record ReviewedPipeline(Map<String, String> properties, List<ManifestRow> rows,
                                     PipelineConfig.SplitInspection inspection) {}
 
     /**
@@ -372,7 +373,7 @@ public final class DataSplits {
         verifyPartition(plan, validation, true, cancelled);
     }
 
-    private static String splitSamplePath(int index, PipelineConfig.Sample sample) {
+    private static String splitSamplePath(int index, ManifestRow sample) {
         // Retain extension for readers that use the filename; ordinal avoids basename collisions.
         return "samples/" + index + "-" + sample.path().getFileName();
     }
