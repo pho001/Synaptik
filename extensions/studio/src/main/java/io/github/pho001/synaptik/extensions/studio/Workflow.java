@@ -187,12 +187,9 @@ final class Workflow implements RunSession {
             status = "Compiling";
             try (var runtime = openRuntime(prepared);
                  var training = prepared.saved() != null
-                         ? prepared.validation() == null
-                             ? TrainingRunner.resume(runtime, prepared.saved(), prepared.source(), trace)
-                             : TrainingRunner.resume(runtime, prepared.saved(), prepared.source(), prepared.validation(), trace)
-                         : prepared.validation() == null
-                             ? TrainingRunner.create(runtime, prepared.model(), prepared.source(), prepared.runOptions(), trace)
-                             : TrainingRunner.create(runtime, prepared.model(), prepared.source(), prepared.validation(), prepared.runOptions(), trace)) {
+                         ? TrainingRunner.resume(runtime, prepared.saved(), prepared.source(), prepared.validation(), trace)
+                         : TrainingRunner.create(runtime, prepared.model(), prepared.source(), prepared.validation(),
+                                 prepared.runOptions(), trace)) {
                 var configuration = new java.util.TreeMap<>(prepared.configuration());
                 configuration.keySet().removeIf(key -> key.startsWith("optimization."));
                 if (optimizationProfile.containsKey("execution.transition.status")) configuration.keySet().removeIf(key -> key.startsWith("execution.transition."));

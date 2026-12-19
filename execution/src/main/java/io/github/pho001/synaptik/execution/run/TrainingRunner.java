@@ -121,8 +121,9 @@ public final class TrainingRunner implements AutoCloseable {
                                CompletableFuture<StateSlice> result) implements Command {}
 
     private TrainingRunner(TrainingSession session, BatchSource source, BatchSource validation,
-                           RunOptions options, BatchSourceState cursor, RunProgress progress,
-                           RunMetrics metrics, BatchSourceState validationCursor) {
+                           RunOptions options, Start start, RunMetrics metrics) {
+        var cursor = start.cursor();
+        var progress = start.progress();
         runtime = session.runtime();
         this.session = session;
         this.source = source;
@@ -132,9 +133,8 @@ public final class TrainingRunner implements AutoCloseable {
         examplesPerEpoch = source.examplesPerEpoch();
         descriptors = session.inputDescriptors();
         validationDescriptors = validation == null ? List.of() : session.evaluationInputDescriptors();
-        signatures = source.inputSignatures().stream().map(List::copyOf).toList();
-        validationSignatures = validation == null ? List.of()
-                : validation.inputSignatures().stream().map(List::copyOf).toList();
+        signatures = start.signatures();
+        validationSignatures = start.validationSignatures();
         validationBatchesPerEpoch = validation == null ? 0 : validation.batchesPerEpoch();
         validationExamplesPerEpoch = validation == null ? 0 : validation.examplesPerEpoch();
         trainingMetrics = new MetricAccumulator(session.metricNames(), metrics.training());
@@ -166,7 +166,7 @@ public final class TrainingRunner implements AutoCloseable {
                 : session.evaluationMetricNames().indexOf(options.plateau().orElseThrow().metric());
         if (validation != null) {
             var saved = metrics.validation().orElseThrow();
-            validationEpoch = validationCursor.epoch();
+            validationEpoch = start.validationCursor().epoch();
             validationPosition = saved.position();
             validationExamples = saved.completedExamples();
             validationActiveNanos = saved.activeNanos();
@@ -175,34 +175,17 @@ public final class TrainingRunner implements AutoCloseable {
     }
 
     /**
-     * Compiles the builder once and takes ownership of that session without exporting its state.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runner"}
-     * @param builder model or frozen step configuration; the runner does not mutate it
-     * @param source borrowed training source at its initial cursor
-     * @param options total epochs and optional run controls; validation-dependent policies require the validation overload
-     * @return the owned runner borrowing the builder's runtime and training source
-     */
-    public static TrainingRunner create(TrainingBuilder builder, BatchSource source, RunOptions options) {
-        return compileAndAttach(builder, source, null, options);
-    }
-
-    /**
      * Compiles the builder once with the capabilities required by these sources and run controls.
      * A frozen step must already provide the capabilities used by the run.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runner"}
      * @param builder model or frozen step configuration; the runner does not mutate it
      * @param source borrowed training source at its initial cursor
-     * @param validation independent borrowed validation source at its initial cursor
+     * @param validation independent borrowed validation source at its initial cursor, or {@code null} for training alone
      * @param options total epochs and optional run controls
-     * @return the owned runner borrowing the builder's runtime and both sources
+     * @return the owned runner borrowing the builder's runtime and supplied sources
      */
     public static TrainingRunner create(TrainingBuilder builder, BatchSource source,
                                         BatchSource validation, RunOptions options) {
-        return compileAndAttach(builder, source, Objects.requireNonNull(validation, "validation"), options);
-    }
-
-    private static TrainingRunner compileAndAttach(TrainingBuilder builder, BatchSource source,
-                                                   BatchSource validation, RunOptions options) {
         Objects.requireNonNull(builder, "builder");
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(options, "options");
@@ -223,25 +206,11 @@ public final class TrainingRunner implements AutoCloseable {
                 options.accumulationSteps() > 1, minimum, metrics, exportable);
         var session = builder.compile(requirements);
         try {
-            return attach(session, source, validation, options, null, true);
+            return create(session, source, validation, options);
         } catch (RuntimeException | Error failure) {
             closeOnFailure(session, failure);
             throw failure;
         }
-    }
-
-    /**
-     * Takes session ownership on success; runtime and sources remain borrowed.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runner"}
-     * @param session compiled session transferred to a successfully attached runner; the runtime itself remains borrowed
-     * @param source borrowed training source whose signatures, epoch geometry and consumed cursor must match the run plan
-     * @param options immutable total-epoch plan and optional validation/plateau/accumulation controls
-     * @return an owned runner borrowing the supplied runtime and sources
-     */
-    public static TrainingRunner create(TrainingSession session, BatchSource source, RunOptions options) {
-        return attach(session, source, null, options, null, true);
     }
 
     /**
@@ -251,30 +220,13 @@ public final class TrainingRunner implements AutoCloseable {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runner"}
      * @param session compiled session transferred to a successfully attached runner; the runtime itself remains borrowed
      * @param source borrowed training source whose signatures, epoch geometry and consumed cursor must match the run plan
-     * @param validation independent borrowed validation source whose inputs match the frozen inference-mode evaluation ABI
+     * @param validation independent borrowed evaluation source, or {@code null} for training alone
      * @param options immutable total-epoch plan and optional validation/plateau/accumulation controls
      * @return an owned runner borrowing the supplied runtime and sources
      */
     public static TrainingRunner create(TrainingSession session, BatchSource source,
                                         BatchSource validation, RunOptions options) {
-        return attach(session, source, Objects.requireNonNull(validation, "validation"), options, null, true);
-    }
-
-    /**
-     * Compiles the frozen training artifact and creates a synchronous owner loop borrowing the runtime and training source; validates its declared signatures and run plan before entry.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runner"}
-     * @param runtime caller-owned device runtime borrowed by this facade/session/runner; closing the child does not close it
-     * @param model detached frozen inference/training program and complete matching named values
-     * @param source borrowed training source whose signatures, epoch geometry and consumed cursor must match the run plan
-     * @param options immutable total-epoch plan and optional validation/plateau/accumulation controls
-     * @param trace run trace accumulator whose context coordinates capture/lowering with the borrowed runtime
-     * @return an owned runner borrowing the supplied runtime and sources
-     */
-    public static TrainingRunner create(DeviceRuntime runtime, ModelArtifact model, BatchSource source,
-                                        RunOptions options, RunTrace trace) {
-        return construct(runtime, model, source, null, options, trace, null);
+        return attach(session, source, validation, options, null, null);
     }
 
     /**
@@ -285,14 +237,14 @@ public final class TrainingRunner implements AutoCloseable {
      * @param runtime caller-owned device runtime borrowed by this facade/session/runner; closing the child does not close it
      * @param model detached frozen inference/training program and complete matching named values
      * @param source borrowed training source whose signatures, epoch geometry and consumed cursor must match the run plan
-     * @param validation independent borrowed validation source whose inputs match the frozen inference-mode evaluation ABI
+     * @param validation independent borrowed evaluation source, or {@code null} for training alone
      * @param options immutable total-epoch plan and optional validation/plateau/accumulation controls
      * @param trace run trace accumulator whose context coordinates capture/lowering with the borrowed runtime
      * @return an owned runner borrowing the supplied runtime and sources
      */
     public static TrainingRunner create(DeviceRuntime runtime, ModelArtifact model, BatchSource source,
                                         BatchSource validation, RunOptions options, RunTrace trace) {
-        return construct(runtime, model, source, Objects.requireNonNull(validation, "validation"), options, trace, null);
+        return construct(runtime, model, source, validation, options, trace, null);
     }
 
     /**
@@ -303,31 +255,14 @@ public final class TrainingRunner implements AutoCloseable {
      * @param runtime caller-owned device runtime borrowed by this facade/session/runner; closing the child does not close it
      * @param checkpoint complete detached run continuation document with frozen model, cursors, plan and observed histories
      * @param source borrowed training source whose signatures, epoch geometry and consumed cursor must match the run plan
-     * @param trace run trace accumulator whose context coordinates capture/lowering with the borrowed runtime
-     * @return a new owned runner restoring complete saved state, consumed cursors and observed histories
-     */
-    public static TrainingRunner resume(DeviceRuntime runtime, RunCheckpoint checkpoint,
-                                        BatchSource source, RunTrace trace) {
-        Objects.requireNonNull(checkpoint, "checkpoint");
-        return construct(runtime, checkpoint.model(), source, null, checkpoint.options(), trace, checkpoint);
-    }
-
-    /**
-     * Resumes a saved full run when called as a factory, or clears the active pause request in the no-argument control overload.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runner"}
-     * @param runtime caller-owned device runtime borrowed by this facade/session/runner; closing the child does not close it
-     * @param checkpoint complete detached run continuation document with frozen model, cursors, plan and observed histories
-     * @param source borrowed training source whose signatures, epoch geometry and consumed cursor must match the run plan
-     * @param validation independent borrowed validation source whose inputs match the frozen inference-mode evaluation ABI
+     * @param validation independent borrowed evaluation source, or {@code null} for training alone
      * @param trace run trace accumulator whose context coordinates capture/lowering with the borrowed runtime
      * @return a new owned runner restoring complete saved state, consumed cursors and observed histories
      */
     public static TrainingRunner resume(DeviceRuntime runtime, RunCheckpoint checkpoint,
                                         BatchSource source, BatchSource validation, RunTrace trace) {
         Objects.requireNonNull(checkpoint, "checkpoint");
-        return construct(runtime, checkpoint.model(), source, Objects.requireNonNull(validation, "validation"),
+        return construct(runtime, checkpoint.model(), source, validation,
                 checkpoint.options(), trace, checkpoint);
     }
 
@@ -337,84 +272,73 @@ public final class TrainingRunner implements AutoCloseable {
         Objects.requireNonNull(runtime, "runtime");
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(trace, "trace");
-        Objects.requireNonNull(source, "source");
-        Objects.requireNonNull(options, "options");
-        if (checkpoint != null && checkpoint.validationSource().isPresent() != (validation != null)) {
-            throw new IllegalArgumentException("Resume requires exactly the saved validation source configuration");
+        var start = prepare(source, validation, options, checkpoint);
+        model.program().training().ifPresent(step -> validateControls(options,
+                model.program().evaluation().map(value -> value.metrics()).orElseGet(List::of),
+                step.learningRate(), step.optimizer().learningRate(), step.accumulationClear().isPresent()));
+        for (var signature : start.signatures()) {
+            Execution.validateInputs(model.program(), Execution.Phase.TRAINING, signature);
         }
-        requireValidationSource(source, validation, options);
-        validateMonitoring(options, model.program().evaluation().map(value -> value.metrics()).orElseGet(List::of));
-        if (options.plateau().isPresent()) {
-            var training = model.program().training().orElseThrow();
-            validatePlateau(options, training.learningRate(), training.optimizer().learningRate());
-        }
-        if (options.accumulationSteps() > 1 && model.program().training().orElseThrow().accumulationClear().isEmpty()) {
-            throw new IllegalArgumentException("Accumulation steps require a graph captured with gradient accumulation");
-        }
-        var cursor = checkpoint == null ? freshCursor(source) : checkpoint.source();
-        var progress = checkpoint == null ? new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0) : checkpoint.progress();
-        RunValidation.validateProgress(options, cursor, progress, source.batchesPerEpoch(), source.examplesPerEpoch());
-        var program = model.program();
-        for (var signature : signatures(source, "Training")) {
-            Execution.validateInputs(program, Execution.Phase.TRAINING, signature);
-        }
-        if (validation != null) {
-            for (var signature : signatures(validation, "Validation")) {
-                Execution.validateInputs(program, Execution.Phase.EVALUATION, signature);
-            }
+        for (var signature : start.validationSignatures()) {
+            Execution.validateInputs(model.program(), Execution.Phase.EVALUATION, signature);
         }
         TrainingSession session = Execution.on(runtime, trace.context()).load(model).compileTraining();
         try {
-            return attach(session, source, validation, options, checkpoint, false);
+            return attach(session, source, validation, options, checkpoint, start);
         } catch (RuntimeException | Error failure) {
             closeOnFailure(session, failure);
             throw failure;
         }
     }
 
+    /** The runner must use the exact signatures admitted before compilation. */
+    private record Start(BatchSourceState cursor, BatchSourceState validationCursor, RunProgress progress,
+                         List<List<TensorDescriptor>> signatures, List<List<TensorDescriptor>> validationSignatures) {}
+
+    private static Start prepare(BatchSource source, BatchSource validation, RunOptions options, RunCheckpoint checkpoint) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(options, "options");
+        requireValidationSource(source, validation, options);
+        if (checkpoint != null && checkpoint.validationSource().isPresent() != (validation != null)) {
+            throw new IllegalArgumentException("Resume requires exactly the saved validation source configuration");
+        }
+        var cursor = checkpoint == null ? freshCursor(source) : checkpoint.source();
+        var progress = checkpoint == null ? new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0) : checkpoint.progress();
+        RunValidation.validateProgress(options, cursor, progress, source.batchesPerEpoch(), source.examplesPerEpoch());
+        var validationCursor = validation == null ? null
+                : checkpoint == null ? freshCursor(validation) : checkpoint.validationSource().orElseThrow();
+        return new Start(cursor, validationCursor, progress, signatures(source, "Training"),
+                validation == null ? List.of() : signatures(validation, "Validation"));
+    }
+
     private static List<List<TensorDescriptor>> signatures(BatchSource source, String phase) {
         var signatures = source.inputSignatures();
         if (signatures.isEmpty()) throw new IllegalArgumentException(phase + " source has no signatures");
-        return signatures;
+        return signatures.stream().map(List::copyOf).toList();
     }
 
     private static TrainingRunner attach(TrainingSession session, BatchSource source, BatchSource validation,
-                                         RunOptions options, RunCheckpoint checkpoint, boolean checkSignatures) {
+                                         RunOptions options, RunCheckpoint checkpoint, Start start) {
         Objects.requireNonNull(session, "session");
-        Objects.requireNonNull(source, "source");
-        Objects.requireNonNull(options, "options");
         synchronized (session.runtime()) {
             session.runtime().checkAccess();
             if (session.isClosed()) throw new IllegalStateException("Training session is closed");
-            requireValidationSource(source, validation, options);
-            if (checkpoint != null && checkpoint.validationSource().isPresent() != (validation != null)) {
-                throw new IllegalArgumentException("Resume requires exactly the saved validation source configuration");
-            }
-            var cursor = checkpoint == null ? freshCursor(source) : checkpoint.source();
-            var progress = checkpoint == null ? new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0) : checkpoint.progress();
-            RunValidation.validateProgress(options, cursor, progress, source.batchesPerEpoch(), source.examplesPerEpoch());
-            if (checkSignatures) {
-                for (var signature : signatures(source, "Training")) session.validateInputDescriptors(signature);
-            }
-            BatchSourceState validationCursor = null;
-            if (validation != null) {
-                if (!session.hasEvaluation()) throw new IllegalArgumentException("Validation requires a captured evaluation program");
-                if (checkSignatures) {
-                    for (var signature : signatures(validation, "Validation")) session.validateEvaluationInputDescriptors(signature);
+            if (start == null) {
+                start = prepare(source, validation, options, checkpoint);
+                if (validation != null && !session.hasEvaluation()) {
+                    throw new IllegalArgumentException("Validation requires a captured evaluation program");
                 }
-                validationCursor = checkpoint == null ? freshCursor(validation) : checkpoint.validationSource().orElseThrow();
-            }
-            validateMonitoring(options, validation == null ? List.of() : session.evaluationMetricNames());
-            validatePlateau(options, session.learningRateSchedule(), session.optimizer().learningRate());
-            if (options.accumulationSteps() > 1 && !session.hasGradientAccumulation()) {
-                throw new IllegalArgumentException("Accumulation steps require a graph captured with gradient accumulation");
+                validateControls(options, validation == null ? List.of() : session.evaluationMetricNames(),
+                        session.learningRateSchedule(), session.optimizer().learningRate(), session.hasGradientAccumulation());
+                start.signatures().forEach(session::validateInputDescriptors);
+                start.validationSignatures().forEach(session::validateEvaluationInputDescriptors);
             }
             if (options.monitor().isPresent() && options.monitor().orElseThrow().bestCheckpoint().isPresent()) session.program();
             RunMetrics metrics = checkpoint == null ? initialMetrics(session, validation, options) : checkpoint.metrics();
             RunValidation.validateMetrics(session.metricNames(),
                     validation == null ? List.of() : session.evaluationMetricNames(),
-                    cursor, validationCursor, source, validation, metrics);
-            var runner = new TrainingRunner(session, source, validation, options, cursor, progress, metrics, validationCursor);
+                    start.cursor(), start.validationCursor(), source, validation, metrics);
+            var runner = new TrainingRunner(session, source, validation, options, start, metrics);
             if (checkpoint != null) {
                 runner.configuration = checkpoint.configuration();
                 runner.configurationDirectory = checkpoint.directory();
@@ -431,7 +355,7 @@ public final class TrainingRunner implements AutoCloseable {
                         && runner.opening.bestAlias().equals(options.monitor().flatMap(ValidationMonitor::bestCheckpoint))))) {
                     runner.bestVersion = runner.opening.version();
                 }
-                restoreSources(source, cursor, validation, validationCursor);
+                restoreSources(source, start.cursor(), validation, start.validationCursor());
             }
             return runner;
         }
@@ -459,16 +383,17 @@ public final class TrainingRunner implements AutoCloseable {
         }
     }
 
-    private static void validateMonitoring(RunOptions options, List<String> names) {
+    private static void validateControls(RunOptions options, List<String> names, Optional<LearningRateSchedule> schedule,
+                                         double initialRate, boolean accumulation) {
         if (options.monitor().isPresent() && !names.contains(options.monitor().orElseThrow().metric())) {
             throw new IllegalArgumentException("Monitor metric is not in the frozen evaluation program");
         }
         if (options.plateau().isPresent() && !names.contains(options.plateau().orElseThrow().metric())) {
             throw new IllegalArgumentException("Plateau metric is not in the frozen evaluation program");
         }
-    }
-
-    private static void validatePlateau(RunOptions options, Optional<LearningRateSchedule> schedule, double initialRate) {
+        if (options.accumulationSteps() > 1 && !accumulation) {
+            throw new IllegalArgumentException("Accumulation steps require a graph captured with gradient accumulation");
+        }
         if (options.plateau().isEmpty()) return;
         if (schedule.isEmpty()) throw new IllegalArgumentException("Plateau scheduling requires a runtime learning-rate graph");
         if (options.plateau().orElseThrow().minRate() > initialRate) {

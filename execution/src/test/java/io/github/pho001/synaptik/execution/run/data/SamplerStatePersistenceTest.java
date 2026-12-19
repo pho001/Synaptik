@@ -101,7 +101,7 @@ class SamplerStatePersistenceTest {
         try (var runtime = XlaBackend.open();
              var source = new RecordingSource(open(provider, file, SEED, true, 2))) {
             RunCheckpoint expected;
-            try (var runner = TrainingRunner.create(runtime, initial(runtime), source,
+            try (var runner = TrainingRunner.create(runtime, initial(runtime), source, null,
                     RunOptions.epochs(2), new RunTrace())) {
                 source.onAdvance = () -> {
                     if (source.consumed.size() == SAVE_AFTER) saved.set(runner.saveRun(modelFile));
@@ -119,7 +119,7 @@ class SamplerStatePersistenceTest {
             assertArrayEquals(goldenPayload(true), checkpoint.source().payload());
 
             try (var reopened = open(provider, file, -SEED, false, 0);
-                 var runner = TrainingRunner.resume(runtime, checkpoint, reopened, new RunTrace())) {
+                 var runner = TrainingRunner.resume(runtime, checkpoint, reopened, null, new RunTrace())) {
                 assertEquals(checkpoint.source(), reopened.snapshot());
                 assertBatch(source.consumed.get(SAVE_AFTER), reopened.peek());
                 assertEquals(checkpoint.source(), reopened.snapshot());

@@ -68,7 +68,7 @@ class SchedulerBuilderTest {
             var options = RunOptions.epochs(2);
             var pristineTrain = train.snapshot();
             var pristineValidation = validation.snapshot();
-            assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(builder, train,
+            assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(builder, train, null,
                     options.reduceOnPlateau(ReduceLROnPlateau.minimize("loss"))));
             assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(builder, train, validation,
                     options.reduceOnPlateau(ReduceLROnPlateau.minimize("missing"))));

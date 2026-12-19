@@ -39,7 +39,7 @@ try (var runner = TrainingRunner.create(training, batches, validation, options))
 }
 ```
 
-For training without validation, use `TrainingRunner.create(training, batches, RunOptions.epochs(2))`. To sum gradients over multiple microbatches, pass options such as `RunOptions.epochs(2).accumulationSteps(4)`; see [SUM accumulation](training-optimization.md#sum-accumulation-not-implicit-averaging).
+For training without validation, use `TrainingRunner.create(training, batches, null, RunOptions.epochs(2))`. To sum gradients over multiple microbatches, pass options such as `RunOptions.epochs(2).accumulationSteps(4)`; see [SUM accumulation](training-optimization.md#sum-accumulation-not-implicit-averaging).
 
 In the complete example, two independent cursors read the **same one-sample dataset** so the numbers can be checked by hand. Use held-out validation data for a real experiment.
 

@@ -1437,7 +1437,7 @@ class StudioWorkflowTest {
 
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var data = BatchFiles.open(directory.resolve("authored-training.synbatches"));
-             var resumed = TrainingRunner.resume(runtime, RunFiles.load(checkpointPath), data, new RunTrace())) {
+             var resumed = TrainingRunner.resume(runtime, RunFiles.load(checkpointPath), data, null, new RunTrace())) {
             assertEquals(boundary.source(), data.snapshot());
             assertEquals(-1L, HostValue.longs(Shape.of(3), 2, 4, 2).data().mismatch(data.peek().inputs().get(1).data()));
         }
@@ -1760,7 +1760,7 @@ class StudioWorkflowTest {
                 @Override public void close() {}
             }
             var stop = new StopAfterFirstBatch();
-            try (var runner = TrainingRunner.create(runtime, initial, stop, RunOptions.epochs(2), new RunTrace())) {
+            try (var runner = TrainingRunner.create(runtime, initial, stop, null, RunOptions.epochs(2), new RunTrace())) {
                 stop.runner = runner;
                 runner.run();
                 assertEquals(RunPhase.STOPPED, runner.snapshot().phase());
@@ -1893,7 +1893,7 @@ class StudioWorkflowTest {
              var before = Execution.on(runtime).load(reopened.model()).compileInference();
              var after = Execution.on(runtime).load(saved).compileInference();
              var data = BatchFiles.open(batches);
-             var resumed = TrainingRunner.resume(runtime, reopened, data, new RunTrace())) {
+             var resumed = TrainingRunner.resume(runtime, reopened, data, null, new RunTrace())) {
             assertTrue(before.run(List.of(input)).getFirst().toFloatArray()[0] < 0);
             assertArrayEquals(new float[]{0}, after.run(List.of(input)).getFirst().toFloatArray());
             assertEquals(boundary.source(), data.snapshot());

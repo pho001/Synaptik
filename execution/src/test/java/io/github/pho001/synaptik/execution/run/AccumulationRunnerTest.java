@@ -48,7 +48,7 @@ class AccumulationRunnerTest {
                 batch(DataType.FLOAT64, DataType.FLOAT64, 1), batch(DataType.FLOAT64, DataType.FLOAT64, 1)));
         var trace = new RunTrace();
         try (var runtime = XlaBackend.open(trace.context()); var source = BatchFiles.open(data);
-             var runner = TrainingRunner.create(runtime, scalar(runtime, PrecisionPolicy.FLOAT64, false), source,
+             var runner = TrainingRunner.create(runtime, scalar(runtime, PrecisionPolicy.FLOAT64, false), source, null,
                      RunOptions.epochs(1).accumulationSteps(2), trace)) {
             long compiled = stats(trace, TracePhase.COMPILE).count();
             long uploaded = stats(trace, TracePhase.HOST_TO_DEVICE).bytes();
@@ -79,7 +79,7 @@ class AccumulationRunnerTest {
                             "layers/0/bias", host(DataType.FLOAT64, 1).data().toArray(JAVA_BYTE))))
                     .optimizer(new AdamW(.02, .5, .75, .2, .1)).parameterGroups(groups).gradientAccumulation()
                     .learningRate(LearningRateSchedule.warmupCosine(2, 20).minRatio(.2)).compile();
-            try (var runner = TrainingRunner.create(session, source, RunOptions.epochs(1).accumulationSteps(2))) {
+            try (var runner = TrainingRunner.create(session, source, null, RunOptions.epochs(1).accumulationSteps(2))) {
                 runner.run();
                 double w = 2, bias = 1, momentum = 0, first = 0, second = 0;
                 for (int step = 1; step <= 2; step++) {
@@ -124,14 +124,14 @@ class AccumulationRunnerTest {
                     .learningRate(LearningRateSchedule.warmupCosine(3, 12).minRatio(.2)).compile()) {
                 initial = session.artifact();
             }
-            try (var runner = TrainingRunner.create(runtime, initial, source, options, new RunTrace())) {
+            try (var runner = TrainingRunner.create(runtime, initial, source, null, options, new RunTrace())) {
                 runner.run();
                 expected = runner.checkpoint();
             }
         }
         Path saved = directory.resolve("pending.synmodel");
         try (var runtime = XlaBackend.open(); var source = new Hook(BatchFiles.open(data, 31, true));
-             var runner = TrainingRunner.create(runtime, initial, source, options, new RunTrace())) {
+             var runner = TrainingRunner.create(runtime, initial, source, null, options, new RunTrace())) {
             source.onAdvance = () -> { if (source.snapshot().position() == 2) runner.requestStop(); };
             runner.run();
             var checkpoint = runner.checkpoint();
@@ -140,7 +140,7 @@ class AccumulationRunnerTest {
             RunFiles.save(saved, checkpoint);
         }
         try (var runtime = XlaBackend.open(); var source = BatchFiles.open(data, -19, false);
-             var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), source, new RunTrace())) {
+             var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), source, null, new RunTrace())) {
             runner.run();
             var actual = runner.checkpoint();
             assertState(expected.model().state(), actual.model().state());
@@ -165,7 +165,7 @@ class AccumulationRunnerTest {
             Path valid = file(precision.name() + "-valid", List.of(batch(input, target, 1)));
             ModelArtifact pending;
             try (var runtime = XlaBackend.open(); var source = BatchFiles.open(data);
-                 var runner = TrainingRunner.create(runtime, scalar(runtime, precision, true), source,
+                 var runner = TrainingRunner.create(runtime, scalar(runtime, precision, true), source, null,
                          RunOptions.epochs(1).accumulationSteps(2), new RunTrace())) {
                 runner.run();
                 pending = runner.checkpoint().model();
@@ -177,7 +177,7 @@ class AccumulationRunnerTest {
                 assertEquals(0, pending.state().data("training/loss_scale/finite_steps").get(JAVA_LONG_UNALIGNED, 0));
             }
             try (var runtime = XlaBackend.open(); var source = BatchFiles.open(valid);
-                 var runner = TrainingRunner.create(runtime, pending, source, RunOptions.epochs(1), new RunTrace())) {
+                 var runner = TrainingRunner.create(runtime, pending, source, null, RunOptions.epochs(1), new RunTrace())) {
                 runner.run();
                 var state = runner.checkpoint().model().state();
                 assertEquals(1.5, scalar(state, "layers/0/weight"), precision.toString());
@@ -200,7 +200,7 @@ class AccumulationRunnerTest {
         });
         RunCheckpoint checkpoint;
         try (var runtime = XlaBackend.open(context); var source = BatchFiles.open(data);
-             var runner = TrainingRunner.create(runtime, scalar(runtime, PrecisionPolicy.FLOAT64, false), source,
+             var runner = TrainingRunner.create(runtime, scalar(runtime, PrecisionPolicy.FLOAT64, false), source, null,
                      RunOptions.epochs(1).accumulationSteps(3), new RunTrace())) {
             armed.set(true);
             assertSame(fault, assertThrows(AssertionError.class, runner::run));
@@ -212,7 +212,7 @@ class AccumulationRunnerTest {
             assertEquals(new LearningRateState(0, .125, .5), checkpoint.metrics().learningRate().orElseThrow());
         }
         try (var runtime = XlaBackend.open(); var source = BatchFiles.open(data);
-             var runner = TrainingRunner.resume(runtime, checkpoint, source, new RunTrace())) {
+             var runner = TrainingRunner.resume(runtime, checkpoint, source, null, new RunTrace())) {
             runner.run();
             assertEquals(new AccumulationState(1, 0), runner.snapshot().metrics().accumulation().orElseThrow());
             assertEquals(1.25, scalar(runner.modelArtifact().state(), "layers/0/weight"));

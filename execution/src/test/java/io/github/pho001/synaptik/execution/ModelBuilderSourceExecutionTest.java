@@ -129,7 +129,7 @@ class ModelBuilderSourceExecutionTest {
                     .objective(descriptor, (prediction, desired) -> prediction.sub(desired).sum())
                     .optimizer(new Sgd(.125, .5, 0));
             StateSnapshot trained;
-            try (var runner = TrainingRunner.create(training, source, RunOptions.epochs(1))) {
+            try (var runner = TrainingRunner.create(training, source, null, RunOptions.epochs(1))) {
                 runner.run();
                 var checkpoint = runner.checkpoint();
                 assertEquals(36d, checkpoint.progress().lastLoss().orElseThrow());

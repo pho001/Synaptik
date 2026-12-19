@@ -86,7 +86,7 @@ public final class LanguageModel {
                         .metric("cross-entropy", (p, y) -> MetricValue.mean(tokenLosses(p, y), validTargets(y)))
                         // These explicit demo values remain representable in pure F16/BF16 too.
                         .optimizer(new Adam(decimal(config, "learning-rate"), .9, .99, 1e-4, 0));
-                try (var runner = TrainingRunner.create(training, source, RunOptions.epochs(integer(config, "epochs")))) {
+                try (var runner = TrainingRunner.create(training, source, null, RunOptions.epochs(integer(config, "epochs")))) {
                     execute(runner, source, output);
                 }
             }
@@ -145,7 +145,7 @@ public final class LanguageModel {
         var checkpoint = RunFiles.load(output.resolve(RUN));
         try (var source = source(windows, config, args.stopAfter());
              var runtime = Runtimes.open(RuntimeConfiguration.defaults());
-             var runner = TrainingRunner.resume(runtime, checkpoint, source, new RunTrace())) {
+             var runner = TrainingRunner.resume(runtime, checkpoint, source, null, new RunTrace())) {
             execute(runner, source, output);
         }
     }

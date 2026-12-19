@@ -49,7 +49,7 @@ class SchedulerRunnerTest {
         var rates = new ArrayList<Double>();
         var trace = new RunTrace();
         try (var runtime = XlaBackend.open(trace.context()); var source = new HookSource(BatchFiles.open(data));
-             var runner = TrainingRunner.create(runtime, initial(runtime, DataType.FLOAT64, schedule, false), source,
+             var runner = TrainingRunner.create(runtime, initial(runtime, DataType.FLOAT64, schedule, false), source, null,
                      RunOptions.epochs(8), trace)) {
             source.onPeek = () -> rates.add(runner.snapshot().metrics().learningRate().orElseThrow().rate());
             long compilations = stats(trace, TracePhase.COMPILE).count();
@@ -82,7 +82,7 @@ class SchedulerRunnerTest {
             var observed = new ArrayList<LearningRateState>();
             try (var runtime = XlaBackend.open(); var source = new HookSource(BatchFiles.open(data));
                  var runner = TrainingRunner.create(runtime,
-                         initial(runtime, type, LearningRateSchedule.warmupCosine(2, 6).minRatio(.2), true), source,
+                         initial(runtime, type, LearningRateSchedule.warmupCosine(2, 6).minRatio(.2), true), source, null,
                          RunOptions.epochs(1), new RunTrace())) {
                 source.onPeek = () -> observed.add(runner.snapshot().metrics().learningRate().orElseThrow());
                 runner.run();
@@ -220,7 +220,7 @@ class SchedulerRunnerTest {
         RunCheckpoint pending;
         try (var runtime = XlaBackend.open(context); var source = BatchFiles.open(data);
              var runner = TrainingRunner.create(runtime, initial(runtime, DataType.FLOAT64,
-                     LearningRateSchedule.warmupCosine(2, 6), false), source, RunOptions.epochs(2), new RunTrace())) {
+                     LearningRateSchedule.warmupCosine(2, 6), false), source, null, RunOptions.epochs(2), new RunTrace())) {
             armed.set(true);
             assertSame(fault, assertThrows(AssertionError.class, runner::run));
             armed.set(false);
@@ -231,7 +231,7 @@ class SchedulerRunnerTest {
             assertEquals(1.75, weight(pending.model().state(), DataType.FLOAT64));
         }
         try (var runtime = XlaBackend.open(); var source = BatchFiles.open(data);
-             var runner = TrainingRunner.resume(runtime, pending, source, new RunTrace())) {
+             var runner = TrainingRunner.resume(runtime, pending, source, null, new RunTrace())) {
             runner.run();
             assertEquals(2, runner.snapshot().metrics().learningRate().orElseThrow().updates());
             assertEquals(1.3125, weight(runner.modelArtifact().state(), DataType.FLOAT64));

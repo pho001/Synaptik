@@ -215,8 +215,7 @@ final class WorkflowLearning {
         long epochs = options.epochs();
         try (var selected = compiler.open(trace.context())) {
             var runtime = selected == null ? context.execution().runtime() : selected;
-            try (var runner = valid == null ? TrainingRunner.create(runtime, program, train, options, trace)
-                    : TrainingRunner.create(runtime, program, train, valid, options, trace)) {
+            try (var runner = TrainingRunner.create(runtime, program, train, valid, options, trace)) {
                 runner.configuration(config);
                 context.progress().accept("Training · " + epochs + " epochs…");
                 context.observer().trainingStarted(block, liveLoss(runner, valid != null, config, 0, epochs));
@@ -292,8 +291,7 @@ final class WorkflowLearning {
             var trace = new RunTrace();
             try (var selected = compiler.open(trace.context())) {
                 var runtime = selected == null ? context.execution().runtime() : selected;
-                try (var runner = valid == null ? TrainingRunner.resume(runtime, checkpoint, train, trace)
-                        : TrainingRunner.resume(runtime, checkpoint, train, valid, trace)) {
+                try (var runner = TrainingRunner.resume(runtime, checkpoint, train, valid, trace)) {
                     context.progress().accept("Resuming training through epoch " + target + "…");
                     context.observer().trainingStarted(block, liveLoss(runner, valid != null, saved.configuration(), before, target));
                     long started = System.nanoTime();

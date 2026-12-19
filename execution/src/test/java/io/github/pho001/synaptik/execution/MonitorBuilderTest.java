@@ -70,7 +70,7 @@ class MonitorBuilderTest {
             var pristineTrain = train.snapshot();
             var pristineValidation = validation.snapshot();
             var options = RunOptions.epochs(2).monitor(ValidationMonitor.minimize("loss"));
-            assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(builder, train, options));
+            assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(builder, train, null, options));
             assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(builder, train, validation, options));
             builder.metric("loss", (value, target) -> MetricValue.mean(value));
             var failure = assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(builder, train, validation,

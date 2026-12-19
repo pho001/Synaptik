@@ -841,7 +841,7 @@ public final class TrainingExamples {
             var training = Execution.on(runtime).training(model)
                     .objective(input, (p, t) -> p.sub(t).mul(p.sub(t)).sum())
                     .optimizer(new Sgd(.125));
-            var runner = TrainingRunner.create(training, source, RunOptions.epochs(2));
+            var runner = TrainingRunner.create(training, source, null, RunOptions.epochs(2));
             try (runner) {
                 if (runner.snapshot().phase() != RunPhase.READY) throw new AssertionError("Initial phase");
                 runner.requestPause(); // Sets a request; READY does not falsely become PAUSED.

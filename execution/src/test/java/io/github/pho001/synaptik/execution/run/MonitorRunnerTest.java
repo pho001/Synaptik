@@ -446,7 +446,7 @@ class MonitorRunnerTest {
         Path bestPath = directory.resolve("reserved.synmodel");
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation())) {
             var session = Execution.on(runtime).load(initial(runtime)).compileTraining();
-            assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(session, train,
+            assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(session, train, null,
                     RunOptions.epochs(3).monitor(ValidationMonitor.minimize("score"))));
             assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(session, train, val,
                     RunOptions.epochs(3).monitor(ValidationMonitor.minimize("missing"))));

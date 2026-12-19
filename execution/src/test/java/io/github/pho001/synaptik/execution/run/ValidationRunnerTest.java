@@ -103,7 +103,7 @@ class ValidationRunnerTest {
                      .objective(model.outputDescriptor(), (p, y) -> p.sub(y).sum())
                      .metric("a", (p, y) -> MetricValue.mean(p, y.cast(DataType.BOOL)))
                      .metric("b", (p, y) -> MetricValue.mean(y, y.cast(DataType.BOOL)))
-                     .optimizer(new Sgd(.125)), train, RunOptions.epochs(1))) {
+                     .optimizer(new Sgd(.125)), train, null, RunOptions.epochs(1))) {
             var saved = runner.checkpoint();
             var names = saved.model().program().training().orElseThrow().metrics();
             assertEquals(List.of("a", "b"), names);
@@ -298,7 +298,7 @@ class ValidationRunnerTest {
         }
         // A run without validation must follow the identical optimizer/BN/RNG/scaler trajectory.
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data, 31, true);
-             var runner = TrainingRunner.create(runtime, initial, train, RunOptions.epochs(3), new RunTrace())) {
+             var runner = TrainingRunner.create(runtime, initial, train, null, RunOptions.epochs(3), new RunTrace())) {
             runner.run();
             assertState(expected, runner.modelArtifact().state());
         }
@@ -380,7 +380,7 @@ class ValidationRunnerTest {
                 assertEquals(Long.MAX_VALUE, checkpoint.metrics().validation().orElseThrow().metrics().totals().getFirst().count());
                 assertEquals(RunPhase.FAILED, runner.snapshot().phase());
                 assertThrows(IllegalArgumentException.class,
-                        () -> TrainingRunner.resume(runtime, checkpoint, train, new RunTrace()));
+                        () -> TrainingRunner.resume(runtime, checkpoint, train, null, new RunTrace()));
             }
         }
     }

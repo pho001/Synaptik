@@ -194,7 +194,7 @@ class LazyPipelineRunnerTest {
                         new TensorDescriptor(DataType.INT64, Shape.of(width)), new TensorDescriptor(DataType.BOOL, Shape.of(width)),
                         new TensorDescriptor(DataType.FLOAT64, Shape.of(1))))
                         .batchSize(2).lastBatch(LastBatch.REQUIRE_FULL).prefetch(1).build();
-                     var runner = TrainingRunner.create(builder.compile(), source, RunOptions.epochs(1))) {
+                     var runner = TrainingRunner.create(builder.compile(), source, null, RunOptions.epochs(1))) {
                     runner.run();
                     full = runner.modelArtifact().state();
                     assertEquals(width == 2 ? 1 : 2, runner.snapshot().metrics().accumulation().orElseThrow().optimizerUpdates());
@@ -231,7 +231,7 @@ class LazyPipelineRunnerTest {
                      .objective(model.outputDescriptor(), (p, y) -> { var e = p.sub(y); return e.mul(e).sum(); })
                      .initialState(model.initialState(Map.of("layers/0/weight", HostValue.doubles(Shape.of(3, 1), 1, 1, 1)
                              .data().toArray(JAVA_BYTE))))
-                     .optimizer(new Sgd(.125)), source, RunOptions.epochs(1))) {
+                     .optimizer(new Sgd(.125)), source, null, RunOptions.epochs(1))) {
             runner.run();
             var state = runner.modelArtifact().state();
             assertArrayEquals(new double[]{.9658203125, .931640625, .86328125}, HostValue.copyOf(

@@ -166,7 +166,7 @@ class PromotedRunExecutionTest {
 
     private static RunCheckpoint resumeOneBatch(DeviceRuntime runtime, Path data, RunCheckpoint checkpoint) throws IOException {
         try (var source = new StopAfterAdvance(BatchFiles.open(data));
-             var runner = TrainingRunner.resume(runtime, checkpoint, source, new RunTrace())) {
+             var runner = TrainingRunner.resume(runtime, checkpoint, source, null, new RunTrace())) {
             return runOneBatch(runner, source);
         }
     }

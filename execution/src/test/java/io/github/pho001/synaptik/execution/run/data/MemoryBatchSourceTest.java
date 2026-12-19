@@ -167,7 +167,7 @@ class MemoryBatchSourceTest {
             }
             try (var runner = TrainingRunner.create(Execution.on(runtime).training(model)
                     .objective(model.outputDescriptor(), (prediction, target) -> prediction.sub(target).sum())
-                    .optimizer(new Sgd(.125)), source, RunOptions.epochs(1))) {
+                    .optimizer(new Sgd(.125)), source, null, RunOptions.epochs(1))) {
                 assertThrows(RuntimeException.class, runner::run);
                 assertEquals(RunPhase.FAILED, runner.snapshot().phase());
                 assertEquals(1, runner.snapshot().progress().completedBatches());

@@ -223,7 +223,7 @@ class DeviceInitializationTest {
         BatchFiles.save(path, List.of(new TrainingBatch(batch(), 1), new TrainingBatch(batch(), 1)));
         try (var runtime = XlaBackend.open(); var source = BatchFiles.open(path);
              var runner = TrainingRunner.create(training(Execution.on(runtime), model(SCALAR, spy)).initializeOnDevice(),
-                     source, RunOptions.epochs(1))) {
+                     source, null, RunOptions.epochs(1))) {
             runner.run();
             StateSnapshot expectedModel = values(1.125, 1);
             var expectedSchema = new StateSchema(List.of(SCHEMA.entry("offset"), SCHEMA.entry("weight"),

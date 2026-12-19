@@ -70,7 +70,7 @@ class TrainingRunnerTest {
         var batch = new TrainingBatch(List.of(HostValue.doubles(Shape.scalar(), 3)), 1);
         try (var source = new MemorySource(List.of(batch)); var runtime = XlaBackend.open()) {
             var builder = Execution.on(runtime).training(step).initialState(initial);
-            try (var runner = TrainingRunner.create(builder, source, RunOptions.epochs(3).accumulationSteps(1))) {
+            try (var runner = TrainingRunner.create(builder, source, null, RunOptions.epochs(3).accumulationSteps(1))) {
                 runner.run();
                 assertEquals(3.75, runner.snapshot().progress().lastLoss().orElseThrow());
                 assertEquals(3, runner.snapshot().progress().completedBatches());
@@ -115,7 +115,7 @@ class TrainingRunnerTest {
             var builder = Execution.on(runtime, trace.context()).training(model)
                     .objective(SCALAR, TrainingRunnerTest::squaredError)
                     .optimizer(new Sgd(RATE));
-            try (var runner = TrainingRunner.create(builder, source, RunOptions.epochs(3))) {
+            try (var runner = TrainingRunner.create(builder, source, null, RunOptions.epochs(3))) {
                 assertEquals(0, stats(trace, TracePhase.DEVICE_TO_HOST).count(), "Opening must not download model state");
                 assertEquals(compilations, stats(trace, TracePhase.COMPILE).count());
                 assertEquals(stateUploads.count(), stats(trace, TracePhase.HOST_TO_DEVICE).count());
@@ -151,12 +151,16 @@ class TrainingRunnerTest {
                     .objective(SCALAR, TrainingRunnerTest::squaredError)
                     .optimizer(new Sgd(RATE)).compile();
             try {
+                var unsupported = assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(
+                        session, wrong, null, RunOptions.epochs(1).accumulationSteps(2)));
+                assertTrue(unsupported.getMessage().contains("gradient accumulation"), unsupported::getMessage);
                 assertThrows(IllegalArgumentException.class,
-                        () -> TrainingRunner.create(session, wrong, RunOptions.epochs(1)));
+                        () -> TrainingRunner.create(session, wrong, null, RunOptions.epochs(1)));
                 assertEquals(0, wrong.snapshot().position());
                 assertEquals(4, session.run(batch(1, 0, 1).inputs()).toDoubleArray()[0]);
                 var before = trace.snapshot();
-                try (var runner = TrainingRunner.create(session, source, RunOptions.epochs(1))) {
+                try (var runner = TrainingRunner.create(session, source, null, RunOptions.epochs(1))) {
+                    assertEquals(1, source.signatureReads);
                     assertEquals(before, trace.snapshot(), "Attachment must perform no native work");
                     runner.run();
                     double weight = 2 - RATE * 4;
@@ -171,7 +175,7 @@ class TrainingRunnerTest {
                 }
                 assertThrows(IllegalStateException.class, () -> session.run(batch(1, 0, 1).inputs()));
                 assertThrows(IllegalStateException.class,
-                        () -> TrainingRunner.create(session, source, RunOptions.epochs(1)));
+                        () -> TrainingRunner.create(session, source, null, RunOptions.epochs(1)));
             } finally {
                 session.close();
             }
@@ -184,7 +188,8 @@ class TrainingRunnerTest {
         try (var runtime = XlaBackend.open(trace.context())) {
             ModelArtifact model = artifact(runtime, PrecisionPolicy.FLOAT64);
             try (var source = source();
-                 var runner = TrainingRunner.create(runtime, model, source, RunOptions.epochs(3), trace)) {
+                 var runner = TrainingRunner.create(runtime, model, source, null, RunOptions.epochs(3), trace)) {
+                assertEquals(1, source.signatureReads);
                 RunSnapshot initial = runner.snapshot();
                 long downloads = stats(trace, TracePhase.DEVICE_TO_HOST).count();
                 long downloadBytes = stats(trace, TracePhase.DEVICE_TO_HOST).bytes();
@@ -230,7 +235,7 @@ class TrainingRunnerTest {
         try (var runtime = XlaBackend.open(firstTrace.context())) {
             initial = adamArtifact(runtime);
             try (var source = source();
-                 var runner = TrainingRunner.create(runtime, initial, source, RunOptions.epochs(3), firstTrace)) {
+                 var runner = TrainingRunner.create(runtime, initial, source, null, RunOptions.epochs(3), firstTrace)) {
                 runner.run();
                 expected = runner.modelArtifact().state();
                 expectedProgress = runner.snapshot().progress();
@@ -240,7 +245,7 @@ class TrainingRunnerTest {
             Path path = directory.resolve("continued-" + stopAfter + ".run");
             var partialTrace = new RunTrace();
             try (var runtime = XlaBackend.open(partialTrace.context()); var source = source();
-                 var runner = TrainingRunner.create(runtime, initial, source, RunOptions.epochs(3), partialTrace)) {
+                 var runner = TrainingRunner.create(runtime, initial, source, null, RunOptions.epochs(3), partialTrace)) {
                 source.onAdvance = () -> {
                     if (source.advances == stopAfter) runner.requestStop();
                 };
@@ -259,7 +264,7 @@ class TrainingRunnerTest {
             }
             var resumedTrace = new RunTrace();
             try (var runtime = XlaBackend.open(resumedTrace.context()); var source = source();
-                 var runner = TrainingRunner.resume(runtime, RunFiles.load(path), source, resumedTrace)) {
+                 var runner = TrainingRunner.resume(runtime, RunFiles.load(path), source, null, resumedTrace)) {
                 assertEquals(stopAfter == 3 ? 0 : 1, source.epoch);
                 assertEquals(stopAfter == 3 ? 3 : 1, source.position);
                 runner.run();
@@ -284,7 +289,7 @@ class TrainingRunnerTest {
         Thread worker = Thread.ofPlatform().start(() -> {
             var trace = new RunTrace();
             try (var runtime = XlaBackend.open(trace.context()); var source = source()) {
-                var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source,
+                var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source, null,
                         RunOptions.epochs(3), trace);
                 try (runner) {
                     source.onAdvance = () -> {
@@ -395,7 +400,7 @@ class TrainingRunnerTest {
             String winner = Artifacts.versionToken(path);
             assertNotEquals(opened.opening().orElseThrow().version(), winner);
 
-            try (var runner = TrainingRunner.resume(runtime, opened, source, new RunTrace())) {
+            try (var runner = TrainingRunner.resume(runtime, opened, source, null, new RunTrace())) {
                 var run = runner.saveRun(path);
                 var model = runner.saveModel(path);
                 var inference = runner.saveInference(path);
@@ -408,7 +413,7 @@ class TrainingRunnerTest {
             }
             assertEquals(winner, Artifacts.versionToken(path));
 
-            try (var runner = TrainingRunner.resume(runtime, RunFiles.load(path), source, new RunTrace())) {
+            try (var runner = TrainingRunner.resume(runtime, RunFiles.load(path), source, null, new RunTrace())) {
                 runner.configuration(Map.of("owner", "current runner"));
                 var run = runner.saveRun(path);
                 var model = runner.saveModel(path);
@@ -430,7 +435,7 @@ class TrainingRunnerTest {
             RunFiles.save(path, initialCheckpoint(runtime, source));
             var alias = Files.createLink(directory.resolve("alias.synmodel"), path);
             var winner = new AtomicReference<String>();
-            try (var runner = TrainingRunner.resume(runtime, RunFiles.load(path), source, new RunTrace())) {
+            try (var runner = TrainingRunner.resume(runtime, RunFiles.load(path), source, null, new RunTrace())) {
                 runner.configuration(Map.of("owner", "alias writer"));
                 var copy = runner.saveRun(alias);
                 var staleSave = copy.thenCompose(ignored -> {
@@ -465,7 +470,7 @@ class TrainingRunnerTest {
                 assertFalse(ArtifactPaths.samePublicationPath(path, alternate));
                 return;
             }
-            try (var runner = TrainingRunner.resume(runtime, RunFiles.load(path), source, new RunTrace())) {
+            try (var runner = TrainingRunner.resume(runtime, RunFiles.load(path), source, null, new RunTrace())) {
                 runner.configuration(Map.of("owner", "case-only save"));
                 var first = runner.saveRun(alternate);
                 var second = runner.saveModel(path);
@@ -488,7 +493,7 @@ class TrainingRunnerTest {
             try (var input = Files.newInputStream(path)) {
                 streamed = RunFiles.decode(Artifacts.readFrom(input, Files.size(path), ArtifactLimits.defaults())).orElseThrow();
             }
-            try (var runner = TrainingRunner.resume(runtime, streamed, source, new RunTrace())) {
+            try (var runner = TrainingRunner.resume(runtime, streamed, source, null, new RunTrace())) {
                 runner.configuration(recipe);
                 assertThrows(IOException.class, () -> RunFiles.save(copy, runner.checkpoint()));
                 assertFalse(Files.exists(copy));
@@ -506,7 +511,7 @@ class TrainingRunnerTest {
     void boundedSaveQueueCannotBlockStopAndEveryPendingFutureSettles() throws Exception {
         var trace = new RunTrace();
         try (var runtime = XlaBackend.open(trace.context()); var source = source()) {
-            var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source,
+            var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source, null,
                     RunOptions.epochs(1), trace);
             try (runner) {
                 var saves = new ArrayList<CompletableFuture<Path>>();
@@ -526,7 +531,7 @@ class TrainingRunnerTest {
             runner.close();
         }
         try (var runtime = XlaBackend.open(); var source = source()) {
-            var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source,
+            var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source, null,
                     RunOptions.epochs(1), new RunTrace());
             CompletableFuture<Path> pending = runner.saveRun(directory.resolve("closed.run"));
             runtime.close();
@@ -541,7 +546,7 @@ class TrainingRunnerTest {
     @Test
     void readsAndSavesShareBoundedQueueAndClosingSettlesEveryRequest() {
         try (var runtime = XlaBackend.open(); var source = source()) {
-            var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source,
+            var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source, null,
                     RunOptions.epochs(1), new RunTrace());
             var requests = new ArrayList<CompletableFuture<?>>();
             for (int i = 0; i < 16; i++) {
@@ -568,7 +573,7 @@ class TrainingRunnerTest {
             source.batches = List.of(source.batches.getFirst(), new TrainingBatch(
                     List.of(HostValue.floats(Shape.scalar(), .5f), HostValue.doubles(Shape.scalar(), 1)), 3),
                     source.batches.getLast());
-            try (var runner = TrainingRunner.create(runtime, initial, source, RunOptions.epochs(1), trace)) {
+            try (var runner = TrainingRunner.create(runtime, initial, source, null, RunOptions.epochs(1), trace)) {
                 source.onPeek = () -> {
                     if (source.position == 1) queued.set(runner.saveModel(directory.resolve("never.model")));
                 };
@@ -593,7 +598,7 @@ class TrainingRunnerTest {
     void failedSourceAcknowledgementCountsNativeCommitButForbidsUnsafeExports() throws Exception {
         var trace = new RunTrace();
         try (var runtime = XlaBackend.open(trace.context()); var source = source();
-             var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source,
+             var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source, null,
                      RunOptions.epochs(1), trace)) {
             source.failAdvance = true;
             assertThrows(IllegalStateException.class, runner::run);
@@ -615,7 +620,7 @@ class TrainingRunnerTest {
         var trace = new RunTrace();
         DeviceRuntime runtime = XlaBackend.open(trace.context());
         try (var source = source();
-             var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source,
+             var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source, null,
                      RunOptions.epochs(1), trace)) {
             source.onAdvance = runtime::close;
             assertThrows(IllegalStateException.class, runner::run);
@@ -637,7 +642,7 @@ class TrainingRunnerTest {
         var trace = new RunTrace();
         try (var runtime = XlaBackend.open(trace.context());
              var source = new MemorySource(List.of(batch(Double.POSITIVE_INFINITY, 0, 1), batch(0, 0, 1)));
-             var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source,
+             var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source, null,
                      RunOptions.epochs(1), trace)) {
             runner.run();
             assertEquals(RunPhase.COMPLETED, runner.snapshot().phase());
@@ -656,7 +661,7 @@ class TrainingRunnerTest {
             TrainingBatch batch = new TrainingBatch(List.of(host(descriptor, 3), host(descriptor, 0)), 1);
             try (var runtime = XlaBackend.open(lowTrace.context());
                  var source = new MemorySource(List.of(batch));
-                 var runner = TrainingRunner.create(runtime, artifact(runtime, precision), source,
+                 var runner = TrainingRunner.create(runtime, artifact(runtime, precision), source, null,
                          RunOptions.epochs(1), lowTrace)) {
                 runner.run();
                 assertEquals(36, runner.snapshot().progress().lastLoss().orElseThrow());
@@ -681,7 +686,7 @@ class TrainingRunnerTest {
         try (var runtime = XlaBackend.open(trace.context());
              var compiled = Execution.on(runtime).training(step).initialState(initial).inference(inference).compile();
              var source = new MemorySource(List.of(new TrainingBatch(List.of(), 1)));
-             var runner = TrainingRunner.create(runtime, compiled.artifact(), source, RunOptions.epochs(1), trace)) {
+             var runner = TrainingRunner.create(runtime, compiled.artifact(), source, null, RunOptions.epochs(1), trace)) {
             runner.run();
             assertEquals(4, runner.snapshot().progress().lastLoss().orElseThrow());
             assertEquals(1.75, scalar(runner.modelArtifact().state(), WEIGHT));
@@ -693,11 +698,12 @@ class TrainingRunnerTest {
     void resumeValidatesAllMetadataBeforeMutatingSourceAndCompletedBoundaryIsStable() throws Exception {
         var trace = new RunTrace();
         try (var runtime = XlaBackend.open(trace.context()); var source = source();
-             var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source,
+             var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source, null,
                      RunOptions.epochs(1), trace)) {
             runner.run();
             RunCheckpoint complete = runner.checkpoint();
-            try (var fresh = source(); var resumed = TrainingRunner.resume(runtime, complete, fresh, trace)) {
+            try (var fresh = source(); var resumed = TrainingRunner.resume(runtime, complete, fresh, null, trace)) {
+                assertEquals(1, fresh.signatureReads);
                 long executions = stats(trace, TracePhase.EXECUTE).count();
                 resumed.run();
                 assertEquals(RunPhase.COMPLETED, resumed.snapshot().phase());
@@ -708,20 +714,23 @@ class TrainingRunnerTest {
                 var invalid = new RunCheckpoint(complete.model(), complete.options(), complete.source(),
                         new RunProgress(0, complete.progress().completedExamples(), 0,
                                 complete.progress().lastLoss(), complete.progress().epochLossSum(), 3));
-                assertThrows(IllegalArgumentException.class, () -> TrainingRunner.resume(runtime, invalid, fresh, trace));
+                assertThrows(IllegalArgumentException.class, () -> TrainingRunner.resume(runtime, invalid, fresh, null, trace));
                 assertEquals(0, fresh.restores);
                 assertEquals(0, fresh.position);
             }
             try (var wrong = new MemorySource(List.of(new TrainingBatch(List.of(host(SCALAR, 1)), 10),
                     new TrainingBatch(List.of(host(SCALAR, 2)), 0),
                     new TrainingBatch(List.of(host(SCALAR, 3)), 0)))) {
-                assertThrows(IllegalArgumentException.class, () -> TrainingRunner.resume(runtime, complete, wrong, trace));
+                var unsupported = assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(
+                        runtime, complete.model(), wrong, null, RunOptions.epochs(1).accumulationSteps(2), trace));
+                assertTrue(unsupported.getMessage().contains("gradient accumulation"), unsupported::getMessage);
+                assertThrows(IllegalArgumentException.class, () -> TrainingRunner.resume(runtime, complete, wrong, null, trace));
                 assertEquals(0, wrong.restores);
             }
-            assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(runtime, complete.model(), source,
+            assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(runtime, complete.model(), source, null,
                     RunOptions.epochs(1), trace));
             try (var fresh = source()) {
-                assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(runtime, complete.model(), fresh,
+                assertThrows(IllegalArgumentException.class, () -> TrainingRunner.create(runtime, complete.model(), fresh, null,
                         RunOptions.epochs(Long.MAX_VALUE), trace));
             }
         }
@@ -735,7 +744,7 @@ class TrainingRunnerTest {
         Thread worker = Thread.ofPlatform().start(() -> {
             var trace = new RunTrace();
             try (var runtime = XlaBackend.open(trace.context()); var source = source();
-                 var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source,
+                 var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source, null,
                          RunOptions.epochs(1), trace)) {
                 runner.requestPause();
                 reference.set(runner);
@@ -772,7 +781,7 @@ class TrainingRunnerTest {
         var pending = new AtomicReference<CompletableFuture<Path>>();
         var fatal = new AssertionError("native owner failure ".repeat(200));
         try (var runtime = XlaBackend.open(trace.context()); var source = source();
-             var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source,
+             var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source, null,
                      RunOptions.epochs(1), trace)) {
             source.onPeek = () -> {
                 pending.set(runner.saveRun(directory.resolve("fatal.run")));
@@ -792,7 +801,7 @@ class TrainingRunnerTest {
         var trace = new RunTrace();
         var failure = new AtomicReference<Throwable>();
         try (var runtime = XlaBackend.open(trace.context()); var source = source()) {
-            var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source,
+            var runner = TrainingRunner.create(runtime, artifact(runtime, PrecisionPolicy.FLOAT64), source, null,
                     RunOptions.epochs(1), trace);
             try {
                 runner.run();
@@ -951,6 +960,7 @@ class TrainingRunnerTest {
         private long epoch;
         private long position;
         private int advances;
+        private int signatureReads;
         private int peeks;
         private int restores;
         private boolean closed;
@@ -969,7 +979,7 @@ class TrainingRunnerTest {
             if (closed) throw new IllegalStateException("Source closed");
         }
 
-        @Override public List<List<TensorDescriptor>> inputSignatures() { access(); return List.of(descriptors); }
+        @Override public List<List<TensorDescriptor>> inputSignatures() { access(); signatureReads++; return List.of(descriptors); }
         @Override public long batchesPerEpoch() { access(); return batches.size(); }
         @Override public long examplesPerEpoch() { access(); return examples; }
         @Override public TrainingBatch peek() {

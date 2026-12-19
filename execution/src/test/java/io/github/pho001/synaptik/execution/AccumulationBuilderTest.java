@@ -43,7 +43,7 @@ class AccumulationBuilderTest {
                         return error.mul(error).sum();
                     }).optimizer(new Sgd(.0625));
             var firstBatch = train.peek();
-            try (var runner = TrainingRunner.create(builder, train, RunOptions.epochs(1).accumulationSteps(2))) {
+            try (var runner = TrainingRunner.create(builder, train, null, RunOptions.epochs(1).accumulationSteps(2))) {
                 runner.run();
                 var checkpoint = runner.checkpoint();
                 assertEquals(2, checkpoint.progress().completedBatches());
@@ -124,7 +124,7 @@ class AccumulationBuilderTest {
             assertThrows(IllegalStateException.class, () -> builder.parameterGroup(group));
             var pristine = train.snapshot();
             var failure = assertThrows(IllegalArgumentException.class,
-                    () -> TrainingRunner.create(builder, train, RunOptions.epochs(1).accumulationSteps(2)));
+                    () -> TrainingRunner.create(builder, train, null, RunOptions.epochs(1).accumulationSteps(2)));
             assertTrue(failure.getMessage().contains("gradient accumulation support"));
             assertEquals(pristine, train.snapshot());
             assertTrue(events.stream().noneMatch(e -> e.phase() == TracePhase.COMPILE || e.phase() == TracePhase.HOST_TO_DEVICE));

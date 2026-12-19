@@ -187,7 +187,7 @@ class PretrainedEmbeddingExecutionTest {
             var session = regression(Execution.on(runtime), model).initialState(initial(model)).compile();
             try {
                 session.run(batch());
-                try (var runner = TrainingRunner.create(session, source, RunOptions.epochs(2))) {
+                try (var runner = TrainingRunner.create(session, source, null, RunOptions.epochs(2))) {
                     saved = runner.modelArtifact().state();
                     RunFiles.save(path, runner.checkpoint());
                     runner.run();
@@ -201,7 +201,7 @@ class PretrainedEmbeddingExecutionTest {
         var checkpoint = RunFiles.load(path);
         assertArrayEquals(asDoubles(TABLE), numbers(checkpoint.model().state(), table), 0);
         try (var runtime = XlaBackend.open(); var source = batches();
-             var runner = TrainingRunner.resume(runtime, checkpoint, source, new RunTrace())) {
+             var runner = TrainingRunner.resume(runtime, checkpoint, source, null, new RunTrace())) {
             assertSnapshot(saved, runner.modelArtifact().state());
             runner.run();
             assertSnapshot(expected, runner.modelArtifact().state());

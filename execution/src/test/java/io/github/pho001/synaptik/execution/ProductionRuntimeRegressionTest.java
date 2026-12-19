@@ -128,13 +128,13 @@ public class ProductionRuntimeRegressionTest {
         Fixture fixture = fixture(true, false);
         StateSnapshot expected;
         try (var runtime = XlaBackend.open(); var training = BatchFiles.open(data);
-             var runner = TrainingRunner.create(fixture.builder(Execution.on(runtime)), training, RunOptions.epochs(1))) {
+             var runner = TrainingRunner.create(fixture.builder(Execution.on(runtime)), training, null, RunOptions.epochs(1))) {
             RunFiles.save(saved, runner.checkpoint());
             runner.run();
             expected = runner.modelArtifact().state();
         }
         try (var runtime = XlaBackend.open(); var training = BatchFiles.open(data);
-             var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), training, new RunTrace())) {
+             var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), training, null, new RunTrace())) {
             runner.run();
             assertState(expected, runner.modelArtifact().state());
             try (var inference = Execution.on(runtime).load(runner.inferenceArtifact()).compileInference()) {

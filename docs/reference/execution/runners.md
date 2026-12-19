@@ -12,10 +12,12 @@ See [train and validate a run](../../guides/training-run.md) for a working examp
 
 ## Construction families
 
-- `create(trainingBuilder,source,options)` and `create(trainingBuilder,source,validation,options)` compile and own a new session without changing the builder or exporting and reloading model state. This path closes the new session if attachment fails.
-- `create(session,source,options)` and the overload with an independent `validation` source transfer the compiled session to the runner on success. If attachment fails, the caller still owns the session.
-- `create(runtime,modelArtifact,source,options,trace)` and the validation overload compile a training session from the frozen artifact. `RunTrace` supplies coordinated trace aggregation; runtime and source remain borrowed.
-- `resume(runtime,checkpoint,source,trace)` and the validation overload reopen the session from the checkpoint and restore run metadata and source cursors. Supply the independent validation source when the checkpoint contains one. The caller opens the runtime; the runner retains launch metadata but does not restore or verify an optimization profile for an already-open runtime.
+Pass an independent validation source for evaluation, or `null` for training alone.
+
+- `create(trainingBuilder, source, validation, options)` compiles and owns a new session without changing the builder or exporting and reloading model state. This path closes the new session if attachment fails.
+- `create(session, source, validation, options)` transfers the compiled session to the runner on success. If attachment fails, the caller still owns the session.
+- `create(runtime, modelArtifact, source, validation, options, trace)` compiles a training session from the frozen artifact. The runtime and sources remain borrowed.
+- `resume(runtime, checkpoint, source, validation, trace)` reopens the session and restores run metadata and source cursors. Supply validation exactly when the checkpoint contains it. The caller opens the runtime. The runner retains launch metadata but does not restore or verify an optimization profile for an already-open runtime.
 
 For a builder backed by a model, the runner requests accumulation support only for a window greater than one and supplies a mutable constant rate for plateau reduction if no schedule was specified. A frozen step, compiled session, or artifact must already support the requested controls. Incompatible controls are rejected before the source advances.
 

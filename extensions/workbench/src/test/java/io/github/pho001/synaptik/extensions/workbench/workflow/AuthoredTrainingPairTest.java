@@ -73,7 +73,7 @@ class AuthoredTrainingPairTest {
                 @Override public void close() {}
             }
             var stop = new StopAfterFirstBatch();
-            try (var runner = TrainingRunner.create(runtime, initial, stop, RunOptions.epochs(1), new RunTrace())) {
+            try (var runner = TrainingRunner.create(runtime, initial, stop, null, RunOptions.epochs(1), new RunTrace())) {
                 stop.runner = runner;
                 runner.run();
                 assertEquals(RunPhase.STOPPED, runner.snapshot().phase());
@@ -87,7 +87,7 @@ class AuthoredTrainingPairTest {
                 assertEquals(2, opened.progress().completedExamples());
                 assertEquals(1, opened.metrics().training().observedBatches());
                 try (var restored = BatchFiles.open(dataPath);
-                     var resumed = TrainingRunner.resume(runtime, opened, restored, new RunTrace())) {
+                     var resumed = TrainingRunner.resume(runtime, opened, restored, null, new RunTrace())) {
                     assertEquals(boundary.source(), restored.snapshot());
                     assertEquals(-1L, nextInput.data().mismatch(restored.peek().inputs().getFirst().data()));
                 }

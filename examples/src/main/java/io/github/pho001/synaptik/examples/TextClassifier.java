@@ -136,7 +136,7 @@ public final class TextClassifier {
                         .objective(model.outputDescriptor(), (p, y) -> losses(p, y).mean())
                         .metric("cross-entropy", (p, y) -> MetricValue.mean(losses(p, y)))
                         .optimizer(new Adam(decimal(config, "learning-rate"), .9, .99, 1e-4, 0));
-                try (var runner = TrainingRunner.create(training, source, RunOptions.epochs(integer(config, "epochs")))) {
+                try (var runner = TrainingRunner.create(training, source, null, RunOptions.epochs(integer(config, "epochs")))) {
                     execute(runner, source, output);
                 }
             }
@@ -153,7 +153,7 @@ public final class TextClassifier {
         try (var source = source(parseExamples(TextReaders.lines(output.resolve("train.tsv"))), tokenizer,
                 labels, config, args.stopAfter());
              var runtime = Runtimes.open(RuntimeConfiguration.defaults());
-             var runner = TrainingRunner.resume(runtime, checkpoint, source, new RunTrace())) {
+             var runner = TrainingRunner.resume(runtime, checkpoint, source, null, new RunTrace())) {
             execute(runner, source, output);
         }
     }
