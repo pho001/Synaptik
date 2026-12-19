@@ -1575,8 +1575,10 @@ final class OnnxStructuredImport {
             // Avoid publishing a private RNG entry unless the objective actually needs its state.
             if (pureTypedJacobian(forward, target, cuts, actuals, targets, publications)) return true;
             if (firstEffect == null || cutsRandomResult) return false;
-            if (changed.isEmpty() && owner == region && publishLoopMaskJacobian(forward, target, cuts, targets, publications))
-                return true;
+            if (changed.isEmpty() && owner == region) {
+                if (publishLoopMaskJacobian(forward, target, cuts, targets, publications)) return true;
+                if (hasPackedMapReplay(target.name())) return false;
+            }
             var observed = new ArrayList<Port>();
             if (changed.isEmpty()) {
                 var saved = new HashSet<String>();
@@ -1619,6 +1621,63 @@ final class OnnxStructuredImport {
             var prefix = new Block(cuts, replay.steps(), List.of(target));
             return publishAdjoint(StructuredAdjoints.jacobianAt(prefix, actuals, targets, publications,
                     region::freshGradientValue), owner, firstEffect, entry);
+        }
+
+        /**
+         * A packed stochastic map records its own primal, including its ragged layout.
+         * Do not turn it into a replay loop just because a dense consumer has its own tape.
+         * Only prefer the packed schedule when the remaining cone has native plans.
+         */
+        private boolean hasPackedMapReplay(String target) {
+            var pending = new ArrayDeque<String>();
+            var visited = new HashSet<String>();
+            pending.add(target);
+            boolean map = false;
+            while (!pending.isEmpty()) {
+                var name = pending.removeLast();
+                if (isCut(name) || !visited.add(name)) continue;
+                var source = originalSource(name);
+                if (source == null) {
+                    if (initializer(name) == null) return false;
+                    continue;
+                }
+                var node = source.node();
+                if (source.owner() != region) return false;
+                var step = importedInstructions.get(node);
+                if (node.getDomain().isEmpty() && step instanceof Builtin builtin
+                        && (builtin.kind() == Kind.SEQUENCE_AT || builtin.kind() == Kind.CONCAT_FROM_SEQUENCE)) {
+                    if (!(region.typeHint(name) instanceof ValueType.Tensor tensor) || tensor.descriptor().hasLogicalFormat()
+                            || !tensor.descriptor().dataType().isFloating()) return false;
+                    var column = originalSource(builtin.inputs().getFirst());
+                    if (column == null || column.owner() != region || !randomMap(column.node()) || scopedMap(column.node()))
+                        return false;
+                    map = true;
+                    pending.addAll(column.dependencies());
+                    pending.addAll(builtin.inputs().subList(1, builtin.inputs().size()));
+                } else if (step instanceof Builtin builtin && builtin.kind() == Kind.SPLIT_TO_SEQUENCE
+                        && region.typeHint(name) instanceof ValueType.Sequence sequence
+                        && sequence.element() instanceof ValueType.Tensor) {
+                    pending.addAll(builtin.inputs());
+                } else if (retainedRandom.get(node) instanceof OnnxImport.NativeDropout
+                        || retainedRandom.get(node) instanceof OnnxImport.NativeSampling) {
+                    var tape = randomTape(node);
+                    if (tape == null || tape.result() == null) return false;
+                    pending.addAll(source.dependencies());
+                } else {
+                    // Fused tensor intermediates need not have lexical publications.
+                    if (hostOnly(region.typeHint(name))) return false;
+                    var retained = retainedInvocations.get(node);
+                    if (retained != null && retained.operation() instanceof OnnxImport.LiteralPlan) continue;
+                    var plan = preparedInvocation(node, false);
+                    if (plan == null) {
+                        plan = checkedInvocations.get(node);
+                        if (plan == null || !plan.outputs().equals(source.outputs())
+                                || plan.outputs().stream().anyMatch(this::isCut)) return false;
+                    }
+                    for (var input : plan.inputs()) if (!input.isEmpty()) pending.add(input);
+                }
+            }
+            return map;
         }
 
         private boolean nativeInitializerCut(String name) {

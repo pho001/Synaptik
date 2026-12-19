@@ -28,6 +28,8 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.IOException;
 import java.lang.foreign.ValueLayout;
@@ -841,7 +843,11 @@ class OnnxRuntimeSequenceGradientTest {
         }
     }
 
-    @Test void threadsChangedMapSuccessorsThroughInterleavedRandomEffects() throws Exception {
+    private enum RowSelection { STANDARD, CUSTOM, CONSTANT }
+
+    @ParameterizedTest
+    @CsvSource({"false,STANDARD", "true,STANDARD", "false,CUSTOM", "false,CONSTANT"})
+    void threadsChangedMapSuccessorsThroughInterleavedRandomEffects(boolean replacementFirst, RowSelection selection) throws Exception {
         var vector = new ValueType.Tensor(OnnxTensor.FLOAT32.descriptor(VARIABLE));
         var rows = new ValueType.Sequence(vector);
         var bit = new ValueType.Tensor(OnnxTensor.BOOL.descriptor(VARIABLE));
@@ -857,37 +863,50 @@ class OnnxRuntimeSequenceGradientTest {
                 .addOutput(OnnxValueTypes.port("sample", vector)).addOutput(OnnxValueTypes.port("keep", bit));
         var graph = GraphProto.newBuilder().setName("map_successors")
                 .addInput(OnnxValueTypes.port("source", rows)).addInput(OnnxValueTypes.port("point", rows))
-                .addInput(valueInfo("active", active)).addInput(valueInfo("row", OnnxTensor.INT64.descriptor(SCALAR)))
-                .addNode(node("SequenceMap", "off_target", "source").addAttribute(graph("body", prefix)))
+                .addInput(valueInfo("active", active));
+        boolean constant = selection == RowSelection.CONSTANT;
+        boolean customSelection = selection == RowSelection.CUSTOM;
+        if (constant) graph.addNode(node("Constant", "row").addAttribute(integer("value_int", 0)));
+        else graph.addInput(valueInfo("row", OnnxTensor.INT64.descriptor(SCALAR)));
+        graph.addNode(node("SequenceMap", "off_target", "source").addAttribute(graph("body", prefix)))
                 .addNode(node("RandomUniform", "between").addAttribute(AttributeProto.newBuilder().setName("shape")
                         .setType(AttributeType.INTS).addInts(3)))
                 .addNode(node("SequenceMap", "mapped", "source").addOutput("row_masks").addAttribute(graph("body", sampled)))
-                .addNode(node("SequenceAt", "picked", "mapped", "row"))
+                .addNode(node("SequenceAt", "picked", "mapped", "row").setDomain(customSelection ? OnnxMapAdjointOps.DOMAIN : ""))
                 .addNode(node("Dropout", "dropped", "picked", "", "active").addOutput("suffix_mask")
                         .addAttribute(integer("seed", 19)))
-                .addNode(node("ReduceSum", "loss", "dropped").addAttribute(integer("keepdims", 0)))
-                .addNode(gradient(List.of("source"), List.of("row", "active"), List.of("at_source"), "source", "row", "active"))
-                .addNode(gradient(List.of("source"), List.of("row", "active"), List.of("at_point"), "point", "row", "active"))
+                .addNode(node("Relu", "positive", "dropped"))
+                .addNode(node("ReduceSum", "loss", "positive").addAttribute(integer("keepdims", 0)));
+        var samePoint = constant ? gradient(List.of("source"), List.of("active"), List.of("at_source"), "source", "active")
+                : gradient(List.of("source"), List.of("row", "active"), List.of("at_source"), "source", "row", "active");
+        var replacement = constant ? gradient(List.of("source"), List.of("active"), List.of("at_point"), "point", "active")
+                : gradient(List.of("source"), List.of("row", "active"), List.of("at_point"), "point", "row", "active");
+        graph.addNode(replacementFirst ? replacement : samePoint).addNode(replacementFirst ? samePoint : replacement)
                 .addOutput(OnnxValueTypes.port("row_masks", new ValueType.Sequence(bit)))
                 .addOutput(OnnxValueTypes.port("suffix_mask", bit))
                 .addOutput(OnnxValueTypes.port("at_source", rows)).addOutput(OnnxValueTypes.port("at_point", rows));
         var wire = directory.resolve("map-successors.onnx");
-        Files.write(wire, ModelProto.newBuilder().setIrVersion(9).setGraph(graph)
+        var wireModel = ModelProto.newBuilder().setIrVersion(9).setGraph(graph)
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(19))
-                .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1));
+        if (customSelection) wireModel.addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(OnnxMapAdjointOps.DOMAIN).setVersion(1));
+        Files.write(wire, wireModel.build().toByteArray());
         var saved = directory.resolve("map-successors.synmodel");
         Artifacts.save(saved, Onnx.read(wire));
         var model = Artifacts.load(saved);
         var steps = model.program().structuredInference().orElseThrow().root().steps();
-        assertFalse(containsRandomDraw(gradientKernel(steps, "at_source")));
+        if (!customSelection)
+            assertFalse(containsRandomDraw(gradientKernel(steps, "at_source")), "same-point Jacobian must not execute a draw");
+        assertTrue(containsRandomDraw(gradientKernel(steps, "at_point")), "replacement needs its own primal");
         var rng = model.state().schema().entries().stream().filter(entry -> entry.role() == StateRole.RNG).findFirst().orElseThrow();
         var source = sequence(vector, floats(Shape.of(5), 1, 2, 3, 4, 5), floats(Shape.of(3), 6, 7, 8));
-        var point = sequence(vector, floats(Shape.of(4), 2, -1, 7, 9), floats(Shape.of(0)), floats(Shape.of(2), 3, 5));
+        var replacementLanes = new float[]{2, -1, 7, 9};
+        var point = sequence(vector, floats(Shape.of(4), replacementLanes), floats(Shape.of(0)), floats(Shape.of(2), 3, 5));
         for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
                 var session = Execution.on(runtime).load(model).compileInference()) {
             long[] start = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
             var enabled = HostValue.copyOf(active, new byte[]{1});
-            var output = session.runValues(List.of(source, point, enabled, index(0)));
+            var output = session.runValues(constant ? List.of(source, point, enabled) : List.of(source, point, enabled, index(0)));
             var rowMask = ((HostValue) ((SequenceValue) output.getFirst()).elements().getFirst()).toByteArray();
             var suffixMask = ((HostValue) output.get(1)).toByteArray();
             var same = new float[5];
@@ -898,14 +917,15 @@ class OnnxRuntimeSequenceGradientTest {
             }
             var changed = new float[4];
             for (int i = 0; i < changed.length; i++)
-                if (splitmix(97, start[1] + 9 + i) < 0 && splitmix(19, start[1] + 15 + i) < 0) changed[i] = 4;
+                if (replacementLanes[i] > 0 && splitmix(97, start[1] + 9 + i) < 0
+                        && splitmix(19, start[1] + 15 + i) < 0) changed[i] = 4;
             gradients(output.get(2), floats(Shape.of(5), same), floats(Shape.of(3), 0, 0, 0));
             gradients(output.get(3), floats(Shape.of(4), changed), floats(Shape.of(0)), floats(Shape.of(2), 0, 0));
             long[] committed = {start[0], start[1] + 24};
             assertArrayEquals(committed, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED), backend);
             // Only the replacement point is invalid. The original forward has already drawn.
-            assertThrows(IllegalArgumentException.class,
-                    () -> session.runValues(List.of(source, sequence(vector), enabled, index(0))), backend);
+            assertThrows(IllegalArgumentException.class, () -> session.runValues(constant
+                    ? List.of(source, sequence(vector), enabled) : List.of(source, sequence(vector), enabled, index(0))), backend);
             assertArrayEquals(committed, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED), backend);
         }
     }
