@@ -215,7 +215,7 @@ final class InputAdmission {
             // Callers supply only public inputs, without the generated accumulation control.
             if (index >= actual.size()) break;
             try {
-                SpecializationInputs.boundedVector(descriptor.apply(actual.get(index)), operand.maximumLength());
+                GraphSpecializer.shapeOperandLength(descriptor.apply(actual.get(index)), operand.maximumLength());
             } catch (IllegalArgumentException failure) {
                 throw new InputMismatch(phase, InputIssue.DESCRIPTOR, index,
                         "Input " + (index + 1) + " descriptor mismatch | " + failure.getMessage(), failure);

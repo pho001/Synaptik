@@ -14,6 +14,7 @@ import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
+import io.github.pho001.synaptik.graph.specialization.RankBinding;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
@@ -580,7 +581,7 @@ final class DynamicRegions implements AutoCloseable {
                 var ranked = GraphCapture.capture(CaptureRequest.forward(results).withInputs(formals));
                 return new PolymorphicFunction(runtime, ranked, key.bindings(), trace, maximum);
             }
-            var ranked = RuntimeRanks.bind(operation, arguments, unrankedData);
+            var ranked = RankBinding.bind(operation, arguments, unrankedData);
             var inferred = OperationInference.infer(ranked, arguments);
             if (inferred.size() != outputs().size())
                 throw new IllegalArgumentException("Rank-dependent operation result count mismatch at " + node.id());

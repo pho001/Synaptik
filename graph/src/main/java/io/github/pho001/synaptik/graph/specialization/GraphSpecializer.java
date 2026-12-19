@@ -135,6 +135,22 @@ public final class GraphSpecializer {
     }
 
     /**
+     * Validates the concrete descriptor of a runtime shape operand without reading its values.
+     * @param descriptor concrete operand descriptor
+     * @param maximum maximum accepted vector length
+     * @return the number of entries
+     * @throws IllegalArgumentException if the operand is not a plain INT64 vector of the allowed length
+     */
+    public static int shapeOperandLength(TensorDescriptor descriptor, int maximum) {
+        var shape = descriptor.shape();
+        if (descriptor.dataType() == DataType.INT64 && !descriptor.hasLogicalFormat() && shape.rank() == 1) {
+            long length = shape.elementCount();
+            if (length <= maximum) return (int) length;
+        }
+        throw new IllegalArgumentException("Runtime shape operands require an INT64 vector of at most " + maximum + " entries");
+    }
+
+    /**
      * Reports whether the graph requires deferred execution rather than a descriptor-only specialization.
      * @param captured logical graph to inspect
      * @return whether a runtime shape operand, rank or region requires staged execution

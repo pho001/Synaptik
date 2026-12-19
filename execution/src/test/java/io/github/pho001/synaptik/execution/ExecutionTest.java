@@ -100,6 +100,30 @@ class ExecutionTest {
     }
 
     @Test
+    void rankBindingMatchesRankedReductionAndPermutation() {
+        var shape = Shape.of(2, 3);
+        var ranked = Tensor.input(DataType.FLOAT32, shape);
+        var unranked = Tensor.input(DataType.FLOAT32, Shape.unranked());
+        var values = HostValue.floats(shape, 1, 2, 3, 4, 5, 6);
+        // Two permutation axes are valid at capture time for an unranked operand,
+        // but the same operation must be rejected when it sees a rank-three input.
+        var permutation = unranked.permute(-1, 0);
+        try (var runtime = XlaBackend.open()) {
+            var execution = Execution.on(runtime);
+            var expected = execution.compute(List.of(ranked.mean(-1), ranked.permute(-1, 0)), Map.of(ranked, values));
+            var actual = execution.compute(List.of(unranked.mean(-1), permutation), Map.of(unranked, values));
+            for (int i = 0; i < expected.size(); i++) {
+                assertEquals(expected.get(i).descriptor(), actual.get(i).descriptor());
+                assertArrayEquals(expected.get(i).toFloatArray(), actual.get(i).toFloatArray());
+            }
+            var rankThree = HostValue.floats(Shape.of(1, 2, 3), 1, 2, 3, 4, 5, 6);
+            var failure = assertThrows(IllegalArgumentException.class,
+                    () -> execution.compute(List.of(permutation), Map.of(unranked, rankThree)));
+            assertTrue(failure.getMessage().contains("permutation axis count"));
+        }
+    }
+
+    @Test
     void aliasedGradientPublicationsDownloadTheirPhysicalValueOnlyOnce() {
         Tensor x = Tensor.input(DataType.FLOAT32, Shape.scalar());
         Tensor y = Tensor.input(DataType.FLOAT32, Shape.scalar());

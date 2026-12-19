@@ -7,7 +7,6 @@ import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import io.github.pho001.synaptik.tensor.dtype.DataType;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -96,29 +95,17 @@ final class SpecializationInputs {
         if (!hasValues()) return Signature.descriptorsOnly(actual);
         var values = new LinkedHashMap<ValueId, List<Long>>();
         positions.forEach((id, index) -> {
-            boundedVector(actual.get(index));
+            GraphSpecializer.shapeOperandLength(actual.get(index), 64);
             values.put(id, Arrays.stream(read.apply(index)).boxed().toList());
         });
         computed.forEach((id, index) -> {
             var result = derived.get(index);
-            boundedVector(result.descriptor());
+            GraphSpecializer.shapeOperandLength(result.descriptor(), 64);
             values.put(id, Arrays.stream(read(result)).boxed().toList());
         });
         var staged = stage == null ? List.<TensorDescriptor>of() : stage.argumentIndices().stream()
                 .map(index -> derived.get(index).descriptor()).toList();
         return new Signature(actual, Map.copyOf(values), staged, preludeBindings);
-    }
-
-    private static void boundedVector(TensorDescriptor descriptor) {
-        boundedVector(descriptor, 64);
-    }
-
-    static int boundedVector(TensorDescriptor descriptor, int maximum) {
-        var shape = descriptor.shape();
-        if (descriptor.dataType() != DataType.INT64 || descriptor.hasLogicalFormat() || shape.rank() != 1
-                || shape.elementCount() > maximum)
-            throw new IllegalArgumentException("Runtime shape operands require an INT64 vector of at most " + maximum + " entries");
-        return Math.toIntExact(shape.elementCount());
     }
 
     static <T> boolean matches(List<TensorDescriptor> signature, List<T> actual, Function<T, TensorDescriptor> descriptor) {
