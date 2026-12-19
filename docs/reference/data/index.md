@@ -18,7 +18,7 @@ flowchart LR
 
 | Family | Public types | Detailed reference |
 |---|---|---|
-| Samples and views | `Dataset`, `Datasets`, `MemoryDataset`, `FileDataset`, `SampleReader`, `FileDecoder`, `SampleTransform`, `SampleContext` | [Datasets and identities](datasets.md) |
+| Samples and views | `Dataset`, `Datasets`, `MemoryDataset`, `SampleReader`, `FileDecoder`, `SampleTransform`, `SampleContext` | [Datasets and identities](datasets.md) |
 | Text/image/embedding decoding | `TextReaders`, `TextReadLimits`, `ImageReaders`, `ImageReadLimits`, `ImageData`, `GloveReader`, `EmbeddingVectors` | [Readers](readers.md) |
 | Text and sequence collation | `WhitespaceTokenizer`, `LongSequenceBatcher`, `PaddedSequenceBatch`, padding/layout/truncation enums, `LengthBuckets`, `LengthBucket` | [Sequences](sequences.md) |
 | Fixed batching and deterministic ordering | `BatchSampler`, nested `State`, `LastBatch`, `Shuffles` | [Sampling](sampling.md) |

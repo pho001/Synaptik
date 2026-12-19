@@ -13,10 +13,9 @@ import java.util.Optional;
  * Paths are deliberately excluded from identity. Construction streams each file once without
  * decoding; each get decodes the actual verified stream once, without caching samples.
  * Identity establishes resume compatibility, not authentication or callback purity.
- * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="tinyReaders"}
  * @param <T> materialized CPU decoder result
  */
-public final class FileDataset<T> implements Dataset<T> {
+final class FileDataset<T> implements Dataset<T> {
     private final FileSamples samples;
     private final FileDecoder<T> decoder;
     private final Optional<String> identity;

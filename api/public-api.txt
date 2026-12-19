@@ -3217,14 +3217,11 @@ APPLICATION METHOD io.github.pho001.synaptik.data.Dataset#identity():java.util.O
 APPLICATION METHOD io.github.pho001.synaptik.data.Dataset#map<R extends java.lang.Object>(java.lang.String,io.github.pho001.synaptik.data.SampleTransform<? super T,? extends R>):io.github.pho001.synaptik.data.Dataset<R> default public
 APPLICATION METHOD io.github.pho001.synaptik.data.Dataset#select(int[]):io.github.pho001.synaptik.data.Dataset<T> default public
 APPLICATION METHOD io.github.pho001.synaptik.data.Dataset#size():int abstract public
-APPLICATION METHOD io.github.pho001.synaptik.data.Datasets#files<T extends java.lang.Object>(java.util.List<java.nio.file.Path>,java.lang.String,io.github.pho001.synaptik.data.FileDecoder<T>):io.github.pho001.synaptik.data.FileDataset<T> public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.data.Datasets#images(java.util.List<java.nio.file.Path>):io.github.pho001.synaptik.data.FileDataset<io.github.pho001.synaptik.data.image.ImageData> public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.data.Datasets#files<T extends java.lang.Object>(java.util.List<java.nio.file.Path>,java.lang.String,io.github.pho001.synaptik.data.FileDecoder<T>):io.github.pho001.synaptik.data.Dataset<T> public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.data.Datasets#images(java.util.List<java.nio.file.Path>):io.github.pho001.synaptik.data.Dataset<io.github.pho001.synaptik.data.image.ImageData> public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.data.Datasets#indexed<T extends java.lang.Object>(int,java.lang.String,io.github.pho001.synaptik.data.SampleReader<T>):io.github.pho001.synaptik.data.Dataset<T> public static
 APPLICATION METHOD io.github.pho001.synaptik.data.Datasets#memory<T extends java.lang.Object>(java.util.List<? extends T>):io.github.pho001.synaptik.data.MemoryDataset<T> public static
-APPLICATION METHOD io.github.pho001.synaptik.data.Datasets#texts(java.util.List<java.nio.file.Path>):io.github.pho001.synaptik.data.FileDataset<java.lang.String> public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.data.FileDataset#get(int):T public throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.data.FileDataset#identity():java.util.Optional<java.lang.String> public
-APPLICATION METHOD io.github.pho001.synaptik.data.FileDataset#size():int public
+APPLICATION METHOD io.github.pho001.synaptik.data.Datasets#texts(java.util.List<java.nio.file.Path>):io.github.pho001.synaptik.data.Dataset<java.lang.String> public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.data.FileDecoder#decode(java.io.InputStream):T abstract public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.data.MemoryDataset#get(int):T public
 APPLICATION METHOD io.github.pho001.synaptik.data.MemoryDataset#size():int public
@@ -8405,7 +8402,6 @@ APPLICATION TYPE io.github.pho001.synaptik.artifact.checkpoint.Checkpoint final 
 APPLICATION TYPE io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.data.Dataset<T extends java.lang.Object> abstract public interface
 APPLICATION TYPE io.github.pho001.synaptik.data.Datasets final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.data.FileDataset<T extends java.lang.Object> final public class extends java.lang.Object implements io.github.pho001.synaptik.data.Dataset<T>
 APPLICATION TYPE io.github.pho001.synaptik.data.FileDecoder<T extends java.lang.Object> abstract public interface
 APPLICATION TYPE io.github.pho001.synaptik.data.MemoryDataset<T extends java.lang.Object> final public class extends java.lang.Object implements io.github.pho001.synaptik.data.Dataset<T>
 APPLICATION TYPE io.github.pho001.synaptik.data.SampleContext final public record extends java.lang.Record

@@ -10,9 +10,11 @@ import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
 import io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits;
+import io.github.pho001.synaptik.data.Dataset;
 import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.data.SampleContext;
 import io.github.pho001.synaptik.data.embedding.GloveReader;
+import io.github.pho001.synaptik.data.image.ImageData;
 import io.github.pho001.synaptik.data.image.ImageReaders;
 import io.github.pho001.synaptik.data.image.ImageReadLimits;
 import io.github.pho001.synaptik.data.sampling.BatchSampler;
@@ -146,12 +148,12 @@ public final class DataPersistenceExamples {
         try {
             Files.writeString(text, "red\r\nblue\n", StandardCharsets.UTF_8);
             if (!TextReaders.lines(text).equals(List.of("red", "blue"))) throw new AssertionError("strict text lines");
-            var files = Datasets.texts(List.of(text)); // hashes bytes now; decodes on get
+            Dataset<String> files = Datasets.texts(List.of(text)); // hashes bytes now; decodes on get
             if (!files.get(0).equals("red\r\nblue\n")) throw new AssertionError("untrimmed text");
             var pixel = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
             pixel.setRGB(0, 0, 0xff123456);
             if (!ImageIO.write(pixel, "PNG", image.toFile())) throw new IOException("PNG writer unavailable");
-            var imageDataset = Datasets.images(List.of(image));
+            Dataset<ImageData> imageDataset = Datasets.images(List.of(image));
             if (imageDataset.get(0).argb(0, 0) != 0xff123456) throw new AssertionError("image dataset");
             int[] rgb = ImageReaders.read(image).rgb(); // HWC [1,1,3] components [18,52,86]
             if (!Arrays.equals(rgb, new int[] {18, 52, 86})) throw new AssertionError("ARGB to RGB channels");
@@ -296,7 +298,7 @@ public final class DataPersistenceExamples {
             if (!defaultPath.equals(expected) || !boundedPath.equals(expected)
                     || !defaultStream.equals(expected) || !boundedStream.equals(expected))
                 throw new AssertionError("text read overload equivalence");
-            var custom = Datasets.files(List.of(path), "strict-utf8-128bytes-128units-v1",
+            Dataset<String> custom = Datasets.files(List.of(path), "strict-utf8-128bytes-128units-v1",
                     input -> TextReaders.read(input, StandardCharsets.UTF_8, limits));
             if (!custom.get(0).equals(expected)) throw new AssertionError("custom bounded file decoder");
         } finally {

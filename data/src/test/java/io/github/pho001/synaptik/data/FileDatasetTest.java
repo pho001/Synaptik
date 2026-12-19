@@ -24,7 +24,7 @@ class FileDatasetTest {
         Path second = text("second", "two");
         var paths = new ArrayList<>(List.of(first, second));
         var decodes = new AtomicInteger();
-        FileDataset<String> dataset = Datasets.files(paths, "utf8.v1", input -> {
+        Dataset<String> dataset = Datasets.files(paths, "utf8.v1", input -> {
             decodes.incrementAndGet();
             return new String(input.readAllBytes(), StandardCharsets.UTF_8);
         });
@@ -48,7 +48,10 @@ class FileDatasetTest {
         Path copyB = Files.copy(b, directory.resolve("copy-b"));
         FileDecoder<Integer> decoder = InputStream::read;
         var original = Datasets.files(List.of(a, b), "first-byte.v1", decoder);
-        assertEquals(original.identity(), Datasets.files(List.of(copyA, copyB), "first-byte.v1", decoder).identity());
+        var relocated = Datasets.files(List.of(copyA, copyB), "first-byte.v1", decoder);
+        assertEquals(original.identity(), relocated.identity());
+        assertEquals((int) 'a', relocated.get(0).intValue());
+        assertEquals((int) 'x', relocated.get(1).intValue());
         assertNotEquals(original.identity(), Datasets.files(List.of(b, a), "first-byte.v1", decoder).identity());
         assertNotEquals(original.identity(), Datasets.files(List.of(a, b), "first-byte.v2", decoder).identity());
         assertNotEquals(original.identity(), Datasets.files(List.of(a), "first-byte.v1", decoder).identity());

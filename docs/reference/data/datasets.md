@@ -15,11 +15,11 @@ The dataset has no retained-resource close lifecycle. A provider closes resource
 |---|---|---|
 | `Datasets.memory(values)` | `List<? extends T>` in sample order; outer list copied, null samples rejected, element objects shared | `MemoryDataset<T>`; no declared identity |
 | `Datasets.indexed(size,identity,reader)` | Nonnegative fixed count; nonblank data/code/config ID; `SampleReader<T>` callback | Lazy `Dataset<T>`; identity hashes count and supplied declaration |
-| `Datasets.files(paths,decoderId,decoder)` | Ordered file list copied; nonblank decoder-code/config ID; borrowed-stream `FileDecoder<T>` | `FileDataset<T>`; construction streams content manifest, does not decode |
-| `Datasets.texts(paths)` | Ordered UTF-8 text paths; built-in strict decoder/default-limit ID | Lazy file dataset of exact untrimmed strings |
-| `Datasets.images(paths)` | Ordered encoded image paths; built-in frame-zero ImageIO/default-limit ID | Lazy file dataset of ARGB8/sRGB `ImageData` |
+| `Datasets.files(paths,decoderId,decoder)` | Ordered file list copied; nonblank decoder-code/config ID; borrowed-stream `FileDecoder<T>` | Lazy `Dataset<T>`; construction streams the content manifest without decoding |
+| `Datasets.texts(paths)` | Ordered UTF-8 text paths; built-in strict decoder/default-limit ID | Lazy `Dataset<String>` of exact untrimmed strings |
+| `Datasets.images(paths)` | Ordered encoded image paths; built-in frame-zero ImageIO/default-limit ID | Lazy `Dataset<ImageData>` of ARGB8/sRGB images |
 
-- **Construction:** use the listed factories; `FileDataset` and `MemoryDataset` constructors are package-private. `files`, `texts` and `images` can throw `IOException` while building the manifest, before any sample is decoded.
+- **Construction:** `files`, `texts` and `images` expose only `Dataset` and can throw `IOException` while building the manifest, before any sample is decoded. `memory` still returns `MemoryDataset<T>`, whose `get(index)` does not declare `IOException`.
 - **Ordering:** the caller defines the manifest and labels. No factory searches directories recursively, downloads data, sorts files or creates labels.
 
 <ApiExample file="DataPersistenceExamples.java" region="deterministicTransforms" />
@@ -46,11 +46,13 @@ The dataset has no retained-resource close lifecycle. A provider closes resource
 ```mermaid
 sequenceDiagram
   participant App
-  participant Dataset as FileDataset
+  participant Factory as Datasets
+  participant Dataset
   participant Decoder
   participant File
-  App->>Dataset: files(paths, decoderId, decoder)
-  Dataset->>File: stream once for ordered length/digest manifest
+  App->>Factory: files(paths, decoderId, decoder)
+  Factory->>File: stream once for ordered length/digest manifest
+  Factory-->>App: file-backed Dataset
   App->>Dataset: get(i)
   Dataset->>File: open selected source once
   Dataset->>Decoder: borrow verified stream

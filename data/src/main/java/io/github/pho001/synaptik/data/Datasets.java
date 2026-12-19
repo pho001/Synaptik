@@ -54,15 +54,16 @@ public final class Datasets {
 
     /**
      * Hashes an ordered content manifest without decoding or retaining file payloads.
+     * Each read verifies the entire stream, including skipped and unread bytes, before returning a sample.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="textReadOverloads"}
      * @param <T> fully materialized decoder result type
      * @param paths ordered files; order and contents affect identity, path spelling does not
      * @param decoderId nonblank, well-formed Unicode decoder-code/configuration identity, including limits
-     * @param decoder callback borrowing each verified input stream; must not retain resources
+     * @param decoder callback borrowing each input stream for decoding; must not retain resources
      * @return lazy provider that verifies the decoded stream against its construction manifest
      * @throws IOException if any manifest file cannot be read
      */
-    public static <T> FileDataset<T> files(List<Path> paths, String decoderId, FileDecoder<T> decoder)
+    public static <T> Dataset<T> files(List<Path> paths, String decoderId, FileDecoder<T> decoder)
             throws IOException {
         return new FileDataset<>(paths, decoderId, decoder);
     }
@@ -75,7 +76,7 @@ public final class Datasets {
      * @throws IOException if manifest construction cannot read a file
      * @see io.github.pho001.synaptik.data.text.TextReaders
      */
-    public static FileDataset<String> texts(List<Path> paths) throws IOException {
+    public static Dataset<String> texts(List<Path> paths) throws IOException {
         var limits = TextReadLimits.defaults();
         String id = "synaptik.text.utf8.strict.v1:bytes=" + limits.maxBytes() + ":chars=" + limits.maxChars();
         return files(paths, id, input -> TextReaders.read(input));
@@ -89,7 +90,7 @@ public final class Datasets {
      * @throws IOException if manifest construction cannot read a file
      * @see io.github.pho001.synaptik.data.image.ImageReaders
      */
-    public static FileDataset<ImageData> images(List<Path> paths) throws IOException {
+    public static Dataset<ImageData> images(List<Path> paths) throws IOException {
         var limits = ImageReadLimits.defaults();
         String id = "synaptik.image.imageio.frame0.argb.v1:bytes=" + limits.maxBytes()
                 + ":pixels=" + limits.maxPixels();
