@@ -133,8 +133,8 @@ final class RecordedLoopMasks {
         for (var row : recorded.outputs().subList(body.outputs().size(), recorded.outputs().size())) {
             if (stackable(row)) {
                 histories.add(new StackedHistory(row, new Port(fresh.get(), StructuredOps.stackedHistoryType(row.type()))));
-            } else if (row.type() instanceof ValueType.Tensor type && raggedObservation(type.descriptor())) {
-                var empty = StructuredOps.sequenceEmpty(fresh.get(), type);
+            } else if (raggedRow(row.type())) {
+                var empty = StructuredOps.sequenceEmpty(fresh.get(), row.type());
                 var sequence = empty.outputs().getFirst().type();
                 var previous = new Port(fresh.get(), sequence);
                 var append = StructuredOps.sequenceInsert(fresh.get(), previous, row, Optional.empty());
@@ -260,7 +260,12 @@ final class RecordedLoopMasks {
         return shape.isFullyStatic() && shape.rank() < 32;
     }
 
-    static boolean raggedObservation(TensorDescriptor descriptor) {
+    static boolean raggedRow(ValueType type) {
+        return type instanceof ValueType.Tensor tensor ? raggedObservation(tensor.descriptor())
+                : CollectionAdjoints.sequenceDepth(type) > 0;
+    }
+
+    private static boolean raggedObservation(TensorDescriptor descriptor) {
         var shape = descriptor.shape();
         return !descriptor.hasLogicalFormat() && shape.isRanked() && shape.rank() < 32 && !shape.isFullyStatic();
     }
@@ -421,6 +426,8 @@ final class RecordedLoopMasks {
     }
 
     private static Port placeholder(Port observation, List<Step> steps, Supplier<String> fresh) {
+        if (observation.type() instanceof ValueType.Sequence sequence)
+            return publish(StructuredOps.sequenceEmpty(fresh.get(), sequence.element()), steps);
         var descriptor = ((ValueType.Tensor) observation.type()).descriptor();
         var shape = descriptor.shape();
         // Keep the rank and fixed axes, but store no payload for a variable mask
@@ -596,7 +603,7 @@ final class RecordedLoopMasks {
             if (inputs.containsKey(history.name())) continue;
             var row = appendedRow(loop, i, empty.get(loop.initial().get(i)), declarations);
             if (row == null) continue;
-            var member = (ValueType.Tensor) ((ValueType.Sequence) history.type()).element();
+            var member = ((ValueType.Sequence) history.type()).element();
             if (sampleRows.canCut(body, row, member)) available.put(row, history);
         }
         for (int i = carry; i < loop.outputs().size(); i++) {
@@ -607,9 +614,9 @@ final class RecordedLoopMasks {
         }
         var steps = new ArrayList<Step>(body.steps().size());
         var index = replayIndex(body, steps, fresh);
-        if (!freezeBody(body, available, replay, steps, new Rows(1, (history, descriptor, at) -> {
+        if (!freezeBody(body, available, replay, steps, new Rows(1, (history, member, at) -> {
             if (history.type() instanceof ValueType.Sequence) {
-                if (!exactSequenceRows(history, descriptor)) return null;
+                if (!matchingRows(history, member, 1)) return null;
                 return publish(StructuredOps.sequenceAt(fresh.get(), histories.read(history), index), at);
             }
             return gather(histories.read(history), index, at, fresh);
@@ -660,18 +667,16 @@ final class RecordedLoopMasks {
         for (int i = loop.initial().size(); i < loop.outputs().size(); i++) {
             var history = loop.outputs().get(i);
             var saved = enclosing.get(history.name());
-            if (saved != null && history.type() instanceof ValueType.Tensor tensor
-                    && matchingRows(saved, tensor.descriptor(), parent.axes()))
+            if (saved != null && matchingRows(saved, history.type(), parent.axes()))
                 available.merge(body.outputs().get(i + 1).name(), history, RecordedLoopMasks::rankedHistory);
         }
         if (available.isEmpty()) return null;
         var steps = new ArrayList<Step>(body.steps().size());
         var index = replayIndex(body, steps, fresh);
         var captures = new LinkedHashMap<Port, Port>();
-        if (!freezeBody(body, available, replay, steps, new Rows(1, (history, descriptor, at) -> {
-            if (!exactRows(history, descriptor, 1)) return null;
-            var stream = captures.computeIfAbsent(history, port -> parent.read(enclosing.get(port.name()),
-                    ((ValueType.Tensor) port.type()).descriptor(), parentSteps));
+        if (!freezeBody(body, available, replay, steps, new Rows(1, (history, member, at) -> {
+            if (!matchingRows(history, member, 1)) return null;
+            var stream = captures.computeIfAbsent(history, port -> parent.read(enclosing.get(port.name()), port.type(), parentSteps));
             return stream == null ? null : gather(stream, index, at, fresh);
         }), fresh)) return null;
         if (captures.isEmpty()) return null;
@@ -706,8 +711,7 @@ final class RecordedLoopMasks {
         var published = loop.outputs().get(slot);
         if (empty == null || !empty.type().equals(published.type())
                 || !(published.type() instanceof ValueType.Sequence sequence)
-                || !(sequence.element() instanceof ValueType.Tensor member)
-                || !raggedObservation(member.descriptor())) return null;
+                || !raggedRow(sequence.element())) return null;
         var previous = loop.body().inputs().get(slot + 2);
         var next = loop.body().outputs().get(slot + 1);
         if (!previous.type().equals(published.type()) || !next.type().equals(published.type())) return null;
@@ -729,6 +733,7 @@ final class RecordedLoopMasks {
         boolean canCut(Block body, String name, ValueType type) {
             // A public floating history can mix samples with differentiable
             // values. Cut it only when every publishing path is cotangent-free.
+            while (type instanceof ValueType.Sequence sequence) type = sequence.element();
             if (!(type instanceof ValueType.Tensor tensor) || !tensor.descriptor().dataType().isFloating()) return true;
             if (regions == null) regions = new IdentityHashMap<>();
             return fixed(body, name);
@@ -748,6 +753,7 @@ final class RecordedLoopMasks {
                     case Scan scan -> slot >= scan.carried() && fixed(scan.body(), scan.body().outputs().get(slot).name());
                     case Kernel kernel -> fixed(kernel, slot);
                     case StructuredGraph.ValueConstant _ -> true;
+                    case Builtin builtin -> builtin.kind() == Kind.SEQUENCE_EMPTY;
                     default -> false;
                 };
             });
@@ -773,12 +779,12 @@ final class RecordedLoopMasks {
 
     @FunctionalInterface
     interface ObservationRow {
-        Port read(Port history, TensorDescriptor descriptor, List<Step> at);
+        Port read(Port history, ValueType member, List<Step> at);
     }
 
     record Rows(int axes, ObservationRow read) {
-        Port read(Port history, TensorDescriptor descriptor, List<Step> at) {
-            return read.read(history, descriptor, at);
+        Port read(Port history, ValueType member, List<Step> at) {
+            return read.read(history, member, at);
         }
     }
 
@@ -786,7 +792,7 @@ final class RecordedLoopMasks {
                              List<Step> steps, Rows rows, Supplier<String> fresh) {
         var predicate = available.get(branch.condition());
         if (predicate == null) return null;
-        var selected = rows.read(predicate, PREDICATE.descriptor(), steps);
+        var selected = rows.read(predicate, PREDICATE, steps);
         if (selected == null) return null;
         var yes = freezeArm(branch.whenTrue(), branch.outputs(), available, replay, rows, fresh);
         var no = freezeArm(branch.whenFalse(), branch.outputs(), available, replay, rows, fresh);
@@ -861,17 +867,12 @@ final class RecordedLoopMasks {
         return first;
     }
 
-    static boolean matchingRows(Port history, TensorDescriptor member, int axes) {
-        return history.type() instanceof ValueType.Sequence
-                ? axes == 1 && exactSequenceRows(history, member) : exactRows(history, member, axes);
+    static boolean matchingRows(Port history, ValueType member, int axes) {
+        if (history.type() instanceof ValueType.Sequence sequence) return axes == 1 && sequence.element().equals(member);
+        return member instanceof ValueType.Tensor tensor && exactRows(history, tensor.descriptor(), axes);
     }
 
-    private static boolean exactSequenceRows(Port history, TensorDescriptor member) {
-        return history.type() instanceof ValueType.Sequence sequence
-                && sequence.element() instanceof ValueType.Tensor tensor && tensor.descriptor().equals(member);
-    }
-
-    static boolean exactRows(Port history, TensorDescriptor member, int axes) {
+    private static boolean exactRows(Port history, TensorDescriptor member, int axes) {
         if (!(history.type() instanceof ValueType.Tensor tensor)) return false;
         var descriptor = tensor.descriptor();
         var shape = descriptor.shape();
@@ -940,9 +941,9 @@ final class RecordedLoopMasks {
             if (history == null) continue;
             var value = captured.forwardOutputs().get(i);
             var observation = aliases.getOrDefault(value, value);
-            var descriptor = graph.value(observation).descriptor();
+            var member = new ValueType.Tensor(graph.value(observation).descriptor());
             histories.merge(observation, history, (first, second) ->
-                    !matchingRows(first, descriptor, rows.axes()) && matchingRows(second, descriptor, rows.axes()) ? second : first);
+                    !matchingRows(first, member, rows.axes()) && matchingRows(second, member, rows.axes()) ? second : first);
         }
         var saved = new HashMap<ValueId, Tensor>();
         var names = new ArrayList<>(kernel.inputs());
@@ -956,7 +957,7 @@ final class RecordedLoopMasks {
                 var value = node.outputs().get(slot);
                 var history = histories.get(value);
                 if (history == null) return null;
-                var row = rows.read(history, graph.value(value).descriptor(), steps);
+                var row = rows.read(history, new ValueType.Tensor(graph.value(value).descriptor()), steps);
                 if (row == null) return null;
                 var observation = Tensor.input(((ValueType.Tensor) row.type()).descriptor());
                 formals.add(observation);

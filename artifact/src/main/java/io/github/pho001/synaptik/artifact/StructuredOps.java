@@ -397,6 +397,12 @@ public final class StructuredOps {
     public static Scan scan(Optional<Port> lengths, boolean batched, List<Port> inputs, List<Integer> inputAxes,
                             List<Boolean> reverseInputs, List<Integer> outputAxes, List<Boolean> reverseOutputs,
                             Block body, List<String> results) {
+        return scan(lengths, batched, inputs, inputAxes, reverseInputs, outputAxes, reverseOutputs, body, results, null);
+    }
+
+    static Scan scan(Optional<Port> lengths, boolean batched, List<Port> inputs, List<Integer> inputAxes,
+                     List<Boolean> reverseInputs, List<Integer> outputAxes, List<Boolean> reverseOutputs,
+                     Block body, List<String> results, List<Port> declarations) {
         int streams = inputAxes.size(), carried = inputs.size() - streams;
         require(carried >= 0 && streams > 0 && !results.isEmpty() && results.size() == carried + outputAxes.size()
                         && body.inputs().size() == inputs.size() && body.outputs().size() == results.size()
@@ -416,6 +422,10 @@ public final class StructuredOps {
         }
         var outputs = new ArrayList<Port>(results.size());
         for (int i = 0; i < results.size(); i++) {
+            if (declarations != null && declarations.get(i).type() instanceof ValueType.Sequence sequence) {
+                outputs.add(new Port(results.get(i), sequence));
+                continue;
+            }
             var member = body.outputs().get(i).type();
             var shape = ValueTypes.shape(member);
             if (i < carried) {

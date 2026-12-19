@@ -919,7 +919,9 @@ public final class ProgramValidation {
                     require(!scan.batched() && axis == 0 && !scan.reverseOutputs().get(i),
                             "Scan sequence emissions must use unbatched traversal order");
                     compatible(sequence.element(), member, "Scan sequence member");
-                    denseShape(member);
+                    var leaf = member;
+                    while (leaf instanceof ValueType.Sequence nested) leaf = nested.element();
+                    denseShape(leaf);
                     continue;
                 }
                 tensorAxis(output, member, axis, true, scan.batched());

@@ -373,7 +373,7 @@ public final class StructuredValueReplay {
                     } else if (ValueTypes.shape(next).isRanked() ? !entry.equals(next) : !next.accepts(entry)) yield null;
                 }
                 var rebound = StructuredOps.scan(lengths, scan.batched(), operands, scan.inputAxes(), scan.reverseInputs(),
-                        scan.outputAxes(), scan.reverseOutputs(), body, outputs);
+                        scan.outputAxes(), scan.reverseOutputs(), body, outputs, scan.outputs());
                 yield preserveScanDeclarations(scan, rebound, formals);
             }
             case SequenceMap map -> {
@@ -607,7 +607,8 @@ public final class StructuredValueReplay {
     private static Scan preserveScanDeclarations(Scan original, Scan rebound, Function<String, Port> formals) {
         var inferred = StructuredOps.scan(original.lengths().map(formals), original.batched(),
                 original.inputs().stream().map(formals).toList(), original.inputAxes(), original.reverseInputs(),
-                original.outputAxes(), original.reverseOutputs(), original.body(), original.outputs().stream().map(Port::name).toList());
+                original.outputAxes(), original.reverseOutputs(), original.body(), original.outputs().stream().map(Port::name).toList(),
+                original.outputs());
         var publications = new ArrayList<Port>(rebound.outputs().size());
         for (int i = 0; i < rebound.outputs().size(); i++) {
             var actual = rebound.outputs().get(i);

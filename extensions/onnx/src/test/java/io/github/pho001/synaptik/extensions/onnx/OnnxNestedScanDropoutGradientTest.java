@@ -38,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OnnxNestedScanDropoutGradientTest {
     private static final String TRAINING = "ai.onnx.preview.training";
@@ -165,6 +166,117 @@ class OnnxNestedScanDropoutGradientTest {
             assertArrayEquals(expected, results.getLast().toFloatArray(), backend);
             assertArrayEquals(cursor, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED), backend);
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"xla, false, false", "iree, false, false", "xla, true, false", "iree, true, false", "xla, true, true", "iree, true, true"})
+    void samePointReadsNestedScansWithVariableTripsAndVariableMasks(String backend, boolean outerLoop, boolean conditional) throws Exception {
+        var index = OnnxTensor.INT64.descriptor(SCALAR);
+        var flag = OnnxTensor.BOOL.descriptor(SCALAR);
+        var scalar = FLOAT.descriptor(SCALAR);
+        var data = FLOAT.descriptor(Shape.of(4));
+        var prefixes = OnnxTensor.INT64.descriptor(Shape.ofDimensions(OnnxValueTypes.unknown()));
+        var inner = GraphProto.newBuilder().setName("ragged_masks")
+                .addInput(valueInfo("carry", scalar)).addInput(valueInfo("row_index", index))
+                .addNode(node("SequenceAt", "width", "width_rows", "row_index"))
+                .addNode(node("Unsqueeze", "row_end", "width", "start"))
+                .addNode(node("Slice", "row", "x", "start", "row_end"))
+                .addNode(dropout("kept"))
+                .addNode(node("ReduceSum", "sum_kept", "kept").addAttribute(integer("keepdims", 0)))
+                .addNode(node("Add", "next", "carry", "sum_kept"))
+                .addOutput(valueInfo("next", scalar));
+        var outer = GraphProto.newBuilder().setName("variable_inner_trips");
+        if (outerLoop) outer.addInput(valueInfo("step", index)).addInput(valueInfo("active", flag)).addOutput(valueInfo("active", flag));
+        outer.addInput(valueInfo("total", scalar));
+        if (outerLoop) outer.addNode(node("Gather", "width_count", "prefixes", "step"));
+        else outer.addInput(valueInfo("width_count", index));
+        var route = conditional ? GraphProto.newBuilder().setName("active_prefix") : outer;
+        route.addNode(node("Unsqueeze", "prefix_end", "width_count", "start"))
+                .addNode(node("Slice", "inner_indices", "row_indices", "start", "prefix_end"))
+                .addNode(node("Scan", "prefix_total", "total", "inner_indices").addAttribute(integer("num_scan_inputs", 1))
+                        .addAttribute(axis("scan_input_directions", 1))
+                        .addAttribute(AttributeProto.newBuilder().setName("body").setType(AttributeType.GRAPH).setG(inner)))
+                .addOutput(valueInfo("prefix_total", scalar));
+        if (conditional) {
+            var skipped = GraphProto.newBuilder().setName("skipped_prefix").addNode(node("Identity", "unchanged", "total"))
+                    .addOutput(valueInfo("unchanged", scalar));
+            outer.addInitializer(tensor("skip_step", OnnxTensor.INT64, SCALAR).addInt64Data(1))
+                    .addNode(node("Equal", "skip", "step", "skip_step"))
+                    .addNode(node("If", "next_total", "skip")
+                            .addAttribute(AttributeProto.newBuilder().setName("then_branch").setType(AttributeType.GRAPH).setG(skipped))
+                            .addAttribute(AttributeProto.newBuilder().setName("else_branch").setType(AttributeType.GRAPH).setG(route)))
+                    .addOutput(valueInfo("next_total", scalar));
+        }
+        var graph = GraphProto.newBuilder().setName("nested_variable_masks")
+                .addInput(valueInfo("x", data)).addInput(valueInfo("ratio", scalar)).addInput(valueInfo("training", flag))
+                .addInput(valueInfo("prefixes", prefixes)).addInput(valueInfo("widths", OnnxTensor.INT64.descriptor(Shape.of(3))))
+                .addInitializer(tensor("start", OnnxTensor.INT64, Shape.of(1)).addInt64Data(0))
+                .addInitializer(tensor("row_indices", OnnxTensor.INT64, Shape.of(3)).addAllInt64Data(List.of(0L, 1L, 2L)))
+                .addInitializer(tensor("zero", FLOAT, SCALAR).addFloatData(0))
+                .addNode(node("SplitToSequence", "width_rows", "widths").addAttribute(integer("keepdims", 0)));
+        var body = AttributeProto.newBuilder().setName("body").setType(AttributeType.GRAPH).setG(outer);
+        if (outerLoop) graph.addNode(node("Size", "steps", "prefixes"))
+                .addNode(node("Loop", "loss", "steps", "", "zero").addAttribute(body));
+        else graph.addNode(node("Scan", "loss", "zero", "prefixes").addAttribute(integer("num_scan_inputs", 1))
+                .addAttribute(axis("scan_input_directions", 1)).addAttribute(body));
+        graph.addNode(gradient("loss", "prefixes", "widths"))
+                .addOutput(valueInfo("loss", scalar)).addOutput(valueInfo("dx", data));
+        if (!outerLoop) graph.addInput(valueInfo("replacement_prefixes", prefixes))
+                .addNode(gradient("loss", "prefixes", "widths").setOutput(0, "dp").setInput(3, "replacement_prefixes"))
+                .addOutput(valueInfo("dp", data));
+        var source = directory.resolve("nested-varying-masks.onnx");
+        Files.write(source, ModelProto.newBuilder().setIrVersion(9).setGraph(graph)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(19))
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
+        OnnxConformance.checkPortableRoundTrip(source, source);
+        var saved = directory.resolve("nested-varying-masks.synmodel");
+        Artifacts.save(saved, Onnx.read(source));
+        var model = Artifacts.load(saved);
+        var steps = model.program().structuredInference().orElseThrow().root().steps();
+        var forward = steps.stream().filter(step -> step.outputs().getFirst().name().equals("loss")).findFirst().orElseThrow();
+        var tape = forward.outputs().stream().map(StructuredGraph.Port::type).filter(ValueType.Sequence.class::isInstance)
+                .map(ValueType.Sequence.class::cast).findFirst().orElseThrow();
+        assertInstanceOf(ValueType.Sequence.class, tape.element());
+        assertFalse(draws(steps, "dx"), "same-point derivative must read each captured variable prefix");
+        if (!outerLoop) assertTrue(draws(steps, "dp"), "replacement prefixes need independent draws");
+        var rng = model.state().schema().entries().stream().filter(entry -> entry.role() == StateRole.RNG).findFirst().orElseThrow();
+        var values = new float[]{2, 3, 5, 7};
+        var input = HostValue.floats(Shape.of(values.length), values);
+        var ratio = HostValue.floats(SCALAR, .5f);
+        var training = HostValue.copyOf(flag, new byte[]{1});
+        var replacement = new long[]{1, 3};
+        var widths = HostValue.longs(Shape.of(3), 2, 0, 4);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var run = Execution.on(runtime).load(model).compileInference()) {
+            for (long[] point : List.of(conditional ? new long[]{3, 2, 1, 0} : new long[]{3, 0, 2, 1}, new long[0])) {
+                var old = run.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
+                var arguments = new ArrayList<>(List.of(input, ratio, training, HostValue.longs(Shape.of(point.length), point), widths));
+                if (!outerLoop) arguments.add(HostValue.longs(Shape.of(replacement.length), replacement));
+                var actual = run.run(arguments);
+                var exact = masksForPrefixes(point, outerLoop, conditional, old[1]);
+                float loss = 0;
+                for (int i = 0; i < values.length; i++) loss += exact.gain()[i] * values[i];
+                assertArrayEquals(new float[]{loss}, actual.getFirst().toFloatArray());
+                assertArrayEquals(exact.gain(), actual.get(1).toFloatArray());
+                if (!outerLoop) assertArrayEquals(masksForPrefixes(replacement, false, false, old[1]).gain(), actual.getLast().toFloatArray());
+                assertArrayEquals(new long[]{old[0], exact.cursor()}, run.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
+            }
+        }
+    }
+
+    private record PrefixMasks(float[] gain, long cursor) {}
+
+    private static PrefixMasks masksForPrefixes(long[] prefixes, boolean outerLoop, boolean conditional, long cursor) {
+        var widths = new int[]{2, 0, 4};
+        var gain = new float[4];
+        for (int visit = 0; visit < prefixes.length; visit++) {
+            if (conditional && visit == 1) continue;
+            int prefix = (int) prefixes[outerLoop ? visit : prefixes.length - visit - 1];
+            for (int row = prefix - 1; row >= 0; row--)
+                for (int lane = 0; lane < widths[row]; lane++)
+                    if (splitmix(SEED, cursor++) < 0) gain[lane] += 2;
+        }
+        return new PrefixMasks(gain, cursor);
     }
 
     private static GraphProto.Builder graph(boolean outerLoop) {

@@ -2089,13 +2089,14 @@ class StructuredOpsExecutionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"xla", "iree"})
-    void rebindingScanToAFixedTimePreservesItsSequence(String backend) {
+    @CsvSource({"xla, false", "iree, false", "xla, true", "iree, true"})
+    void rebindingScanToAFixedTimePreservesItsSequence(String backend, boolean nested) {
         var stream = new Port("stream", type(DataType.FLOAT32, Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty()))));
         var point = new Port("point", type(DataType.FLOAT32, Shape.of(3)));
         var row = new Port("row", FLOAT);
-        var items = new Port("items", new ValueType.Sequence(FLOAT));
-        var body = new Block(List.of(row), List.of(), List.of(row));
+        var wrap = StructuredOps.sequence("wrapped", List.of(row));
+        var items = new Port("items", new ValueType.Sequence(nested ? wrap.outputs().getFirst().type() : FLOAT));
+        var body = nested ? new Block(List.of(row), List.of(wrap), wrap.outputs()) : new Block(List.of(row), List.of(), List.of(row));
         var scan = new StructuredGraph.Scan(Optional.empty(), false, List.of(stream.name()), List.of(0), List.of(false),
                 List.of(0), List.of(false), body, List.of(items));
         var names = new AtomicInteger();
@@ -2108,8 +2109,9 @@ class StructuredOpsExecutionTest {
              var session = Execution.on(runtime).load(model).compileInference()) {
             var values = session.runValues(List.of(HostValue.floats(Shape.of(3), 2, 3, 5)));
             var sequence = assertInstanceOf(SequenceValue.class, values.getFirst());
-            assertEquals(List.of(2f, 3f, 5f), sequence.elements().stream().map(HostValue.class::cast)
-                    .map(value -> value.toFloatArray()[0]).toList());
+            assertEquals(List.of(2f, 3f, 5f), sequence.elements().stream()
+                    .map(value -> nested ? assertInstanceOf(SequenceValue.class, value).elements().getFirst() : value)
+                    .map(HostValue.class::cast).map(value -> value.toFloatArray()[0]).toList());
         }
     }
 
@@ -2230,6 +2232,56 @@ class StructuredOpsExecutionTest {
                 assertArrayEquals(new long[]{19, (wide + 1L) * trips},
                         session.snapshot().data(stream.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
             }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void publicLoopSampleHistoryCanDeclareABroaderRowShape(String backend) {
+        var scale = new Port("scale", FLOAT);
+        var limit = new Port("limit", INDEX);
+        var active = new Port("active", BOOL);
+        var carry = new Port("carry", FLOAT);
+        var stream = new StateEntry("stream", StateRole.RNG, INDEX.descriptor().withShape(Shape.of(2)));
+        var schema = new StateSchema(List.of(stream));
+        var cursor = Tensor.input(stream.descriptor());
+        var multiplier = Tensor.input(FLOAT.descriptor());
+        var draw = GraphRngState.fromTensor(cursor).uniform(Shape.of(4), DataType.FLOAT32);
+        var sample = new Port("sample", type(DataType.FLOAT32, Shape.of(4)));
+        var weighted = new Port("weighted", FLOAT);
+        var kernel = new Kernel(List.of(scale.name()), List.of(weighted, sample),
+                StateCapture.capture(CaptureRequest.forward(List.of(multiplier.mul(draw.output().sum()), draw.output()))
+                                .withInputs(List.of(multiplier, cursor)),
+                        schema, Map.of(stream.name(), cursor), Map.of(stream.name(), draw.nextState().tensor())),
+                Map.of(), Map.of(stream.name(), stream.name()));
+        var accumulate = StructuredOps.kernel(List.of(carry, weighted), List.of("next"),
+                args -> List.of(args.getFirst().add(args.getLast())));
+        var zero = StructuredOps.kernel(List.of(), List.of("zero"), _ -> List.of(Tensor.scalar(ScalarValue.float32(0))));
+        var loss = new Port("loss", FLOAT);
+        var history = new Port("history", type(DataType.FLOAT32, Shape.ofDimensions(
+                DimensionExpressions.unknown(0, Optional.empty()), DimensionExpressions.unknown(0, Optional.empty()))));
+        var body = new Block(List.of(new Port("iteration", INDEX), active, carry), List.of(kernel, accumulate),
+                List.of(active, accumulate.outputs().getFirst(), sample));
+        var loop = new StructuredGraph.Loop(Optional.of(limit.name()), Optional.empty(), List.of(zero.outputs().getFirst().name()),
+                body, List.of(loss, history));
+        var names = new AtomicInteger();
+        var input = List.of(scale, limit);
+        var gradient = StructuredAdjoints.jacobianFromLoopMasks(new Block(input, List.of(zero, loop), List.of(loss)),
+                List.of(0), List.of("dx"), () -> "public_sample_" + names.getAndIncrement()).orElseThrow();
+        var steps = new java.util.ArrayList<StructuredGraph.Step>(List.of(zero, loop));
+        steps.addAll(gradient.steps());
+        var root = new Block(input, steps, List.of(loss, history, gradient.outputs().getFirst()));
+        var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)),
+                StateSnapshot.of(schema, Map.of(stream.name(), HostValue.longs(Shape.of(2), 19, 0).toByteArray())));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var run = Execution.on(runtime).load(model).compileInference()) {
+            var results = run.run(List.of(scalar(2), HostValue.longs(SCALAR, 2)));
+            assertEquals(Shape.of(2, 4), results.get(1).descriptor().shape());
+            float total = 0;
+            for (float item : results.get(1).toFloatArray()) total += item;
+            assertArrayEquals(new float[]{2 * total}, results.getFirst().toFloatArray(), 1e-6f);
+            assertArrayEquals(new float[]{total}, results.getLast().toFloatArray(), 1e-6f);
+            assertArrayEquals(new long[]{19, 8}, run.snapshot().data(stream.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
         }
     }
 

@@ -25,12 +25,11 @@ import java.util.function.Supplier;
 
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.DirectMasks.RAGGED;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.DirectMasks.STATIC;
-import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.exactRows;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.freezeBody;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.freshNames;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.localNames;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.matchingRows;
-import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.raggedObservation;
+import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.raggedRow;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.recordBody;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.retainBody;
 import static io.github.pho001.synaptik.artifact.RecordedLoopMasks.stackable;
@@ -51,7 +50,7 @@ final class RecordedScanMasks {
         var time = fixedTime(scan, visible);
         // Only a sequence tape can hold whole Scan streams of different lengths.
         if (time == null && !raggedParent) return null;
-        var observed = record(scan, time, false, visible, fresh);
+        var observed = record(scan, time, raggedParent, visible, fresh);
         return observed == scan ? null : observed;
     }
 
@@ -73,7 +72,7 @@ final class RecordedScanMasks {
                     if (((ValueType.Tensor) history).descriptor().shape().rank() >= 32) return scan;
                     history = StructuredOps.stackedHistoryType(history);
                 }
-            } else if (ragged && tape.type() instanceof ValueType.Tensor tensor && raggedObservation(tensor.descriptor())) {
+            } else if (ragged && raggedRow(tape.type())) {
                 history = new ValueType.Sequence(tape.type());
             } else return scan;
             outputs.add(new Port(fresh.get(), history));
@@ -140,9 +139,8 @@ final class RecordedScanMasks {
                              RecordedLoopMasks.Rows parent, List<Step> parentSteps, Supplier<String> names) {
         return freeze(scan, replay, history -> {
             var stream = enclosing.get(history.name());
-            return stream != null && history.type() instanceof ValueType.Tensor tensor
-                    && matchingRows(stream, tensor.descriptor(), parent.axes());
-        }, history -> parent.read(enclosing.get(history.name()), ((ValueType.Tensor) history.type()).descriptor(), parentSteps),
+            return stream != null && matchingRows(stream, history.type(), parent.axes());
+        }, history -> parent.read(enclosing.get(history.name()), history.type(), parentSteps),
                 false, parentSteps, names);
     }
 
@@ -170,9 +168,9 @@ final class RecordedScanMasks {
         var position = hasRagged
                 ? new Port(fresh.get(), new ValueType.Tensor(new TensorDescriptor(DataType.INT64, Shape.scalar()))) : null;
         var steps = new ArrayList<Step>(body.steps().size());
-        if (!freezeBody(body, available, replay, steps, new RecordedLoopMasks.Rows(axis + 1, (history, descriptor, at) -> {
+        if (!freezeBody(body, available, replay, steps, new RecordedLoopMasks.Rows(axis + 1, (history, member, at) -> {
+            if (!matchingRows(history, member, axis + 1)) return null;
             if (history.type() instanceof ValueType.Sequence) {
-                if (!matchingRows(history, descriptor, axis + 1)) return null;
                 var stream = ragged.computeIfAbsent(history, port -> {
                     var value = saved.apply(port);
                     if (value == null || !locals.contains(value.name())) return value;
@@ -185,8 +183,7 @@ final class RecordedScanMasks {
                 at.add(row);
                 return row.outputs().getFirst();
             }
-            return exactRows(history, descriptor, axis + 1)
-                    ? rows.computeIfAbsent(history, _ -> new Port(fresh.get(), new ValueType.Tensor(descriptor))) : null;
+            return rows.computeIfAbsent(history, _ -> new Port(fresh.get(), member));
         }), fresh)) return null;
         if (rows.isEmpty() && ragged.isEmpty()) return null;
         var operands = new ArrayList<>(scan.inputs());
