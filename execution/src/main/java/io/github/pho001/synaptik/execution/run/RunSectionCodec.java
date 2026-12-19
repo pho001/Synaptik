@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -166,9 +167,20 @@ final class RunSectionCodec {
         OptionalDouble loss = readOptionalDouble(input);
         var progress = new RunProgress(batches, examples, nanos, loss,
                 Double.longBitsToDouble(input.readLong()), input.readLong());
-        RunMetrics metrics = version == 1 ? RunMetrics.trainingOnly() : readMetrics(input, remaining, limits, budget);
-        Optional<BatchSourceState> validationSource = version >= 2 && readPresent(input)
+        if (version == 1) {
+            return new Metadata(options, source, progress, RunMetrics.trainingOnly(), Optional.empty(), Map.of());
+        }
+        RunStage stage = switch (input.readUnsignedByte()) {
+            case 0 -> RunStage.TRAINING;
+            case 1 -> RunStage.VALIDATION;
+            default -> throw new IOException("Unknown run stage");
+        };
+        var training = readMetricProgress(input, remaining, limits, budget);
+        var validation = readValidation(input, remaining, limits, budget);
+        var last = readLastEpoch(input, remaining, limits, budget);
+        Optional<BatchSourceState> validationSource = readPresent(input)
                 ? Optional.of(readSource(input, remaining, limits, budget)) : Optional.empty();
+        Optional<MonitorState> monitor = Optional.empty();
         if (version >= 3 && readPresent(input)) {
             String metric = readString(input, limits, remaining.getAsLong(), budget);
             MetricDirection direction = switch (input.readUnsignedByte()) {
@@ -185,17 +197,16 @@ final class RunSectionCodec {
                 best = Optional.of(target);
             }
             var policy = new ValidationMonitor(metric, direction, delta, patience, best);
-            var state = readHistory(input);
+            monitor = Optional.of(readHistory(input));
             options = options.monitor(policy);
-            metrics = new RunMetrics(metrics.stage(), metrics.training(), metrics.validation(),
-                    metrics.lastEpoch(), Optional.of(state));
         }
+        Optional<LearningRateState> learningRate = Optional.empty();
+        Optional<PlateauState> plateau = Optional.empty();
         if (version >= 4) {
-            Optional<LearningRateState> learningRate = readPresent(input)
+            learningRate = readPresent(input)
                     ? Optional.of(new LearningRateState(input.readLong(),
                     Double.longBitsToDouble(input.readLong()), Double.longBitsToDouble(input.readLong())))
                     : Optional.empty();
-            Optional<PlateauState> plateau = Optional.empty();
             if (readPresent(input)) {
                 String metric = readString(input, limits, remaining.getAsLong(), budget);
                 MetricDirection direction = switch (input.readUnsignedByte()) {
@@ -209,15 +220,12 @@ final class RunSectionCodec {
                 plateau = Optional.of(new PlateauState(readHistory(input), input.readLong()));
                 options = options.reduceOnPlateau(policy);
             }
-            metrics = new RunMetrics(metrics.stage(), metrics.training(), metrics.validation(),
-                    metrics.lastEpoch(), metrics.monitor(), learningRate, plateau);
         }
+        Optional<AccumulationState> accumulation = Optional.empty();
         if (version >= 5) {
             options = options.accumulationSteps(input.readInt());
-            Optional<AccumulationState> accumulation = readPresent(input)
+            accumulation = readPresent(input)
                     ? Optional.of(new AccumulationState(input.readLong(), input.readLong())) : Optional.empty();
-            metrics = new RunMetrics(metrics.stage(), metrics.training(), metrics.validation(),
-                    metrics.lastEpoch(), metrics.monitor(), metrics.learningRate(), metrics.plateau(), accumulation);
         }
         Map<String, String> configuration = Map.of();
         if (version >= 6) {
@@ -232,16 +240,19 @@ final class RunSectionCodec {
                     throw new IOException("Invalid or duplicate run configuration key");
             }
         }
+        List<LossPoint> history;
         if (version >= 7) {
             int count = input.readInt();
             budget.elements(count);
             if (count > RunMetrics.MAX_LOSS_HISTORY) throw new IOException("Loss history exceeds entry limit");
-            var history = new ArrayList<LossPoint>();
+            history = new ArrayList<>(count);
             for (int i = 0; i < count; i++) history.add(new LossPoint(input.readLong(),
                     readPresent(input) ? OptionalDouble.of(input.readDouble()) : OptionalDouble.empty(),
                     readPresent(input) ? OptionalDouble.of(input.readDouble()) : OptionalDouble.empty()));
-            metrics = metrics.withLossHistory(history);
+        } else {
+            history = last.stream().map(LossPoint::from).toList();
         }
+        var metrics = new RunMetrics(stage, training, validation, last, monitor, learningRate, plateau, accumulation, history);
         return new Metadata(options, source, progress, metrics, validationSource, configuration);
     }
 
@@ -403,30 +414,23 @@ final class RunSectionCodec {
         }
     }
 
-    private static RunMetrics readMetrics(DataInputStream input, LongSupplier remaining,
-                                          RunCheckpointLimits limits, MetadataBudget budget) throws IOException {
-        RunStage stage = switch (input.readUnsignedByte()) {
-            case 0 -> RunStage.TRAINING;
-            case 1 -> RunStage.VALIDATION;
-            default -> throw new IOException("Unknown run stage");
-        };
+    private static Optional<ValidationProgress> readValidation(DataInputStream input, LongSupplier remaining,
+                                                               RunCheckpointLimits limits, MetadataBudget budget) throws IOException {
+        if (!readPresent(input)) return Optional.empty();
+        long position = input.readLong(), batches = input.readLong(), examples = input.readLong();
+        long completed = input.readLong(), nanos = input.readLong();
+        return Optional.of(new ValidationProgress(position, batches, examples, completed, nanos,
+                readMetricProgress(input, remaining, limits, budget)));
+    }
+
+    private static Optional<EpochMetrics> readLastEpoch(DataInputStream input, LongSupplier remaining,
+                                                         RunCheckpointLimits limits, MetadataBudget budget) throws IOException {
+        if (!readPresent(input)) return Optional.empty();
+        long epoch = input.readLong();
         var training = readMetricProgress(input, remaining, limits, budget);
-        Optional<ValidationProgress> validation = Optional.empty();
-        if (readPresent(input)) {
-            long position = input.readLong(), batches = input.readLong(), examples = input.readLong();
-            long completed = input.readLong(), nanos = input.readLong();
-            validation = Optional.of(new ValidationProgress(position, batches, examples, completed, nanos,
-                    readMetricProgress(input, remaining, limits, budget)));
-        }
-        Optional<EpochMetrics> last = Optional.empty();
-        if (readPresent(input)) {
-            long epoch = input.readLong();
-            var epochTraining = readMetricProgress(input, remaining, limits, budget);
-            Optional<MetricProgress> epochValidation = readPresent(input)
-                    ? Optional.of(readMetricProgress(input, remaining, limits, budget)) : Optional.empty();
-            last = Optional.of(new EpochMetrics(epoch, epochTraining, epochValidation, readOptionalDouble(input)));
-        }
-        return new RunMetrics(stage, training, validation, last);
+        Optional<MetricProgress> validation = readPresent(input)
+                ? Optional.of(readMetricProgress(input, remaining, limits, budget)) : Optional.empty();
+        return Optional.of(new EpochMetrics(epoch, training, validation, readOptionalDouble(input)));
     }
 
     private static void writeMetricProgress(DataOutputStream output, MetricProgress progress,

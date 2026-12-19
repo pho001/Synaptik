@@ -446,7 +446,7 @@ public final class TrainingRunner implements AutoCloseable {
         return new RunMetrics(RunStage.TRAINING, MetricProgress.empty(session.metricNames()), evaluation, Optional.empty(),
                 options.monitor().map(ignored -> MonitorState.initial()), rate,
                 options.plateau().map(ignored -> PlateauState.initial()), session.hasGradientAccumulation()
-                        ? Optional.of(session.accumulationState()) : Optional.empty());
+                        ? Optional.of(session.accumulationState()) : Optional.empty(), List.of());
     }
 
     private static void requireValidationSource(BatchSource source, BatchSource validation, RunOptions options) {

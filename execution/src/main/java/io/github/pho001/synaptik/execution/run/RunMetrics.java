@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.execution.run;
 import io.github.pho001.synaptik.training.AccumulationState;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import java.util.Objects;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -25,7 +26,7 @@ public record RunMetrics(RunStage stage, MetricProgress training,
                          Optional<ValidationProgress> validation, Optional<EpochMetrics> lastEpoch,
                          Optional<MonitorState> monitor, Optional<LearningRateState> learningRate,
                          Optional<PlateauState> plateau, Optional<AccumulationState> accumulation,
-                         java.util.List<LossPoint> lossHistory) {
+                         List<LossPoint> lossHistory) {
     /** Maximum retained ordered loss points; older completed-epoch points are removed when the history is full. */
     public static final int MAX_LOSS_HISTORY = 4096;
     /**
@@ -69,92 +70,6 @@ public record RunMetrics(RunStage stage, MetricProgress training,
     }
 
     /**
-     * Creates detached metrics; omitted optional controllers/accumulation/history are absent or empty.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="metricMetadata"}
-     * @param stage whether the current epoch is executing training or read-only validation
-     * @param training detached current or completed training total/count accumulators, as identified by the enclosing record
-     * @param validation optional current read-only validation cursor, geometry, timing and metric observations
-     * @param lastEpoch optional completed-epoch metric summary, separate from current partial-epoch accumulators
-     * @param monitor optional detached best/early-stop observation history matching the saved policy
-     * @param learningRate optional observed accepted-update count, runtime F64 base and next-update factor
-     * @param plateau optional detached independent plateau history and reduction count matching the saved base rate
-     * @param accumulation optional accepted-update and pending-gradient counts matching the persisted device state
-     */
-    public RunMetrics(RunStage stage, MetricProgress training,
-                      Optional<ValidationProgress> validation, Optional<EpochMetrics> lastEpoch,
-                      Optional<MonitorState> monitor, Optional<LearningRateState> learningRate,
-                      Optional<PlateauState> plateau, Optional<AccumulationState> accumulation) {
-        this(stage, training, validation, lastEpoch, monitor, learningRate, plateau, accumulation,
-                lastEpoch.map(value -> java.util.List.of(LossPoint.from(value))).orElseGet(java.util.List::of));
-    }
-
-    /**
-     * Returns detached metrics with a replaced bounded ordered loss history and all current accumulators unchanged.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="metricMetadata"}
-     * @param history at most MAX_LOSS_HISTORY finite optional weighted-loss points in strictly increasing epoch order
-     * @return new immutable metrics with only the bounded ordered loss-history list replaced
-     */
-    public RunMetrics withLossHistory(java.util.List<LossPoint> history) {
-        return new RunMetrics(stage, training, validation, lastEpoch, monitor, learningRate, plateau, accumulation, history);
-    }
-
-    /**
-     * Creates detached metrics; omitted optional controllers/accumulation/history are absent or empty.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="metricMetadata"}
-     * @param stage whether the current epoch is executing training or read-only validation
-     * @param training detached current or completed training total/count accumulators, as identified by the enclosing record
-     * @param validation optional current read-only validation cursor, geometry, timing and metric observations
-     * @param lastEpoch optional completed-epoch metric summary, separate from current partial-epoch accumulators
-     * @param monitor optional detached best/early-stop observation history matching the saved policy
-     * @param learningRate optional observed accepted-update count, runtime F64 base and next-update factor
-     * @param plateau optional detached independent plateau history and reduction count matching the saved base rate
-     */
-    public RunMetrics(RunStage stage, MetricProgress training,
-                      Optional<ValidationProgress> validation, Optional<EpochMetrics> lastEpoch,
-                      Optional<MonitorState> monitor, Optional<LearningRateState> learningRate,
-                      Optional<PlateauState> plateau) {
-        this(stage, training, validation, lastEpoch, monitor, learningRate, plateau, Optional.empty());
-    }
-
-    /**
-     * Creates detached metrics; omitted optional controllers/accumulation/history are absent or empty.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="metricMetadata"}
-     * @param stage whether the current epoch is executing training or read-only validation
-     * @param training detached current or completed training total/count accumulators, as identified by the enclosing record
-     * @param validation optional current read-only validation cursor, geometry, timing and metric observations
-     * @param lastEpoch optional completed-epoch metric summary, separate from current partial-epoch accumulators
-     * @param monitor optional detached best/early-stop observation history matching the saved policy
-     */
-    public RunMetrics(RunStage stage, MetricProgress training,
-                      Optional<ValidationProgress> validation, Optional<EpochMetrics> lastEpoch,
-                      Optional<MonitorState> monitor) {
-        this(stage, training, validation, lastEpoch, monitor, Optional.empty(), Optional.empty());
-    }
-
-    /**
-     * Creates detached metrics; omitted optional controllers/accumulation/history are absent or empty.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="metricMetadata"}
-     * @param stage whether the current epoch is executing training or read-only validation
-     * @param training detached current or completed training total/count accumulators, as identified by the enclosing record
-     * @param validation optional current read-only validation cursor, geometry, timing and metric observations
-     * @param lastEpoch optional completed-epoch metric summary, separate from current partial-epoch accumulators
-     */
-    public RunMetrics(RunStage stage, MetricProgress training,
-                      Optional<ValidationProgress> validation, Optional<EpochMetrics> lastEpoch) {
-        this(stage, training, validation, lastEpoch, Optional.empty());
-    }
-
-    /**
      * Creates empty detached training-stage metrics with no validation/controllers/history.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
@@ -162,6 +77,7 @@ public record RunMetrics(RunStage stage, MetricProgress training,
      * @return empty training-stage progress with no validation or controller history
      */
     public static RunMetrics trainingOnly() {
-        return new RunMetrics(RunStage.TRAINING, MetricProgress.empty(), Optional.empty(), Optional.empty());
+        return new RunMetrics(RunStage.TRAINING, MetricProgress.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), List.of());
     }
 }

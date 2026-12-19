@@ -160,11 +160,11 @@ class ValidationRunnerTest {
         for (int epoch = 0; epoch < RunMetrics.MAX_LOSS_HISTORY; epoch++) {
             input.add(new LossPoint(epoch, java.util.OptionalDouble.of(epoch), java.util.OptionalDouble.empty()));
         }
-        var published = RunMetrics.trainingOnly().withLossHistory(input);
+        var published = trainingWithHistory(input);
         input.clear();
         var addition = new LossPoint(RunMetrics.MAX_LOSS_HISTORY,
                 java.util.OptionalDouble.of(0.5), java.util.OptionalDouble.empty());
-        var next = published.withLossHistory(LossHistory.snapshot(published.lossHistory()).append(addition));
+        var next = trainingWithHistory(LossHistory.snapshot(published.lossHistory()).append(addition));
         assertEquals(0, published.lossHistory().getFirst().epoch());
         assertEquals(RunMetrics.MAX_LOSS_HISTORY - 1, published.lossHistory().getLast().epoch());
         assertEquals(RunMetrics.MAX_LOSS_HISTORY, next.lossHistory().size());
@@ -187,7 +187,7 @@ class ValidationRunnerTest {
         history.addAll(java.util.stream.IntStream.range(0, RunMetrics.MAX_LOSS_HISTORY)
                 .mapToObj(epoch -> new LossPoint(epoch, java.util.OptionalDouble.of(0.5), java.util.OptionalDouble.empty()))
                 .toList());
-        assertThrows(IllegalArgumentException.class, () -> RunMetrics.trainingOnly().withLossHistory(history));
+        assertThrows(IllegalArgumentException.class, () -> trainingWithHistory(history));
     }
 
     @Test
@@ -206,7 +206,7 @@ class ValidationRunnerTest {
                 return copy;
             }
         };
-        var published = RunMetrics.trainingOnly().withLossHistory(history);
+        var published = trainingWithHistory(history);
         retained.get()[0] = new LossPoint(1, java.util.OptionalDouble.of(4), java.util.OptionalDouble.empty());
         assertEquals(List.of(first), published.lossHistory());
     }
@@ -383,6 +383,11 @@ class ValidationRunnerTest {
                         () -> TrainingRunner.resume(runtime, checkpoint, train, new RunTrace()));
             }
         }
+    }
+
+    private static RunMetrics trainingWithHistory(List<LossPoint> history) {
+        return new RunMetrics(RunStage.TRAINING, MetricProgress.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), history);
     }
 
     private static TrainingBatch batch(double[] x, double[] y) {

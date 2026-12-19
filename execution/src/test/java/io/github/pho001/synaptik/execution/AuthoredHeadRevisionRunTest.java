@@ -251,7 +251,8 @@ class AuthoredHeadRevisionRunTest {
                 assertEquals(0, start.source().position());
                 assertEquals(new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0), start.progress());
                 assertEquals(new RunMetrics(RunStage.TRAINING, MetricProgress.empty(List.of("loss")),
-                        Optional.empty(), Optional.empty()), start.metrics());
+                        Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                        Optional.empty(), List.of()), start.metrics());
                 assertEquals(0, step(start.model().state()));
                 for (String name : PARAMETERS) {
                     assertSlot(threeClass.state(), start.model().state(), name);

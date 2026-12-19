@@ -333,7 +333,8 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
                 Optional.empty(), Optional.empty(), Optional.empty(),
                 training.learningRate().map(_ -> LearningRateState.from(model.state(), training.optimizer())),
                 Optional.empty(),
-                training.accumulationClear().map(_ -> AccumulationState.from(model.state(), training.optimizer())));
+                training.accumulationClear().map(_ -> AccumulationState.from(model.state(), training.optimizer())),
+                java.util.List.of());
     }
 
     private static void requireValidationMetric(ModelArtifact model, Optional<BatchSourceState> source, String name) {

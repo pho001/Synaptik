@@ -767,13 +767,14 @@ public final class TrainingExamples {
         var empty = MetricProgress.empty(List.of("loss"));
         var observed = new MetricProgress(1, List.of(new MetricTotal("loss", 6, 3)));
         var validation = new ValidationProgress(1, 1, 3, 3, 0, observed);
-        var epoch = new EpochMetrics(0, observed, java.util.Optional.of(observed),
+        var epoch = new EpochMetrics(0, observed, Optional.of(observed),
                 java.util.OptionalDouble.of(7));
-        var training = new RunMetrics(RunStage.TRAINING, empty, java.util.Optional.empty(),
-                java.util.Optional.empty(), java.util.Optional.empty());
-        var validating = new RunMetrics(RunStage.VALIDATION, observed, java.util.Optional.of(validation),
-                java.util.Optional.of(epoch), java.util.Optional.empty());
-        var history = training.withLossHistory(List.of(LossPoint.from(epoch)));
+        var training = new RunMetrics(RunStage.TRAINING, empty, Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), List.of());
+        var validating = new RunMetrics(RunStage.VALIDATION, observed, Optional.of(validation),
+                Optional.of(epoch), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), List.of(LossPoint.from(epoch)));
         var noMetrics = RunMetrics.trainingOnly();
         var plotted = new LossPoint(0, LossPoint.loss(observed), java.util.OptionalDouble.empty());
         if (!noMetrics.training().totals().isEmpty() || plotted.training().orElseThrow() != 2)
@@ -783,11 +784,10 @@ public final class TrainingExamples {
                 .reduceOnPlateau(ReduceLROnPlateau.minimize("loss").patience(2)).accumulationSteps(2);
         // Before: no observations. After: detached weighted loss=6/3=2, raw batch objective mean=7.
         // Stage describes mathematics, not lifecycle; these records do not execute or update model state.
-        // withLossHistory returns a copy; the original training record remains empty.
         if (empty.totals().getFirst().value().isPresent() || MetricProgress.empty().observedBatches() != 0
                 || observed.totals().getFirst().value().orElseThrow() != 2
                 || validating.stage() != RunStage.VALIDATION || !training.lossHistory().isEmpty()
-                || history.lossHistory().getFirst().training().orElseThrow() != 2
+                || validating.lossHistory().getFirst().training().orElseThrow() != 2
                 || epoch.trainingBatchMean().orElseThrow() != 7
                 || policy.accumulationSteps() != 2 || plan.accumulationSteps() != 1
                 || plan.monitor().isPresent() || plan.plateau().isPresent()

@@ -3416,7 +3416,8 @@ class ModelEditorTest {
     private static RunCheckpoint validationAt(ModelArtifact model, long position) {
         var observed = new MetricProgress(position, List.of(new MetricTotal("error", position, position)));
         var metrics = new RunMetrics(RunStage.VALIDATION, new MetricProgress(1, List.of()),
-                Optional.of(new ValidationProgress(position, 2, 2, position, 0, observed)), Optional.empty());
+                Optional.of(new ValidationProgress(position, 2, 2, position, 0, observed)), Optional.empty(),
+                Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), List.of());
         return new RunCheckpoint(model, RunOptions.epochs(2), new BatchSourceState("train", "data", 0, 1, new byte[0]),
                 new RunProgress(1, 1, 0, OptionalDouble.of(1), 1, 1), metrics,
                 Optional.of(new BatchSourceState("validation", "data", 0, position, new byte[0])));
