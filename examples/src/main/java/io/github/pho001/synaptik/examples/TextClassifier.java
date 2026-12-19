@@ -13,9 +13,9 @@ import io.github.pho001.synaptik.data.text.TextReaders;
 import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.execution.embedding.EmbeddingRow;
-import io.github.pho001.synaptik.execution.embedding.GloveSource;
-import io.github.pho001.synaptik.execution.embedding.MissingTokens;
+import io.github.pho001.synaptik.data.embedding.EmbeddingRow;
+import io.github.pho001.synaptik.data.embedding.GloveSource;
+import io.github.pho001.synaptik.data.embedding.MissingTokens;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunFiles;
@@ -113,9 +113,10 @@ public final class TextClassifier {
         config.setProperty("fine-tune-embeddings", args.value("fine-tune-embeddings", "false"));
         validate(config);
         System.out.println("Loading external GloVe text: " + vectors);
-        EmbeddingWeights weights = new GloveSource(vectors).alignTo(tokenizer)
+        var table = new GloveSource(vectors).alignTo(tokenizer)
                 .padding(EmbeddingRow.zero()).unknown(EmbeddingRow.mean())
                 .missingTokens(MissingTokens.USE_UNKNOWN).load();
+        var weights = EmbeddingWeights.copyOf(table.rows(), table.dimension(), table.values());
         config.setProperty("embedding-width", Integer.toString(weights.embeddingSize()));
         Model model = classifier(weights, labels.size(), config);
         // Validate the complete source before writing assets or starting native execution.

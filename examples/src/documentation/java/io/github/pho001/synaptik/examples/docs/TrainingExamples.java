@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
 import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
+import io.github.pho001.synaptik.nn.layers.EmbeddingWeights;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.*;
@@ -301,14 +302,15 @@ public final class TrainingExamples {
         try {
             Files.writeString(glove, "cat 1 3\ndog 3 5\n");
             var vocabulary = io.github.pho001.synaptik.data.text.WhitespaceTokenizer.of(List.of("cat", "dog"));
-            var table = new io.github.pho001.synaptik.execution.embedding.GloveSource(glove)
+            var table = new io.github.pho001.synaptik.data.embedding.GloveSource(glove)
                     .alignTo(vocabulary)
-                    .padding(io.github.pho001.synaptik.execution.embedding.EmbeddingRow.zero())
-                    .unknown(io.github.pho001.synaptik.execution.embedding.EmbeddingRow.mean())
-                    .missingTokens(io.github.pho001.synaptik.execution.embedding.MissingTokens.ERROR).load();
+                    .padding(io.github.pho001.synaptik.data.embedding.EmbeddingRow.zero())
+                    .unknown(io.github.pho001.synaptik.data.embedding.EmbeddingRow.mean())
+                    .missingTokens(io.github.pho001.synaptik.data.embedding.MissingTokens.ERROR).load();
+            var weights = EmbeddingWeights.copyOf(table.rows(), table.dimension(), table.values());
             // Detached F32[4,2]: PAD [0,0], UNK [2,4], cat [1,3], dog [3,5].
-            if (table.vocabularySize() != 4 || table.embeddingSize() != 2
-                    || table.copyValues()[3] != 4) throw new AssertionError("Aligned embeddings");
+            if (weights.vocabularySize() != 4 || weights.embeddingSize() != 2
+                    || weights.copyValues()[3] != 4) throw new AssertionError("Aligned embeddings");
         } finally { Files.deleteIfExists(glove); }
         // @end region="embeddingRows"
     }
@@ -319,25 +321,25 @@ public final class TrainingExamples {
         try {
             Files.writeString(glove, "cat 1 3\nfallback 9 11\n");
             var vocabulary = io.github.pho001.synaptik.data.text.WhitespaceTokenizer.of(List.of("cat", "dog"));
-            var source = new io.github.pho001.synaptik.execution.embedding.GloveSource(glove)
+            var source = new io.github.pho001.synaptik.data.embedding.GloveSource(glove)
                     .alignTo(vocabulary)
-                    .padding(io.github.pho001.synaptik.execution.embedding.EmbeddingRow.zero())
-                    .unknown(io.github.pho001.synaptik.execution.embedding.EmbeddingRow.fromToken("fallback"));
+                    .padding(io.github.pho001.synaptik.data.embedding.EmbeddingRow.zero())
+                    .unknown(io.github.pho001.synaptik.data.embedding.EmbeddingRow.fromToken("fallback"));
             boolean rejected = false;
             try {
-                source.missingTokens(io.github.pho001.synaptik.execution.embedding.MissingTokens.ERROR).load();
+                source.missingTokens(io.github.pho001.synaptik.data.embedding.MissingTokens.ERROR).load();
             } catch (IllegalArgumentException expected) {
                 rejected = expected.getMessage().contains("dog");
             }
-            var zero = source.missingTokens(io.github.pho001.synaptik.execution.embedding.MissingTokens.ZERO).load();
-            var unknown = source.missingTokens(io.github.pho001.synaptik.execution.embedding.MissingTokens.USE_UNKNOWN).load();
-            var mean = source.unknown(io.github.pho001.synaptik.execution.embedding.EmbeddingRow.mean()).load();
+            var zero = source.missingTokens(io.github.pho001.synaptik.data.embedding.MissingTokens.ZERO).load();
+            var unknown = source.missingTokens(io.github.pho001.synaptik.data.embedding.MissingTokens.USE_UNKNOWN).load();
+            var mean = source.unknown(io.github.pho001.synaptik.data.embedding.EmbeddingRow.mean()).load();
             // Before: only cat is found among ordinary target tokens; dog is absent.
             // After: detached F32[4,2] tables; dog is [0,0], [9,11], or found-ordinary mean [1,3].
             // PAD stays [0,0]. Changing this cold builder never mutates previously loaded tables.
-            if (!rejected || zero.copyValues()[6] != 0 || unknown.copyValues()[6] != 9
-                    || unknown.copyValues()[7] != 11 || mean.copyValues()[6] != 1
-                    || mean.copyValues()[7] != 3 || zero.copyValues()[2] != 9)
+            if (!rejected || zero.values()[6] != 0 || unknown.values()[6] != 9
+                    || unknown.values()[7] != 11 || mean.values()[6] != 1
+                    || mean.values()[7] != 3 || zero.values()[2] != 9)
                 throw new AssertionError("Independent reserved and missing-row policies");
         } finally { Files.deleteIfExists(glove); }
         // @end region="embeddingPolicies"

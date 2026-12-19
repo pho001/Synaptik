@@ -1,24 +1,13 @@
-package io.github.pho001.synaptik.execution;
+package io.github.pho001.synaptik.data.embedding;
 
 import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
-import io.github.pho001.synaptik.execution.embedding.EmbeddingRow;
-import io.github.pho001.synaptik.execution.embedding.GloveSource;
-import io.github.pho001.synaptik.execution.embedding.MissingTokens;
-import io.github.pho001.synaptik.nn.layers.EmbeddingBuilder;
-import io.github.pho001.synaptik.nn.layers.EmbeddingWeights;
-import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import io.github.pho001.synaptik.tensor.dtype.DataType;
-import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static org.junit.jupiter.api.Assertions.*;
 
 class EmbeddingSourcePolicyTest {
@@ -27,38 +16,38 @@ class EmbeddingSourcePolicyTest {
     @Test void defaultsPreserveExactIdsAndRejectMissingOrdinaryTokens() throws Exception {
         Path path = source("right 3 4\nleft 1 2\nLEFT 90 91\n");
         var tokenizer = WhitespaceTokenizer.of(List.of("left", "right"));
-        EmbeddingWeights weights = new GloveSource(path).alignTo(tokenizer).load();
-        assertEquals(4, weights.vocabularySize());
-        assertEquals(2, weights.embeddingSize());
-        assertArrayEquals(new float[]{0, 0, 0, 0, 1, 2, 3, 4}, values(weights));
+        var weights = new GloveSource(path).alignTo(tokenizer).load();
+        assertEquals(4, weights.rows());
+        assertEquals(2, weights.dimension());
+        assertArrayEquals(new float[]{0, 0, 0, 0, 1, 2, 3, 4}, weights.values());
         var missing = new GloveSource(path).alignTo(WhitespaceTokenizer.of(List.of("Left")));
         assertTrue(assertThrows(IllegalArgumentException.class, missing::load).getMessage().contains("Left"));
     }
 
     @Test void meanUsesFoundOrdinaryRowsAndUnknownCopiesDoNotAliasReservedRows() throws Exception {
         Path path = source("outside 100 200\nb 4 8\na 2 4\n");
-        EmbeddingWeights weights = new GloveSource(path)
+        var weights = new GloveSource(path)
                 .alignTo(WhitespaceTokenizer.of(List.of("b", "missing", "a")))
                 .padding(EmbeddingRow.fromToken("outside")).unknown(EmbeddingRow.mean())
                 .missingTokens(MissingTokens.USE_UNKNOWN).load();
-        assertArrayEquals(new float[]{100, 200, 3, 6, 4, 8, 3, 6, 2, 4}, values(weights));
+        assertArrayEquals(new float[]{100, 200, 3, 6, 4, 8, 3, 6, 2, 4}, weights.values());
     }
 
     @Test void exactOverrideTokensAreRequestedOnceAndCanAlsoBeOrdinaryTokens() throws Exception {
         Path path = source("a 1 2\n<UNK> 7 9\n<unk> -1 -2\n");
-        EmbeddingWeights weights = new GloveSource(path)
+        var weights = new GloveSource(path)
                 .alignTo(WhitespaceTokenizer.of(List.of("a", "<UNK>", "missing")))
                 .padding(EmbeddingRow.fromToken("<UNK>")).unknown(EmbeddingRow.fromToken("<UNK>"))
                 .missingTokens(MissingTokens.ZERO).load();
-        assertArrayEquals(new float[]{7, 9, 7, 9, 1, 2, 7, 9, 0, 0}, values(weights));
+        assertArrayEquals(new float[]{7, 9, 7, 9, 1, 2, 7, 9, 0, 0}, weights.values());
     }
 
     @Test void paddingMeanDoesNotIncludeTheExplicitUnknownOverride() throws Exception {
-        EmbeddingWeights weights = new GloveSource(source("a 2 6\nextra 100 200\n"))
+        var weights = new GloveSource(source("a 2 6\nextra 100 200\n"))
                 .alignTo(WhitespaceTokenizer.of(List.of("missing", "a")))
                 .padding(EmbeddingRow.mean()).unknown(EmbeddingRow.fromToken("extra"))
                 .missingTokens(MissingTokens.ZERO).load();
-        assertArrayEquals(new float[]{2, 6, 100, 200, 0, 0, 2, 6}, values(weights));
+        assertArrayEquals(new float[]{2, 6, 100, 200, 0, 0, 2, 6}, weights.values());
     }
 
     @Test void undefinedMeanAndMissingOverrideAreErrorsEvenWhenOrdinaryOovIsAllowed() throws Exception {
@@ -81,43 +70,36 @@ class EmbeddingSourcePolicyTest {
         builder.alignTo(WhitespaceTokenizer.of(List.of("a")));
         assertThrows(IOException.class, builder::load);
         Files.writeString(path, "a 1 2\n");
-        EmbeddingWeights loaded = builder.load();
+        var loaded = builder.load();
+        var second = builder.load();
+        second.values()[4] = -1;
+        assertEquals(-1f, second.values()[4]);
         builder.alignTo(WhitespaceTokenizer.of(List.of())).unknown(EmbeddingRow.mean());
         Files.delete(path);
-        assertArrayEquals(new float[]{0, 0, 0, 0, 1, 2}, values(loaded));
+        assertArrayEquals(new float[]{0, 0, 0, 0, 1, 2}, loaded.values());
     }
 
     @Test void emptyOrdinaryVocabularyStillInfersSourceDimension() throws Exception {
-        EmbeddingWeights weights = new GloveSource(source("unused 1 2 3\n"))
+        var weights = new GloveSource(source("unused 1 2 3\n"))
                 .alignTo(WhitespaceTokenizer.of(List.of())).load();
-        assertEquals(2, weights.vocabularySize());
-        assertEquals(3, weights.embeddingSize());
-        assertArrayEquals(new float[6], values(weights));
+        assertEquals(2, weights.rows());
+        assertEquals(3, weights.dimension());
+        assertArrayEquals(new float[6], weights.values());
     }
 
     @Test void finiteF32MeansDoNotOverflowDuringAccumulation() throws Exception {
         String maximum = Float.toString(Float.MAX_VALUE);
-        EmbeddingWeights weights = new GloveSource(source("a " + maximum + " " + maximum
+        var weights = new GloveSource(source("a " + maximum + " " + maximum
                         + "\nb " + maximum + " -" + maximum + "\n"))
                 .alignTo(WhitespaceTokenizer.of(List.of("a", "b")))
                 .unknown(EmbeddingRow.mean()).load();
         assertArrayEquals(new float[]{0, 0, Float.MAX_VALUE, 0,
-                Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE}, values(weights));
+                Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE}, weights.values());
     }
 
     private Path source(String text) throws IOException {
         Path path = directory.resolve("vectors.txt");
         Files.writeString(path, text);
         return path;
-    }
-
-    private static float[] values(EmbeddingWeights weights) {
-        var model = EmbeddingBuilder.pretrained("table", new TensorDescriptor(DataType.INT64, Shape.of(1)), weights)
-                .build();
-        byte[] bytes = model.initialState().data(model.parameters().getFirst()).toArray(JAVA_BYTE);
-        var buffer = ByteBuffer.wrap(bytes).order(ByteOrder.nativeOrder()).asFloatBuffer();
-        float[] values = new float[buffer.remaining()];
-        buffer.get(values);
-        return values;
     }
 }

@@ -86,17 +86,7 @@ For text the ABI is I64 token IDs, optional BOOL mask, optional I64 lengths, the
 
 <ApiExample file="TrainingExamples.java" region="pipelineAndSplit" />
 
-## Explicit aligned GloVe loading
-
-<ApiExample file="TrainingExamples.java" region="embeddingRows" />
-
-`new GloveSource(path)` defers file I/O. `GloveSource.alignTo(tokenizer)` is required and uses exact frozen token IDs: PAD 0, UNK 1, ordinary IDs from 2. `.padding(row)` and `.unknown(row)` configure reserved rows independently. `EmbeddingRow.zero()` emits zeros; `mean()` averages only ordinary target-vocabulary rows actually found, excluding reserved rows and extra source requests; no ordinary hits makes that mean undefined and rejects. `fromToken(token)` requests an exact nonempty whitespace-free source token even if it is outside the target vocabulary, and rejects if it is absent.
-
-`.missingTokens(policy)` controls ordinary absent rows: `ERROR` (default), `ZERO`, or `USE_UNKNOWN`. Defaults for PAD/UNK are zero. `load()` streams the source and returns immutable independent F32 `EmbeddingWeights`; it requires alignment, validates dimensions/array size, and reports parse/I/O/missing-policy failures explicitly. Later model initialization can cast these values into its canonical parameter dtype. Freeze/train that model parameter via model/trainable selection, not by assuming the GloVe loader owns an optimizer.
-
-<ApiExample file="TrainingExamples.java" region="embeddingPolicies" />
-
-The missing-token example deliberately omits `dog` from the source and checks rejection, zeros, and copying the configured UNK row separately. It also shows `fromToken` loading an extra source token outside the target vocabulary and verifies that changing the builder does not mutate a previously returned table.
+See [aligned GloVe loading](../data/readers.md#explicit-aligned-glove-loading) for pretrained embeddings.
 
 ## Related topics
 

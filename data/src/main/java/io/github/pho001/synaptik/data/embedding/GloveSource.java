@@ -1,9 +1,6 @@
-package io.github.pho001.synaptik.execution.embedding;
+package io.github.pho001.synaptik.data.embedding;
 
-import io.github.pho001.synaptik.data.embedding.EmbeddingVectors;
-import io.github.pho001.synaptik.data.embedding.GloveReader;
 import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
-import io.github.pho001.synaptik.nn.layers.EmbeddingWeights;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -15,15 +12,30 @@ import java.util.Objects;
 /**
  * Caller-coordinated mutable configuration for explicit GloVe loading, without backend state.
  * Defaults: PAD=zero, UNK=zero, missing ordinary tokens=ERROR. Only {@link #load()} reads the file;
- * its immutable F32 result is independent of both this builder and the source file.
+ * its caller-owned F32 result is independent of both this builder and the source file.
  *
  * <p>PAD/UNK row initialization and missing ordinary-token policy are independent. Means include only found ordinary target-vocabulary rows and reject an empty found set. Loading yields an aligned detached F32 table; training/freeze behavior belongs to the model parameter selection, not this loader.</p>
  *
  * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="embeddingRows"}
  *
- * @see io.github.pho001.synaptik.execution.Execution
+ * @see GloveReader
  */
 public final class GloveSource {
+    /**
+     * Aligned vectors in tokenizer order, including both reserved rows.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="embeddingRows"}
+     * @param rows number of vocabulary entries
+     * @param dimension components per row
+     * @param values caller-owned row-major values, stored without copying
+     */
+    public record Table(int rows, int dimension, float[] values) {
+        /** Checks the dimensions against the supplied storage. */
+        public Table {
+            if (rows < 2 || dimension <= 0 || (long) rows * dimension != values.length)
+                throw new IllegalArgumentException("Invalid aligned embedding dimensions");
+        }
+    }
+
     private final Path path;
     private WhitespaceTokenizer tokenizer;
     private EmbeddingRow padding = EmbeddingRow.zero();
@@ -90,7 +102,7 @@ public final class GloveSource {
     }
 
     /**
-     * Streams the source and copies the aligned table into immutable host weights.
+     * Reads the source into a new row-major table in tokenizer order.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="embeddingRows"}
@@ -99,9 +111,9 @@ public final class GloveSource {
      * @throws IllegalStateException if alignment has not been configured
      * @throws IllegalArgumentException if a configured token is missing, a mean is undefined,
      *         or the aligned table cannot be represented by a Java array
-     * @return independent immutable F32 embedding weights in exact tokenizer row order
+     * @return a new F32 table whose values belong to the caller
      */
-    public EmbeddingWeights load() throws IOException {
+    public Table load() throws IOException {
         if (tokenizer == null) throw new IllegalStateException("alignTo(tokenizer) is required before load()");
         List<String> ordinary = tokenizer.ordinaryTokens();
         Map<String, Integer> requestedRows = new LinkedHashMap<>();
@@ -133,7 +145,7 @@ public final class GloveSource {
                 }
             }
         }
-        return EmbeddingWeights.copyOf(tokenizer.vocabularySize(), dimension, table);
+        return new Table(tokenizer.vocabularySize(), dimension, table);
     }
 
     private static void request(EmbeddingRow policy, Map<String, Integer> requestedRows) {

@@ -1,10 +1,10 @@
-package io.github.pho001.synaptik.execution.embedding;
+package io.github.pho001.synaptik.data.embedding;
 
 /**
  * Handling for ordinary target-vocabulary tokens absent from the source.
  * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="embeddingPolicies"}
  *
- * @see io.github.pho001.synaptik.execution.Execution
+ * @see GloveReader
  */
 public enum MissingTokens {
     /**

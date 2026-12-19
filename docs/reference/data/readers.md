@@ -60,6 +60,18 @@ Every source row needs a positive equal component count, including unrequested r
 
 `EmbeddingVectors.dimension()` returns the positive row width; `size()` is requested row count, including duplicates/missing rows. `contains(requestedRow)` bounds-checks and distinguishes actual source presence. `copyRowTo(requestedRow,destination,offset)` requires a valid row, enough caller-owned `float[]` capacity from offset and a present source row. It copies `dimension()` floats and throws `IllegalStateException` for a missing row; missing does not mean a zero embedding. Choose an explicit missing-row initialization policy in the application/embedding setup, not in the decoder.
 
+## Explicit aligned GloVe loading
+
+<ApiExample file="TrainingExamples.java" region="embeddingRows" />
+
+`GloveSource` reads the file only when you call `load()`. Supply the frozen vocabulary with `alignTo(tokenizer)`. Rows 0 and 1 belong to PAD and UNK. Ordinary tokens start at ID 2. Choose each reserved row independently with `padding` and `unknown`. Both default to zero. `EmbeddingRow.mean()` averages the ordinary vocabulary tokens found in the file and fails if none were found. `fromToken(token)` requires an exact match, even for a token outside the vocabulary.
+
+Each load returns a fresh table. You own its row-major float array. `EmbeddingWeights.copyOf(table.rows(), table.dimension(), table.values())` takes an independent copy for model initialization. The model controls precision and which parameters are trainable.
+
+<ApiExample file="TrainingExamples.java" region="embeddingPolicies" />
+
+The example omits `dog` from the source. `MissingTokens.ERROR` rejects the missing token by default. `ZERO` fills its row with zeros and `USE_UNKNOWN` copies the configured UNK row.
+
 ## Related topics
 
 [Dataset decoder IDs](datasets.md) · [Tokenization](sequences.md) · [Embedding/NN reference](../nn/index.md) · [Host values](../../guides/tensors-and-state.md) · [Execution](../../guides/execution.md) · [Java API](../api/index.md) · [Glossary](../../appendix/glossary.md)

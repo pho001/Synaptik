@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.execution.embedding;
+package io.github.pho001.synaptik.data.embedding;
 
 import java.util.Objects;
 
@@ -6,7 +6,7 @@ import java.util.Objects;
  * An explicit, deterministic source for the padding or unknown embedding row.
  * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="embeddingPolicies"}
  *
- * @see io.github.pho001.synaptik.execution.Execution
+ * @see GloveReader
  */
 public final class EmbeddingRow {
     enum Kind { ZERO, MEAN, TOKEN }
