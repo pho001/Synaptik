@@ -1398,34 +1398,70 @@ class StructuredOpsExecutionTest {
         assertSame(loop, tape.forward(), "the local stream has no fixed time extent");
     }
 
-    @Test void nestedLoopNeedsAFixedHistoryAndNoStoppingCondition() {
-        var limit = new Port("steps", INDEX);
-        var start = new Port("start", BOOL);
-        var initial = new Port("initial", FLOAT);
-        var input = new Port("input", FLOAT);
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void nestedLoopReusesMasksFromItsActualVariableLength(String backend) {
+        var inputs = List.of(new Port("input", FLOAT), new Port("outer_steps", INDEX));
         var iteration = new Port("iteration", INDEX);
         var active = new Port("active", BOOL);
         var carry = new Port("carry", FLOAT);
+        var outerIndex = new Port("outer_index", INDEX);
         var rng = new StateEntry("stream", StateRole.RNG, INDEX.descriptor().withShape(Shape.of(2)));
-        var draw = recordedScalarDropout(input, rng);
+        var schema = new StateSchema(List.of(rng));
+        int width = 1024;
+        var x = Tensor.input(FLOAT.descriptor());
+        var cursor = Tensor.input(rng.descriptor());
+        var unused = GraphRngState.fromTensor(cursor).uniform(Shape.of(width), DataType.FLOAT32);
+        var liveDraw = RandomOps.dropoutWithMode(x, Tensor.scalar(ScalarValue.float32(.5f)),
+                Tensor.scalar(ScalarValue.bool(true)), unused.nextState(), Optional.of(19L));
+        var draw = new Kernel(List.of(inputs.getFirst().name()), List.of(new Port("kept", FLOAT)),
+                StateCapture.capture(CaptureRequest.forward(List.of(liveDraw.output())).withInputs(List.of(x, cursor)),
+                        schema, Map.of(rng.name(), cursor), Map.of(rng.name(), liveDraw.nextState().tensor())),
+                Map.of(), Map.of(rng.name(), rng.name()));
         var next = StructuredOps.kernel(List.of(carry, draw.outputs().getFirst()), List.of("next"),
                 args -> List.of(args.getFirst().add(args.getLast())));
-        var keepGoing = StructuredOps.kernel(List.of(iteration), List.of("keep_going"),
+        var again = StructuredOps.kernel(List.of(iteration), List.of("keep_going"),
                 args -> List.of(args.getFirst().lessThan(Tensor.scalar(ScalarValue.int64(1)))));
-        var inner = new Block(List.of(iteration, active, carry), List.of(draw, next, keepGoing),
-                List.of(keepGoing.outputs().getFirst(), next.outputs().getFirst(), draw.outputs().getLast()));
-        var fixed = new Port("inner_mask", type(DataType.BOOL, Shape.of(2)));
-        var unknown = new Port("inner_mask", type(DataType.BOOL, Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty()))));
-        var result = new Port("sum", FLOAT);
+        var inner = new Block(List.of(iteration, active, carry), List.of(draw, next, again),
+                List.of(again.outputs().getFirst(), next.outputs().getFirst()));
+        var initial = StructuredOps.kernel(List.of(), List.of("zero", "enter"),
+                _ -> List.of(Tensor.scalar(ScalarValue.float32(0)), Tensor.scalar(ScalarValue.bool(true))));
+        var loop = StructuredOps.loop(Optional.of(outerIndex), Optional.of(initial.outputs().getLast()),
+                List.of(carry), inner, List.of("sum"));
+        var outer = StructuredOps.loop(Optional.of(inputs.getLast()), Optional.empty(), List.of(initial.outputs().getFirst()),
+                new Block(List.of(outerIndex, active, carry), List.of(loop), List.of(active, loop.outputs().getFirst())),
+                List.of("total"));
         var index = new AtomicInteger();
-        for (var mask : List.of(fixed, unknown)) for (boolean stops : List.of(false, true)) {
-            var loop = new StructuredGraph.Loop(Optional.of(limit.name()), stops ? Optional.of(start.name()) : Optional.empty(),
-                    List.of(carry.name()), inner, List.of(result, mask));
-            var outer = StructuredOps.loop(Optional.of(limit), Optional.empty(), List.of(initial),
-                    new Block(List.of(iteration, active, carry), List.of(loop), List.of(active, result)), List.of("final_sum"));
-            var recorded = StructuredAdjoints.recordLoopMasks(outer, () -> "inner_tape_" + index.getAndIncrement());
-            if (!stops && mask == fixed) assertNotSame(outer, recorded.forward());
-            else assertSame(outer, recorded.forward(), "no rectangular tape for an unproven inner step count");
+        java.util.function.Supplier<String> fresh = () -> "inner_tape_" + index.getAndIncrement();
+        var plan = StructuredAdjoints.recordLoopMasks(outer, fresh);
+        var forward = plan.forward();
+        var objective = new java.util.ArrayList<StructuredGraph.Step>(List.of(initial));
+        objective.addAll(plan.initializers(forward));
+        objective.add(forward);
+        var total = outer.outputs().getFirst();
+        var gradient = StructuredAdjoints.jacobianFromLoopMasks(new Block(inputs, objective, List.of(total)),
+                List.of(0), List.of("dx"), fresh).orElseThrow();
+        var live = plan.retaining(gradient.inputs().stream().map(Port::name).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(2, live.outputs().size(), "the unused wide draw must not be stored just to obtain the inner trip count");
+        var mask = live.outputs().getLast();
+        var steps = new java.util.ArrayList<StructuredGraph.Step>(List.of(initial));
+        steps.addAll(plan.initializers(live));
+        steps.add(live);
+        steps.addAll(gradient.steps());
+        var root = new Block(inputs, steps, List.of(total, mask, gradient.outputs().getFirst()));
+        var artifact = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)),
+                StateSnapshot.of(schema, Map.of(rng.name(), HostValue.longs(Shape.of(2), 19, 0).toByteArray())));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(artifact).compileInference()) {
+            var result = session.runValues(List.of(scalar(3), HostValue.longs(SCALAR, 4)));
+            var masks = assertInstanceOf(SequenceValue.class, result.get(1)).elements().stream().map(HostValue.class::cast).toList();
+            assertEquals(List.of(Shape.of(0), Shape.of(1), Shape.of(2), Shape.of(2)),
+                    masks.stream().map(row -> row.descriptor().shape()).toList());
+            float dx = 0;
+            for (var row : masks) for (byte bit : row.toByteArray()) if (bit != 0) dx += 2;
+            assertArrayEquals(new float[]{3 * dx}, assertInstanceOf(HostValue.class, result.getFirst()).toFloatArray());
+            assertArrayEquals(new float[]{dx}, assertInstanceOf(HostValue.class, result.getLast()).toFloatArray());
+            assertArrayEquals(new long[]{19, 5L * (width + 1)}, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
         }
     }
 
@@ -1597,6 +1633,68 @@ class StructuredOpsExecutionTest {
                             session.snapshot().data(stream.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED), backend);
                 }
             }
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"xla, false", "iree, false", "xla, true", "iree, true"})
+    void recordedStackedHistoryKeepsItsDifferentiableBranch(String backend, boolean scan) {
+        var x = new Port("x", type(DataType.FLOAT32, Shape.of(1)));
+        var count = new Port("count", INDEX);
+        var indices = new Port("indices", type(DataType.INT64, Shape.of(2)));
+        var input = scan ? indices : count;
+        var index = new Port("i", INDEX);
+        var active = new Port("active", BOOL);
+        var rng = new StateEntry("stream", StateRole.RNG, INDEX.descriptor().withShape(Shape.of(2)));
+        var schema = new StateSchema(List.of(rng));
+        var cursor = Tensor.input(rng.descriptor());
+        var sample = GraphRngState.fromTensor(cursor).uniform(Shape.of(1), DataType.FLOAT32);
+        var draw = new Kernel(List.of(), List.of(new Port("sample", x.type())),
+                StateCapture.capture(CaptureRequest.forward(List.of(sample.output())).withInputs(List.of(cursor)),
+                        schema, Map.of(rng.name(), cursor), Map.of(rng.name(), sample.nextState().tensor())),
+                Map.of(), Map.of(rng.name(), rng.name()));
+        var choose = StructuredOps.kernel(List.of(index), List.of("pick"),
+                args -> List.of(args.getFirst().equalTo(Tensor.scalar(ScalarValue.int64(0)))));
+        var branch = StructuredOps.conditional(choose.outputs().getFirst(),
+                new Block(List.of(), List.of(draw), draw.outputs()), new Block(List.of(), List.of(), List.of(x)), List.of("item"));
+        var item = branch.outputs().getFirst();
+        var counter = new AtomicInteger();
+        java.util.function.Supplier<String> fresh = () -> "floating_tape_" + counter.getAndIncrement();
+        StructuredGraph.Step forward;
+        java.util.function.Function<java.util.Set<String>, ? extends StructuredGraph.Step> retain;
+        if (scan) {
+            var stream = StructuredOps.scan(Optional.empty(), false, List.of(indices), List.of(0), List.of(false),
+                    List.of(0), List.of(false), new Block(List.of(index), List.of(choose, branch), List.of(item)), List.of("history"));
+            var plan = StructuredAdjoints.recordScanMasks(stream, fresh);
+            forward = plan.forward();
+            retain = plan::retaining;
+        } else {
+            var loop = StructuredOps.loop(Optional.of(count), Optional.empty(), List.of(),
+                    new Block(List.of(index, active), List.of(choose, branch), List.of(active, item)), List.of("history"));
+            var plan = StructuredAdjoints.recordLoopMasks(loop, fresh);
+            forward = plan.forward();
+            retain = plan::retaining;
+        }
+        var history = forward.outputs().getFirst();
+        var sum = StructuredOps.kernel(List.of(history), List.of("total"), args -> List.of(args.getFirst().sum()));
+        var inputs = List.of(x, input);
+        var gradient = StructuredAdjoints.jacobianFromLoopMasks(new Block(inputs, List.of(forward, sum), sum.outputs()),
+                List.of(0), List.of("dx"), fresh).orElseThrow();
+        var retained = retain.apply(gradient.inputs().stream().map(Port::name).collect(java.util.stream.Collectors.toSet()));
+        var steps = new java.util.ArrayList<StructuredGraph.Step>(List.of(retained));
+        steps.addAll(gradient.steps());
+        var root = new Block(inputs, steps, List.of(history, gradient.outputs().getFirst()));
+        var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)),
+                StateSnapshot.of(schema, Map.of(rng.name(), HostValue.longs(Shape.of(2), 19, 0).toByteArray())));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(model).compileInference()) {
+            var result = session.run(List.of(HostValue.floats(Shape.of(1), 3),
+                    scan ? HostValue.longs(Shape.of(2), 0, 1) : HostValue.longs(SCALAR, 2)));
+            var values = result.getFirst().toFloatArray();
+            assertTrue(values[0] >= 0 && values[0] < 1);
+            assertEquals(3f, values[1]);
+            assertArrayEquals(new float[]{1}, result.getLast().toFloatArray());
+            assertArrayEquals(new long[]{19, 1}, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
         }
     }
 

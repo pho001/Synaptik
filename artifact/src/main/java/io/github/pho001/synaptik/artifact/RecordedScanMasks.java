@@ -133,12 +133,15 @@ final class RecordedScanMasks {
         int carry = scan.carried();
         int axis = scan.batched() ? 1 : 0;
         var available = new HashMap<String, Port>();
+        var sampleRows = cutPublications ? new RecordedLoopMasks.SampleRows() : null;
         for (int i = carry; i < scan.outputs().size(); i++) {
             // A saved stream already follows execution order; an original history with
             // a different axis or direction cannot be substituted without a layout transform.
             var port = scan.outputs().get(i);
-            if (!scan.reverseOutputs().get(i - carry) && streamsInOrder(port, scan.outputAxes().get(i - carry), axis) && isSaved.test(port))
-                available.merge(body.outputs().get(i).name(), port, RecordedLoopMasks::rankedHistory);
+            var row = body.outputs().get(i);
+            if (!scan.reverseOutputs().get(i - carry) && streamsInOrder(port, scan.outputAxes().get(i - carry), axis)
+                    && isSaved.test(port) && (sampleRows == null || sampleRows.canCut(body, row.name(), row.type())))
+                available.merge(row.name(), port, RecordedLoopMasks::rankedHistory);
         }
         var fresh = freshNames(localNames(body), names);
         var rows = new LinkedHashMap<Port, Port>();

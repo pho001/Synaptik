@@ -481,9 +481,8 @@ public final class StructuredAdjoints {
     /**
      * Plans private stochastic observations for a structured loop. Fixed-shape samples,
      * masks and branch selections use stacked histories, including in conditional arms
-     * and fixed-length unbatched recurrences. A nested loop needs a trip limit, no stopping
-     * condition and a declared history with a fixed trip extent. Direct masks with varying extents use sequences
-     * of exact rows. Use {@link LoopMasks#forward()} and its
+     * and fixed-length unbatched recurrences. Masks with varying extents and nested loop
+     * histories of varying length use sequences of exact rows. Use {@link LoopMasks#forward()} and its
      * {@link LoopMasks#initializers(Loop) initializers} to construct a
      * {@link #jacobianFromLoopMasks}, then publish only the needed histories.
      * An unsupported loop has no new observations.
@@ -547,7 +546,7 @@ public final class StructuredAdjoints {
     /**
      * Plans private streams for fixed-shape samples, dropout masks and branch selections,
      * including within nested conditional arms. Unbatched scans can also observe fixed-length
-     * unbatched recurrences in their bodies, subject to the nested loop requirements of {@link #recordLoopMasks}.
+     * unbatched recurrences in their bodies; the histories must stack along the scan axis.
      * @param scan forward scan to observe
      * @param temporary supplies fresh names in the enclosing scope
      * @return the candidate observations, with stable names for repeated derivative requests
@@ -595,7 +594,7 @@ public final class StructuredAdjoints {
     /**
      * Builds a same-point Jacobian using dropout masks, branch selections or samples already
      * published by the executed loops or scans. The fragment reads their histories in the
-     * enclosing scope, stacked or as sequences for direct Loop masks with varying extents.
+     * enclosing scope, stacked or as sequences for observations with varying extents.
      * It never reads or advances the private stream. Unsupported effects or unavailable
      * observations produce an empty result.
      */

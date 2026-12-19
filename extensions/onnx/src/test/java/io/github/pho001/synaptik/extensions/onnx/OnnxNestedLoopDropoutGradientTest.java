@@ -1,7 +1,10 @@
 package io.github.pho001.synaptik.extensions.onnx;
 
 import com.google.protobuf.ByteString;
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
+import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
@@ -100,13 +103,157 @@ class OnnxNestedLoopDropoutGradientTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void variableInnerLoopUsesExecutedPrefixAfterNativeReopen(String backend) throws Exception {
+        var model = loadNative(variableGraph());
+        var derivative = model.program().structuredInference().orElseThrow().root().steps().stream()
+                .filter(StructuredGraph.Kernel.class::isInstance).map(StructuredGraph.Kernel.class::cast)
+                .filter(kernel -> kernel.outputs().stream().anyMatch(port -> port.name().equals("dx"))).findFirst().orElseThrow();
+        assertFalse(draws(derivative.graph().graph().graph()), "same-point derivative must use the recorded prefix");
+        var rng = model.state().schema().entries().stream().filter(entry -> entry.role() == StateRole.RNG).findFirst().orElseThrow();
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(model).compileInference()) {
+            var data = HostValue.floats(Shape.of(3, 3), 1, 2, 4, 8, 16, 32, 64, 128, 256);
+            var cursor = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
+            var args = List.of(data, HostValue.longs(SCALAR, 3), HostValue.longs(Shape.of(3), 0, 9, 2),
+                    HostValue.longs(Shape.of(3), 0, 0, 9));
+            var values = session.run(args);
+            float[] gradient = new float[9];
+            var source = data.toFloatArray();
+            float total = 0;
+            long next = cursor[1];
+            for (int lane : new int[]{3, 6, 7}) {
+                if (splitmix(SEED, next++) >= 0) continue;
+                gradient[lane] = 2;
+                total += 2 * source[lane];
+            }
+            assertArrayEquals(new float[]{total}, values.get(0).toFloatArray());
+            assertArrayEquals(gradient, values.get(1).toFloatArray());
+            assertArrayEquals(new long[]{cursor[0], next}, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
+            var empty = session.run(List.of(data, HostValue.longs(SCALAR, 0), args.get(2), args.get(3)));
+            assertArrayEquals(new float[]{0}, empty.getFirst().toFloatArray());
+            assertArrayEquals(new float[9], empty.getLast().toFloatArray());
+            assertThrows(IllegalArgumentException.class, () -> session.run(List.of(data, args.get(1), args.get(2),
+                    HostValue.longs(Shape.of(3), 0, 8, 9))));
+            assertArrayEquals(new long[]{cursor[0], next}, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"xla", "iree"})
+    void publicFloatingHistoryKeepsItsDifferentiableBranch(String backend) throws Exception {
+        var row = FLOAT.descriptor(Shape.ofDimensions(OnnxValueTypes.unknown()));
+        var scalar = FLOAT.descriptor(SCALAR);
+        var flag = BOOL.descriptor(SCALAR);
+        var count = LONG.descriptor(SCALAR);
+        var sequence = new ValueType.Sequence(new ValueType.Tensor(row));
+        var sample = GraphProto.newBuilder().setName("draw")
+                .addInput(valueInfo("j", count)).addInput(valueInfo("draw_active", flag))
+                .addNode(node("RandomUniform", "uniform")
+                        .addAttribute(AttributeProto.newBuilder().setName("seed").setType(AttributeType.FLOAT).setF(SEED))
+                        .addAttribute(AttributeProto.newBuilder().setName("shape").setType(AttributeType.INTS)))
+                .addOutput(valueInfo("draw_active", flag)).addOutput(valueInfo("uniform", scalar));
+        var drawn = GraphProto.newBuilder().setName("drawn")
+                .addNode(node("Loop", "samples", "count", "enter").addAttribute(body(sample)))
+                .addOutput(valueInfo("samples", row));
+        var plain = GraphProto.newBuilder().setName("plain")
+                .addNode(node("Identity", "unchanged", "x")).addOutput(valueInfo("unchanged", row));
+        var outer = GraphProto.newBuilder().setName("append")
+                .addInput(valueInfo("i", count)).addInput(valueInfo("active", flag)).addInput(OnnxValueTypes.port("prior", sequence))
+                .addNode(node("Add", "count", "i", "one")).addNode(node("Equal", "choose_draw", "i", "zero"))
+                .addNode(node("If", "item", "choose_draw")
+                        .addAttribute(AttributeProto.newBuilder().setName("then_branch").setType(AttributeType.GRAPH).setG(drawn))
+                        .addAttribute(AttributeProto.newBuilder().setName("else_branch").setType(AttributeType.GRAPH).setG(plain)))
+                .addNode(node("SequenceInsert", "next", "prior", "item"))
+                .addOutput(valueInfo("active", flag)).addOutput(OnnxValueTypes.port("next", sequence));
+        var graph = GraphProto.newBuilder().setName("mixed_numeric_history")
+                .addInput(valueInfo("x", row)).addInput(valueInfo("steps", count))
+                .addInitializer(tensor("zero", LONG, SCALAR).addInt64Data(0)).addInitializer(tensor("one", LONG, SCALAR).addInt64Data(1))
+                .addInitializer(tensor("enter", BOOL, SCALAR).addInt32Data(1))
+                .addNode(node("SequenceEmpty", "initial").addAttribute(integer("dtype", FLOAT.number)))
+                .addValueInfo(OnnxValueTypes.port("initial", sequence))
+                .addNode(node("Loop", "history", "steps", "enter", "initial").addAttribute(body(outer)))
+                .addNode(node("ConcatFromSequence", "flat", "history").addAttribute(integer("axis", 0)))
+                .addNode(node("ReduceSum", "total", "flat").addAttribute(integer("keepdims", 0)))
+                .addNode(node("Gradient", "dx", "x").setDomain(TRAINING)
+                        .addAttribute(AttributeProto.newBuilder().setName("y").setType(AttributeType.STRING).setS(bytes("total")))
+                        .addAttribute(AttributeProto.newBuilder().setName("xs").setType(AttributeType.STRINGS).addStrings(bytes("x"))))
+                .addOutput(valueInfo("flat", row)).addOutput(valueInfo("dx", row));
+        var model = loadNative(graph);
+        var derivative = model.program().structuredInference().orElseThrow().root().steps().stream()
+                .filter(StructuredGraph.Kernel.class::isInstance).map(StructuredGraph.Kernel.class::cast)
+                .filter(kernel -> kernel.outputs().stream().anyMatch(port -> port.name().equals("dx"))).findFirst().orElseThrow();
+        assertFalse(draws(derivative.graph().graph().graph()), "same-point derivative must not redraw from the nested Loop");
+        var rng = model.state().schema().entries().stream().filter(entry -> entry.role() == StateRole.RNG).findFirst().orElseThrow();
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(model).compileInference()) {
+            var data = HostValue.floats(Shape.of(2), 3, 5);
+            var cursor = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
+            var results = session.run(List.of(data, HostValue.longs(SCALAR, 2)));
+            var flat = results.getFirst().toFloatArray();
+            assertEquals(3, flat.length);
+            assertTrue(flat[0] >= 0 && flat[0] < 1);
+            assertArrayEquals(new float[]{3, 5}, new float[]{flat[1], flat[2]});
+            assertArrayEquals(new float[]{1, 1}, results.getLast().toFloatArray());
+            assertArrayEquals(new long[]{cursor[0], cursor[1] + 1}, session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
+        }
+    }
+
+    private ModelArtifact loadNative(GraphProto.Builder graph) throws Exception {
+        var wire = directory.resolve("nested-loop-source.onnx");
+        Files.write(wire, ModelProto.newBuilder().setIrVersion(9).setGraph(graph)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(19))
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
+        OnnxConformance.checkPortableRoundTrip(wire, wire);
+        var path = directory.resolve("nested-loop-reopened.synmodel");
+        Artifacts.save(path, Onnx.read(wire));
+        return Artifacts.load(path);
+    }
+
+    private static GraphProto.Builder variableGraph() {
+        var scalar = FLOAT.descriptor(SCALAR);
+        var flag = BOOL.descriptor(SCALAR);
+        var count = LONG.descriptor(SCALAR);
+        var history = new ValueType.Sequence(new ValueType.Tensor(scalar));
+        var inner = GraphProto.newBuilder().setName("stopping_inner")
+                .addInput(valueInfo("j", count)).addInput(valueInfo("inner_active", flag)).addInput(valueInfo("carry", scalar))
+                .addNode(node("Gather", "element", "chunk", "j"))
+                .addNode(node("Dropout", "drawn", "element", "", "enter").addAttribute(integer("seed", SEED)))
+                .addNode(node("Add", "subtotal", "carry", "drawn"))
+                .addNode(node("Less", "again", "j", "stop"))
+                .addOutput(valueInfo("again", flag)).addOutput(valueInfo("subtotal", scalar));
+        var outer = GraphProto.newBuilder().setName("variable_outer")
+                .addInput(valueInfo("i", count)).addInput(valueInfo("outer_active", flag)).addInput(OnnxValueTypes.port("prior", history))
+                .addNode(node("Gather", "chunk", "x", "i"))
+                .addNode(node("Gather", "limit", "limits", "i")).addNode(node("Gather", "stop", "stops", "i"))
+                .addNode(node("Loop", "sum", "limit", "enter", "zero").addAttribute(body(inner)))
+                .addNode(node("SequenceInsert", "collected", "prior", "sum"))
+                .addOutput(valueInfo("outer_active", flag)).addOutput(OnnxValueTypes.port("collected", history));
+        return GraphProto.newBuilder().setName("variable_nested_loop")
+                .addInput(valueInfo("x", FLOAT.descriptor(STREAM))).addInput(valueInfo("steps", count))
+                .addInput(valueInfo("limits", LONG.descriptor(Shape.of(3)))).addInput(valueInfo("stops", LONG.descriptor(Shape.of(3))))
+                .addInitializer(tensor("zero", FLOAT, SCALAR).addFloatData(0)).addInitializer(tensor("enter", BOOL, SCALAR).addInt32Data(1))
+                .addNode(node("SequenceConstruct", "initial", "zero"))
+                .addNode(node("Loop", "history", "steps", "enter", "initial").addAttribute(body(outer)))
+                .addNode(node("ConcatFromSequence", "flat", "history").addAttribute(integer("axis", 0)).addAttribute(integer("new_axis", 1)))
+                .addNode(node("ReduceSum", "total", "flat").addAttribute(integer("keepdims", 0)))
+                .addNode(node("Gradient", "dx", "x").setDomain(TRAINING)
+                        .addAttribute(AttributeProto.newBuilder().setName("y").setType(AttributeType.STRING).setS(bytes("total")))
+                        .addAttribute(AttributeProto.newBuilder().setName("xs").setType(AttributeType.STRINGS).addStrings(bytes("x"))))
+                .addOutput(valueInfo("total", scalar)).addOutput(valueInfo("dx", FLOAT.descriptor(STREAM)));
+    }
+
     private static boolean draws(Graph graph) {
         var pending = new ArrayDeque<Graph>();
         pending.push(graph);
         while (!pending.isEmpty()) for (var node : pending.pop().nodes()) {
             switch (node.operation()) {
                 case GraphOperation.Primitive p when p.operation() instanceof StructuredOperation.DropoutWithMode
-                        || p.operation() instanceof StructuredOperation.Dropout -> { return true; }
+                        || p.operation() instanceof StructuredOperation.Dropout
+                        || p.operation() instanceof StructuredOperation.RandomDraw
+                        || p.operation() instanceof StructuredOperation.RandomUniform
+                        || p.operation() instanceof StructuredOperation.RandomNormal -> { return true; }
                 case GraphOperation.Scan scan -> pending.push(scan.body().graph());
                 case GraphOperation.RuntimeLoop loop -> pending.push(loop.body().graph());
                 case GraphOperation.RuntimeIf branch -> { pending.push(branch.whenTrue().graph()); pending.push(branch.whenFalse().graph()); }
