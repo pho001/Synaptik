@@ -72,8 +72,11 @@ final class SpecializationInputs {
     }
 
     Signature fromHost(List<HostValue> actual) {
-        return signature(actual.stream().map(HostValue::descriptor).toList(), index -> actual.get(index).toLongArray(),
-                List.of(), null);
+        return fromShapeOperands(actual.stream().map(HostValue::descriptor).toList(), index -> actual.get(index).toLongArray());
+    }
+
+    Signature fromShapeOperands(List<TensorDescriptor> actual, IntFunction<long[]> read) {
+        return signature(actual, read, List.of(), null);
     }
 
     Signature fromDevice(List<DeviceBuffer> actual, List<DeviceBuffer> derived, ShapeBindings preludeBindings) {

@@ -33,20 +33,26 @@ import io.github.pho001.synaptik.trace.TraceContext;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 
 /** Lexical host orchestration of typed values; tensor kernels retain ordinary runtime executables. */
 final class StructuredExecution implements AutoCloseable {
+    private static final TensorDescriptor SCALAR_BOOL = StructuredTensors.bool(true).descriptor();
+
     private final DeviceRuntime runtime;
     private final StructuredGraph graph;
     private final TraceContext trace;
     private final int maximum;
     private final Map<Kernel, KernelPlan> kernels = new IdentityHashMap<>();
+    private final Map<Block, List<List<String>>> lastUses = new IdentityHashMap<>();
     private final Map<String, String> defaultSources = new HashMap<>();
     private final Map<String, ValueType> overrideTypes;
 
@@ -55,7 +61,7 @@ final class StructuredExecution implements AutoCloseable {
         this.graph = graph;
         this.trace = trace;
         this.maximum = maximum;
-        register(graph.root());
+        register(graph.root(), new IdentityHashMap<>());
         overrideTypes = graph.overrideInputTypes();
         for (var step : graph.root().steps()) {
             if (step instanceof Builtin input && input.kind() == StructuredGraph.Kind.DEFAULT_INPUT) {
@@ -64,26 +70,69 @@ final class StructuredExecution implements AutoCloseable {
         }
     }
 
-    private void register(Block block) {
-        for (var declared : block.steps()) {
+    private Set<String> register(Block block, Map<Block, Set<String>> capturesByBlock) {
+        var known = capturesByBlock.get(block);
+        if (known != null) return known;
+
+        var local = new HashMap<String, Integer>();
+        var captures = new HashSet<String>();
+        var reads = new HashSet<String>();
+        for (var input : block.inputs()) local.put(input.name(), -1);
+        for (int i = 0; i < block.steps().size(); i++) {
+            var declared = block.steps().get(i);
             var step = declared instanceof StructuredGraph.Annotated annotation ? annotation.operation() : declared;
             switch (step) {
-                case Kernel kernel when executable(kernel) -> kernels.computeIfAbsent(kernel, KernelPlan::new);
-                case Kernel ignored -> { } // Export-only provenance has no executable results.
-                case If choose -> {
-                    register(choose.whenTrue());
-                    register(choose.whenFalse());
+                case Kernel kernel when executable(kernel) -> {
+                    kernels.computeIfAbsent(kernel, KernelPlan::new);
+                    reads.addAll(kernel.inputs());
                 }
-                case Loop loop -> register(loop.body());
-                case Scan scan -> register(scan.body());
-                case SequenceMap map -> register(map.body());
-                case Builtin ignored -> { }
+                case Kernel ignored -> { continue; } // Export-only provenance has no executable results.
+                case If choose -> {
+                    reads.add(choose.condition());
+                    reads.addAll(register(choose.whenTrue(), capturesByBlock));
+                    reads.addAll(register(choose.whenFalse(), capturesByBlock));
+                }
+                case Loop loop -> {
+                    loop.tripCount().ifPresent(reads::add);
+                    loop.condition().ifPresent(reads::add);
+                    reads.addAll(loop.initial());
+                    reads.addAll(register(loop.body(), capturesByBlock));
+                }
+                case Scan scan -> {
+                    scan.lengths().ifPresent(reads::add);
+                    reads.addAll(scan.inputs());
+                    reads.addAll(register(scan.body(), capturesByBlock));
+                }
+                case SequenceMap map -> {
+                    reads.addAll(map.inputs());
+                    reads.addAll(register(map.body(), capturesByBlock));
+                }
+                case Builtin builtin -> reads.addAll(builtin.inputs());
                 case StoredInput ignored -> { }
                 case ValueConstant ignored -> { }
-                case ValueOperation ignored -> { }
+                case ValueOperation operation -> reads.addAll(operation.inputs());
                 case StructuredGraph.Annotated ignored -> throw new AssertionError("Nested instruction annotations");
             }
+            for (var name : reads) {
+                if (local.replace(name, i) == null) captures.add(name);
+            }
+            reads.clear();
+            for (var output : step.outputs()) local.put(output.name(), i);
         }
+        // Result names stay live until the caller has borrowed or materialized them.
+        for (var output : block.outputs()) {
+            if (local.replace(output.name(), -1) == null) captures.add(output.name());
+        }
+        var expires = new ArrayList<List<String>>(Collections.nCopies(block.steps().size(), null));
+        local.forEach((name, index) -> {
+            if (index < 0) return;
+            var names = expires.get(index);
+            if (names == null) expires.set(index, names = new ArrayList<>());
+            names.add(name);
+        });
+        lastUses.put(block, expires);
+        capturesByBlock.put(block, captures);
+        return captures;
     }
 
     private static boolean executable(Kernel kernel) {
@@ -108,7 +157,7 @@ final class StructuredExecution implements AutoCloseable {
         }
         Result result = null;
         try (var run = new Run(state, replacements, storedValues)) {
-            var outputs = List.copyOf(evaluate(graph.root(), null, arguments, run));
+            var outputs = List.copyOf(evaluateHost(graph.root(), null, arguments, run));
             result = run.finish(outputs);
             return result;
         } catch (RuntimeException | Error failure) {
@@ -117,49 +166,62 @@ final class StructuredExecution implements AutoCloseable {
         }
     }
 
-    private List<Value> evaluate(Block block, Frame outer, List<? extends Value> arguments, Run run) {
+    private List<Value> evaluateHost(Block block, Frame outer, List<?> arguments, Run run) {
+        try (var frame = evaluate(block, outer, arguments, run)) {
+            var results = new ArrayList<Value>(block.outputs().size());
+            for (var port : block.outputs()) results.add(host(frame.result(port)));
+            return results;
+        }
+    }
+
+    private Frame evaluate(Block block, Frame outer, List<?> arguments, Run run) {
         if (arguments.size() != block.inputs().size()) throw new IllegalArgumentException("Inference or region input count mismatch");
         var frame = new Frame(outer);
-        for (int i = 0; i < arguments.size(); i++) frame.put(block.inputs().get(i), arguments.get(i));
-        for (var declared : block.steps()) {
-            var step = declared instanceof StructuredGraph.Annotated annotation ? annotation.operation() : declared;
-            if (step instanceof Builtin builtin) {
-                frame.put(builtin.outputs().getFirst(), builtin(builtin, frame, run));
-                continue;
-            }
-            if (step instanceof ValueConstant literal) {
-                if (outer == null && !run.overrides.isEmpty()
-                        && run.overrides.containsKey(defaultSources.get(literal.output().name()))) continue;
-                frame.put(literal.output(), run.constant(literal));
-                continue;
-            }
-            if (step instanceof StoredInput input) {
-                frame.put(input.output(), run.stored(input));
-                continue;
-            }
-            if (step instanceof Kernel kernel && !executable(kernel)) continue;
-            List<? extends Value> result = switch (step) {
-                case Kernel kernel -> kernels.get(kernel).execute(frame, run);
-                case If choose -> {
-                    boolean test = StructuredTensors.condition(frame.get(choose.condition()), "If condition");
-                    yield evaluate(test ? choose.whenTrue() : choose.whenFalse(), frame, List.of(), run);
+        try {
+            for (int i = 0; i < arguments.size(); i++) frame.put(block.inputs().get(i), arguments.get(i));
+            var expires = lastUses.get(block);
+            for (int i = 0; i < block.steps().size(); i++) {
+                var declared = block.steps().get(i);
+                var step = declared instanceof StructuredGraph.Annotated annotation ? annotation.operation() : declared;
+                switch (step) {
+                    case Builtin builtin -> frame.put(builtin.outputs().getFirst(), builtin(builtin, frame, run));
+                    case ValueConstant literal -> {
+                        if (outer != null || run.overrides.isEmpty()
+                                || !run.overrides.containsKey(defaultSources.get(literal.output().name()))) {
+                            frame.put(literal.output(), run.constant(literal));
+                        }
+                    }
+                    case StoredInput input -> frame.put(input.output(), run.stored(input));
+                    case Kernel kernel when executable(kernel) -> kernels.get(kernel).execute(frame, run);
+                    case Kernel ignored -> { }
+                    case If choose -> {
+                        boolean test = StructuredTensors.condition(frame.get(choose.condition()), "If condition");
+                        var branch = test ? choose.whenTrue() : choose.whenFalse();
+                        try (var body = evaluate(branch, frame, List.of(), run)) {
+                            var outputs = choose.outputs();
+                            if (outputs.size() == 1) frame.put(outputs.getFirst(), body.result(branch.outputs().getFirst()));
+                            else {
+                                // Resolve every lexical read before a new output can shadow it.
+                                var values = new Object[outputs.size()];
+                                for (int j = 0; j < values.length; j++) values[j] = body.result(branch.outputs().get(j));
+                                for (int j = 0; j < values.length; j++) frame.put(outputs.get(j), values[j]);
+                            }
+                        }
+                    }
+                    case Loop loop -> loop(loop, frame, run);
+                    case Scan scan -> StructuredScan.run(scan, frame, bodyInputs -> evaluate(scan.body(), frame, bodyInputs, run));
+                    case SequenceMap map -> frame.publish(map.outputs(), sequenceMap(map, frame, run));
+                    case ValueOperation operation -> frame.publish(operation.outputs(), valueOperation(operation, frame));
+                    case StructuredGraph.Annotated ignored -> throw new AssertionError("Nested instruction annotations");
                 }
-                case Loop loop -> loop(loop, frame, run);
-                case Scan scan -> StructuredScan.run(scan, frame.getAll(scan.inputs()), scan.lengths().map(frame::get).orElse(null),
-                        bodyInputs -> evaluate(scan.body(), frame, bodyInputs, run), frame::find);
-                case SequenceMap map -> sequenceMap(map, frame, run);
-                case ValueOperation operation -> valueOperation(operation, frame);
-                case StoredInput ignored -> throw new AssertionError("Stored input already handled");
-                case ValueConstant ignored -> throw new AssertionError("Literal already handled");
-                case Builtin ignored -> throw new AssertionError("Builtin already handled");
-                case StructuredGraph.Annotated ignored -> throw new AssertionError("Nested instruction annotations");
-            };
-            if (result.size() != step.outputs().size()) throw new IllegalStateException("Structured operation result arity differs");
-            for (int i = 0; i < result.size(); i++) frame.put(step.outputs().get(i), result.get(i));
+                var expired = expires.get(i);
+                if (expired != null) for (var name : expired) frame.remove(name);
+            }
+            return frame;
+        } catch (RuntimeException | Error failure) {
+            Execution.closeOnFailure(frame, failure);
+            throw failure;
         }
-        var results = new ArrayList<Value>(block.outputs().size());
-        for (var port : block.outputs()) results.add(align(port.type(), frame.get(port.name()), port.name()));
-        return results;
     }
 
     private static List<? extends Value> valueOperation(ValueOperation step, Frame frame) {
@@ -185,15 +247,16 @@ final class StructuredExecution implements AutoCloseable {
         };
     }
 
-    private static Value builtin(Builtin step, Frame frame, Run run) {
+    private static Object builtin(Builtin step, Frame frame, Run run) {
         var inputs = step.inputs();
         var output = step.outputs().getFirst();
         return switch (step.kind()) {
-            case IDENTITY -> frame.get(inputs.getFirst());
+            case IDENTITY -> frame.slot(inputs.getFirst());
             case DEFAULT_INPUT, STATE_VALUE -> {
                 var override = step.kind() == StructuredGraph.Kind.DEFAULT_INPUT ? run.overrides.get(output.name()) : null;
                 if (override != null) yield override;
-                yield view(output, frame.get(inputs.getFirst()));
+                var source = frame.slot(inputs.getFirst());
+                yield source instanceof Value value ? view(output, value) : source;
             }
             case SEQUENCE_EMPTY -> SequenceValue.of(sequenceType(output).element(), List.of());
             case SEQUENCE_CONSTRUCT -> SequenceValue.of(sequenceType(output).element(), frame.getAll(inputs));
@@ -218,8 +281,11 @@ final class StructuredExecution implements AutoCloseable {
                         : OptionalValue.of(element, align(element, frame.get(inputs.getFirst()), output.name()));
             }
             case OPTIONAL_HAS_ELEMENT -> StructuredTensors.bool(!inputs.isEmpty()
-                    && (!(frame.get(inputs.getFirst()) instanceof OptionalValue optional) || optional.value().isPresent()));
-            case OPTIONAL_GET_ELEMENT -> unwrap(frame.get(inputs.getFirst()), "OptionalGetElement");
+                    && (!(frame.slot(inputs.getFirst()) instanceof OptionalValue optional) || optional.value().isPresent()));
+            case OPTIONAL_GET_ELEMENT -> {
+                var value = frame.slot(inputs.getFirst());
+                yield value instanceof OptionalValue optional ? unwrap(optional, "OptionalGetElement") : value;
+            }
             case CONCAT_FROM_SEQUENCE -> {
                 var source = sequence(frame.get(inputs.getFirst()), "ConcatFromSequence");
                 yield source.type().element() instanceof ValueType.Tensor
@@ -241,49 +307,64 @@ final class StructuredExecution implements AutoCloseable {
                 ? sparse.toDenseValue() : value;
     }
 
-    private List<Value> loop(Loop loop, Frame frame, Run run) {
+    private void loop(Loop loop, Frame frame, Run run) {
         long limit = loop.tripCount().isPresent()
                 ? StructuredTensors.integer(frame.get(loop.tripCount().get()), "Loop trip count") : Long.MAX_VALUE;
         boolean conditional = loop.condition().isPresent();
-        var arguments = new Value[loop.initial().size() + 2];
+        var arguments = new Object[loop.initial().size() + 2];
         arguments[0] = StructuredTensors.index(0);
-        arguments[1] = conditional ? frame.get(loop.condition().get()) : StructuredTensors.bool(true);
-        for (int i = 0; i < loop.initial().size(); i++) arguments[i + 2] = frame.get(loop.initial().get(i));
+        arguments[1] = conditional ? frame.slot(loop.condition().get()) : StructuredTensors.bool(true);
+        for (int i = 0; i < loop.initial().size(); i++) arguments[i + 2] = frame.slot(loop.initial().get(i));
         var actual = Arrays.asList(arguments);
         int carried = loop.initial().size();
         var scans = StructuredExecution.<Value>columns(loop.outputs().size() - carried, 0);
-        boolean keepGoing = StructuredTensors.condition(arguments[1], "Loop initial condition");
-        for (long i = 0; i < limit && (!conditional || keepGoing); i++) {
-            if (i != 0) arguments[0] = StructuredTensors.index(i);
-            var result = evaluate(loop.body(), frame, actual, run);
-            arguments[1] = result.getFirst();
-            keepGoing = StructuredTensors.condition(arguments[1], "Loop body condition");
-            for (int c = 0; c < carried; c++) arguments[c + 2] = result.get(c + 1);
+        var body = loop.body();
+        boolean keepGoing = !conditional || StructuredTensors.condition(host(arguments[1]), "Loop initial condition");
+        try (var carry = new Frame(null)) {
+            for (long i = 0; i < limit && (!conditional || keepGoing); i++) {
+                if (i != 0) arguments[0] = StructuredTensors.index(i);
+                try (var result = evaluate(body, frame, actual, run)) {
+                    var condition = result.result(body.outputs().getFirst());
+                    if (conditional) keepGoing = StructuredTensors.condition(host(condition), "Loop body condition");
+                    else if (!SCALAR_BOOL.equals(tensorDescriptor(condition, "Loop body condition"))) {
+                        throw new IllegalArgumentException("Loop body condition requires scalar BOOL");
+                    }
+                    carry.bind(body.inputs().get(1).name(), condition);
+                    arguments[1] = condition;
+                    for (int c = 0; c < carried; c++) {
+                        var value = result.result(body.outputs().get(c + 1));
+                        carry.bind(body.inputs().get(c + 2).name(), value);
+                        arguments[c + 2] = value;
+                    }
+                    for (int s = 0; s < scans.size(); s++) {
+                        var scan = scans.get(s);
+                        var emission = host(result.result(body.outputs().get(carried + 1 + s)));
+                        if (!scan.isEmpty() && !scan.getFirst().type().equals(emission.type())) {
+                            throw new IllegalArgumentException("Loop scan changes its element type or shape across iterations");
+                        }
+                        scan.add(emission);
+                    }
+                }
+            }
+            // Resolve empty scan shapes against the enclosing scope before binding new names.
+            var emissions = new Value[scans.size()];
             for (int s = 0; s < scans.size(); s++) {
                 var scan = scans.get(s);
-                var emission = result.get(carried + 1 + s);
-                if (!scan.isEmpty() && !scan.getFirst().type().equals(emission.type())) {
-                    throw new IllegalArgumentException("Loop scan changes its element type or shape across iterations");
-                }
-                scan.add(emission);
+                emissions[s] = scan.isEmpty() ? emptyScan(loop, carried + s, frame, actual)
+                        : scan.getFirst() instanceof HostValue ? HostValue.stackTensors(scan)
+                        : StructuredNumericalValues.concat(scan, 0, true);
             }
+            for (int c = 0; c < carried; c++) {
+                var port = loop.outputs().get(c);
+                var value = arguments[c + 2];
+                frame.put(port, !(port.type() instanceof ValueType.OptionalValue) && value instanceof OptionalValue optional
+                        ? unwrap(optional, "Loop output " + port.name()) : value);
+            }
+            for (int s = 0; s < emissions.length; s++) frame.put(loop.outputs().get(carried + s), emissions[s]);
         }
-        var result = new ArrayList<Value>(loop.outputs().size());
-        for (int c = 0; c < carried; c++) {
-            var port = loop.outputs().get(c);
-            var value = arguments[c + 2];
-            result.add(port.type() instanceof ValueType.OptionalValue ? value : unwrap(value, "Loop output " + port.name()));
-        }
-        for (int s = 0; s < scans.size(); s++) {
-            var scan = scans.get(s);
-            result.add(scan.isEmpty() ? emptyScan(loop, carried + s, frame, actual)
-                    : scan.getFirst() instanceof HostValue ? HostValue.stackTensors(scan)
-                    : StructuredNumericalValues.concat(scan, 0, true));
-        }
-        return result;
     }
 
-    private Value emptyScan(Loop loop, int index, Frame outer, List<Value> arguments) {
+    private Value emptyScan(Loop loop, int index, Frame outer, List<?> arguments) {
         var output = loop.outputs().get(index).type();
         var shape = tensorShape(output);
         if (shape.isRanked() && shape.rank() > 0 && shape.dimensions().subList(1, shape.rank()).stream()
@@ -296,12 +377,12 @@ final class StructuredExecution implements AutoCloseable {
         if (elementShape.isFullyStatic()) return emptyWithLeadingAxis(output, elementShape, true);
         for (int i = 0; i < body.inputs().size(); i++) {
             if (body.inputs().get(i).name().equals(emission.name())) {
-                return emptyWithLeadingAxis(output, tensorShape(arguments.get(i).type()), true);
+                return emptyWithLeadingAxis(output, tensorShape(type(arguments.get(i))), true);
             }
         }
         if (body.steps().stream().noneMatch(step -> step.outputs().stream().anyMatch(p -> p.name().equals(emission.name())))) {
-            var captured = outer.find(emission.name());
-            if (captured != null) return emptyWithLeadingAxis(output, tensorShape(captured.type()), true);
+            var captured = outer.findSlot(emission.name());
+            if (captured != null) return emptyWithLeadingAxis(output, tensorShape(type(captured)), true);
         }
         if (!(output instanceof ValueType.Tensor numeric) || !(element instanceof ValueType.Tensor emitted)) {
             throw new IllegalArgumentException("Cannot infer the element shape of zero-iteration Loop scan " + emission.name());
@@ -310,7 +391,8 @@ final class StructuredExecution implements AutoCloseable {
             var declarations = new ArrayList<TensorDescriptor>();
             var concrete = new ArrayList<TensorDescriptor>();
             for (int i = 0; i < body.inputs().size(); i++) {
-                if (body.inputs().get(i).type() instanceof ValueType.Tensor tensor && arguments.get(i) instanceof HostValue value) {
+                if (body.inputs().get(i).type() instanceof ValueType.Tensor tensor
+                        && type(arguments.get(i)) instanceof ValueType.Tensor value) {
                     declarations.add(tensor.descriptor());
                     concrete.add(value.descriptor());
                 }
@@ -353,8 +435,8 @@ final class StructuredExecution implements AutoCloseable {
     }
 
     private List<Value> sequenceMap(SequenceMap map, Frame frame, Run run) {
-        var arguments = frame.getAll(map.inputs());
-        int count = sequence(arguments.getFirst(), "SequenceMap").size();
+        var arguments = frame.slots(map.inputs());
+        int count = sequence(host(arguments.getFirst()), "SequenceMap").size();
         var cursors = new ArrayList<Iterator<Value>>(arguments.size());
         for (var argument : arguments) {
             if (argument instanceof SequenceValue sequence) {
@@ -368,7 +450,7 @@ final class StructuredExecution implements AutoCloseable {
                 var cursor = cursors.get(a);
                 if (cursor != null) arguments.set(a, cursor.next());
             }
-            var result = evaluate(map.body(), frame, arguments, run);
+            var result = evaluateHost(map.body(), frame, arguments, run);
             for (int c = 0; c < result.size(); c++) columns.get(c).add(result.get(c));
         }
         var result = new ArrayList<Value>(columns.size());
@@ -401,10 +483,8 @@ final class StructuredExecution implements AutoCloseable {
         throw new IllegalArgumentException(operation + " requires a sequence, got " + value.type());
     }
 
-    private static Value unwrap(Value value, String operation) {
-        return value instanceof OptionalValue optional
-                ? optional.value().orElseThrow(() -> new IllegalArgumentException(operation + " requires a present optional value"))
-                : value;
+    private static Value unwrap(OptionalValue optional, String operation) {
+        return optional.value().orElseThrow(() -> new IllegalArgumentException(operation + " requires a present optional value"));
     }
 
     private static Value align(ValueType expected, Value value, String name) {
@@ -428,15 +508,81 @@ final class StructuredExecution implements AutoCloseable {
         throw new IllegalArgumentException("Inference value " + name + " has type " + actual + "; expected " + expected);
     }
 
-    private static final class Frame {
+    static ValueType type(Object value) {
+        return value instanceof TensorLease tensor ? tensor.type : ((Value) value).type();
+    }
+
+    static Value host(Object value) {
+        return value instanceof TensorLease tensor ? tensor.host() : (Value) value;
+    }
+
+    static Shape slotShape(Object value) {
+        return value instanceof TensorLease tensor ? tensor.type.descriptor().shape()
+                : StructuredNumericalValues.shape((Value) value);
+    }
+
+    private static TensorDescriptor tensorDescriptor(Object value, String operation) {
+        return value instanceof TensorLease tensor ? tensor.buffer.descriptor()
+                : StructuredTensors.tensor((Value) value, operation).descriptor();
+    }
+
+    private static Object alignSlot(Port port, Object value) {
+        if (!(value instanceof TensorLease tensor)) return align(port.type(), (Value) value, port.name());
+        if (ValueShapes.covers(port.type(), tensor.type)) return tensor;
+        if (port.type() instanceof ValueType.OptionalValue) return align(port.type(), tensor.host(), port.name());
+        throw new IllegalArgumentException("Inference value " + port.name() + " has type " + tensor.type
+                + "; expected " + port.type());
+    }
+
+    /** Aliased bindings share one device lease and at most one detached host copy. */
+    private static final class TensorLease implements AutoCloseable {
+        private final DeviceBuffer buffer;
+        private final ValueType.Tensor type;
+        private HostValue host;
+        private int references = 1;
+
+        TensorLease(DeviceBuffer borrowed) {
+            type = new ValueType.Tensor(borrowed.descriptor());
+            buffer = borrowed.retain();
+        }
+
+        HostValue host() {
+            if (host == null) host = HostValue.adopt(type.descriptor(), buffer.toHost());
+            return host;
+        }
+
+        @Override public void close() {
+            if (--references == 0) buffer.close();
+        }
+    }
+
+    static final class Frame implements AutoCloseable {
         private final Frame outer;
-        private final Map<String, Value> local = new HashMap<>();
+        // Slots contain either detached public Values or private device tensor leases.
+        private final Map<String, Object> local = new HashMap<>();
 
         Frame(Frame outer) { this.outer = outer; }
 
-        void put(Port port, Value value) { local.put(port.name(), align(port.type(), value, port.name())); }
+        void put(Port port, Object value) { bind(port.name(), alignSlot(port, value)); }
 
-        Value find(String name) {
+        void bind(String name, Object value) {
+            var previous = local.put(name, value);
+            if (value instanceof TensorLease tensor) tensor.references++;
+            if (previous instanceof TensorLease tensor) tensor.close();
+        }
+
+        void remove(String name) {
+            if (local.remove(name) instanceof TensorLease tensor) tensor.close();
+        }
+
+        void publish(List<Port> outputs, List<?> values) {
+            if (values.size() != outputs.size()) throw new IllegalStateException("Structured operation result arity differs");
+            for (int i = 0; i < values.size(); i++) put(outputs.get(i), values.get(i));
+        }
+
+        Object result(Port port) { return alignSlot(port, slot(port.name())); }
+
+        Object findSlot(String name) {
             for (Frame frame = this; frame != null; frame = frame.outer) {
                 var value = frame.local.get(name);
                 if (value != null) return value;
@@ -444,16 +590,33 @@ final class StructuredExecution implements AutoCloseable {
             return null;
         }
 
-        Value get(String name) {
-            var value = find(name);
+        Object slot(String name) {
+            var value = findSlot(name);
             if (value == null) throw new IllegalArgumentException("Unbound inference value: " + name);
             return value;
+        }
+
+        Value get(String name) { return host(slot(name)); }
+
+        ArrayList<Object> slots(List<String> names) {
+            var result = new ArrayList<Object>(names.size());
+            for (String name : names) result.add(slot(name));
+            return result;
         }
 
         ArrayList<Value> getAll(List<String> names) {
             var result = new ArrayList<Value>(names.size());
             for (String name : names) result.add(get(name));
             return result;
+        }
+
+        @Override public void close() {
+            Throwable failure = null;
+            for (var value : local.values()) {
+                if (value instanceof TensorLease tensor) failure = release(tensor, failure);
+            }
+            local.clear();
+            rethrow(failure);
         }
     }
 
@@ -487,57 +650,76 @@ final class StructuredExecution implements AutoCloseable {
             directState = identityStateNames && local.equals(graph.schema());
         }
 
-        List<HostValue> execute(Frame frame, Run run) {
+        void execute(Frame frame, Run run) {
             if (variants == null) {
                 variants = new StatefulSpecializations(runtime, kernel.graph(), new ShapeBindings(kernel.dimensions()), trace, maximum);
             }
-            List<HostValue> shapeArguments = null;
             StatefulFunction selected = null;
             if (variants.requiresShapeValues() && !variants.needsComputedShapeValues()) {
-                shapeArguments = kernel.inputs().stream().map(name -> argument(frame, name)).toList();
-                selected = variants.selectHost(shapeArguments);
+                var names = kernel.inputs();
+                var descriptors = names.stream().map(name -> tensorDescriptor(frame.slot(name), "Structured tensor kernel")).toList();
+                // Only shape operands are read. Keep host inputs on the host for selection, and cache any device read.
+                selected = variants.selectShapeOperands(descriptors, index -> argument(frame.get(names.get(index))).toLongArray());
             }
             // A cached projection contains the entry-state leases, not any staged successors.
             try (var projection = usesRng && run.hasUpdates() ? project(run) : null) {
                 var current = projection == null ? run.state(this) : projection;
-                return execute(frame, run, current, shapeArguments, selected);
+                execute(frame, run, current, selected);
             }
         }
 
-        private List<HostValue> execute(Frame frame, Run run, DeviceState current,
-                                        List<HostValue> shapeArguments, StatefulFunction selected) {
+        private void execute(Frame frame, Run run, DeviceState current, StatefulFunction selected) {
             var arguments = new ArrayList<DeviceBuffer>(kernel.inputs().size());
+            ArrayList<DeviceBuffer> uploads = null;
             Throwable primary = null;
             try {
-                if (shapeArguments == null) {
-                    for (String name : kernel.inputs()) arguments.add(upload(argument(frame, name), current));
-                } else {
-                    for (var value : shapeArguments) arguments.add(upload(value, current));
+                for (String name : kernel.inputs()) {
+                    var value = frame.slot(name);
+                    if (value instanceof TensorLease tensor) arguments.add(tensor.buffer);
+                    else {
+                        if (uploads == null) uploads = new ArrayList<>(kernel.inputs().size());
+                        var host = argument((Value) value);
+                        var upload = runtime.upload(current.device(), host.descriptor(), host.data());
+                        uploads.add(upload);
+                        arguments.add(upload);
+                    }
                 }
                 try (var result = selected == null ? variants.execute(arguments, current) : selected.execute(current, arguments)) {
-                    if (result.outputs().isEmpty()) {
-                        if (!rngWrites.isEmpty()) run.stage(result, rngWrites);
-                        return List.of();
+                    var outputs = result.outputs();
+                    if (outputs.size() != kernel.outputs().size()) {
+                        throw new IllegalStateException("Structured operation result arity differs");
                     }
-                    var values = new ArrayList<HostValue>(result.outputs().size());
-                    for (var output : result.outputs()) values.add(HostValue.adopt(output.descriptor(), output.toHost()));
+                    if (outputs.size() == 1) publish(frame, kernel.outputs().getFirst(), outputs.getFirst());
+                    else if (!outputs.isEmpty()) {
+                        // The frame owns the dense publications; this index only resolves physical aliases.
+                        var aliases = new IdentityHashMap<DeviceBuffer, TensorLease>(outputs.size());
+                        for (int i = 0; i < outputs.size(); i++) {
+                            var output = outputs.get(i);
+                            var port = kernel.outputs().get(i);
+                            var alias = aliases.get(output);
+                            if (alias == null) aliases.put(output, publish(frame, port, output));
+                            else frame.put(port, alias);
+                        }
+                    }
                     if (!rngWrites.isEmpty()) run.stage(result, rngWrites);
-                    return values;
                 }
             } catch (RuntimeException | Error failure) {
                 primary = failure;
                 throw failure;
             } finally {
-                Execution.closeInputs(arguments, primary);
+                if (uploads != null) Execution.closeInputs(uploads, primary);
             }
         }
 
-        private HostValue argument(Frame frame, String name) {
-            return StructuredTensors.tensor(frame.get(name), "Structured tensor kernel");
+        private TensorLease publish(Frame frame, Port port, DeviceBuffer output) {
+            try (var tensor = new TensorLease(output)) {
+                frame.put(port, tensor);
+                return tensor;
+            }
         }
 
-        private DeviceBuffer upload(HostValue value, DeviceState current) {
-            return runtime.upload(current.device(), value.descriptor(), value.data());
+        private HostValue argument(Value value) {
+            return StructuredTensors.tensor(value, "Structured tensor kernel");
         }
 
         DeviceState project(Run run) {

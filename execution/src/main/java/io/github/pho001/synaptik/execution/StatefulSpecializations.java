@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.function.IntFunction;
 
 /** Bounded code leases only: all variants borrow the session's single current device state. */
 final class StatefulSpecializations implements AutoCloseable {
@@ -194,6 +195,10 @@ final class StatefulSpecializations implements AutoCloseable {
             InputAdmission.checkShapeOperands(phase, actual, HostValue::descriptor, directShapeOperands);
         }
         return select(shapeInputs.fromHost(actual), phase).function();
+    }
+
+    StatefulFunction selectShapeOperands(List<TensorDescriptor> actual, IntFunction<long[]> read) {
+        return select(shapeInputs.fromShapeOperands(actual, read), null).function();
     }
 
     private Variant<StatefulFunction> select(Signature key, Execution.Phase phase) {
