@@ -42,21 +42,31 @@ final class PackedReplaySlice {
     }
 
     static Optional<Block> gradient(Block prefix, Supplier<String> temporary) {
+        return gradient(prefix, prefix.inputs().size(), Set.of(), temporary);
+    }
+
+    /** Keeps user formals in place; unused synthetic inputs do not need a forward publication. */
+    static Optional<Block> gradient(Block prefix, int userInputs, Set<Kernel> replayed, Supplier<String> temporary) {
         var cuts = new HashSet<String>();
         for (var input : prefix.inputs())
             if (!cuts.add(input.name())) throw new IllegalArgumentException("Duplicate Gradient formal " + input.name());
         var outputs = new BitSet(prefix.outputs().size());
         outputs.set(0, prefix.outputs().size());
-        var closed = close(prefix, outputs, ignored -> null, cuts, temporary);
+        var closed = close(prefix, outputs, ignored -> null, cuts, replayed, temporary);
         // Effects beyond the declared cuts belong to the forward program, not
         // to the derivative. An implicit draw still in the cone must be threaded.
-        return closed != null && cuts.containsAll(closed.dependencies()) && !StructuredOps.hasRandomUpdates(closed.block())
-                ? Optional.of(closed.block()) : Optional.empty();
+        if (closed == null || !cuts.containsAll(closed.dependencies()) || StructuredOps.hasRandomUpdates(closed.block()))
+            return Optional.empty();
+        var block = closed.block();
+        if (userInputs == block.inputs().size()) return Optional.of(block);
+        var inputs = new ArrayList<>(block.inputs().subList(0, userInputs));
+        for (var port : block.inputs().subList(userInputs, block.inputs().size()))
+            if (closed.dependencies().contains(port.name())) inputs.add(port);
+        return Optional.of(new Block(inputs, block.steps(), block.outputs()));
     }
 
-    private static Optional<Kernel> withoutCutPublications(Kernel kernel, BitSet used, Set<String> cuts) {
+    private static Optional<Kernel> projectKernel(Kernel kernel, BitSet used, Set<String> cuts) {
         var names = kernel.outputs();
-        if (names.size() < 2) return Optional.empty();
         var state = kernel.graph();
         var captured = state.graph();
         var graph = captured.graph();
@@ -208,7 +218,7 @@ final class PackedReplaySlice {
         outputs.add(new Port(history, StructuredOps.stackedHistoryType(item)));
         var augmented = new Loop(loop.tripCount(), loop.condition(), loop.initial(),
                 new Block(body.inputs(), body.steps(), emissions), outputs);
-        var projected = loop(augmented, roots, new HashSet<>(), ignored -> null);
+        var projected = loop(augmented, roots, new HashSet<>(), ignored -> null, Set.of());
         return projected.body().inputs().stream().anyMatch(port -> port.name().equals(previous))
                 ? Optional.empty() : Optional.of(projected);
     }
@@ -229,11 +239,11 @@ final class PackedReplaySlice {
     }
 
     private static Closed close(Block block, BitSet live, Function<String, ValueType> lexicalType) {
-        return close(block, live, lexicalType, Set.of(), null);
+        return close(block, live, lexicalType, Set.of(), Set.of(), null);
     }
 
     private static Closed close(Block block, BitSet live, Function<String, ValueType> lexicalType,
-                                Set<String> cuts, Supplier<String> temporary) {
+                                Set<String> cuts, Set<Kernel> replayed, Supplier<String> temporary) {
         var visible = new HashMap<String, ValueType>();
         for (var step : block.steps())
             for (var port : step.outputs())
@@ -263,10 +273,10 @@ final class PackedReplaySlice {
             }
             if (used.isEmpty()) continue;
             if (!publishesCut) {
-                steps.add(project(step, used, needed, types));
+                steps.add(project(step, used, needed, types, replayed));
                 continue;
             }
-            var projected = withoutCutPublications(step, used, needed, types, cuts, temporary);
+            var projected = withoutCutPublications(step, used, needed, types, cuts, replayed, temporary);
             if (projected == null) return null;
             steps.add(projected);
         }
@@ -274,25 +284,25 @@ final class PackedReplaySlice {
     }
 
     private static Step withoutCutPublications(Step step, BitSet used, Set<String> needed,
-                                               Function<String, ValueType> types, Set<String> cuts,
+                                               Function<String, ValueType> types, Set<String> cuts, Set<Kernel> replayed,
                                                Supplier<String> temporary) {
         return switch (step) {
-            case If _, SequenceMap _ -> project(step, used, needed, types);
+            case If _, SequenceMap _ -> project(step, used, needed, types, replayed);
             case Loop loop -> {
-                var projected = loop(loop, used, needed, types);
+                var projected = loop(loop, used, needed, types, replayed);
                 yield new Loop(projected.tripCount(), projected.condition(), projected.initial(), projected.body(),
                         privatePublications(projected.outputs(), cuts, temporary));
             }
             case Scan scan -> {
                 // A scan must still check every state against its original input geometry.
                 used.set(0, scan.carried());
-                var projected = scan(scan, used, needed, types);
+                var projected = scan(scan, used, needed, types, replayed);
                 yield new Scan(projected.lengths(), projected.batched(), projected.inputs(), projected.inputAxes(),
                         projected.reverseInputs(), projected.outputAxes(), projected.reverseOutputs(), projected.body(),
                         privatePublications(projected.outputs(), cuts, temporary));
             }
             case Kernel kernel -> {
-                var projected = withoutCutPublications(kernel, used, cuts).orElse(null);
+                var projected = projectKernel(kernel, used, cuts).orElse(null);
                 if (projected != null) needed.addAll(projected.inputs());
                 yield projected;
             }
@@ -305,20 +315,20 @@ final class PackedReplaySlice {
         return outputs.stream().map(port -> cuts.contains(port.name()) ? new Port(temporary.get(), port.type()) : port).toList();
     }
 
-    private static Step project(Step step, BitSet used, Set<String> needed, Function<String, ValueType> types) {
+    private static Step project(Step step, BitSet used, Set<String> needed, Function<String, ValueType> types, Set<Kernel> replayed) {
         return switch (step) {
             case If branch -> {
                 needed.add(branch.condition());
-                var yes = close(branch.whenTrue(), used, types);
-                var no = close(branch.whenFalse(), used, types);
+                var yes = close(branch.whenTrue(), used, types, Set.of(), replayed, null);
+                var no = close(branch.whenFalse(), used, types, Set.of(), replayed, null);
                 yes.captureInto(needed);
                 no.captureInto(needed);
                 yield new If(branch.condition(), yes.block(), no.block(), select(branch.outputs(), used));
             }
-            case Loop loop -> loop(loop, used, needed, types);
-            case Scan scan -> scan(scan, used, needed, types);
+            case Loop loop -> loop(loop, used, needed, types, replayed);
+            case Scan scan -> scan(scan, used, needed, types, replayed);
             case SequenceMap map -> {
-                var row = close(map.body(), used, types);
+                var row = close(map.body(), used, types, Set.of(), replayed, null);
                 row.captureInto(needed);
                 var formals = row.block().inputs();
                 var kept = new BitSet(formals.size());
@@ -336,21 +346,25 @@ final class PackedReplaySlice {
                 var body = new Block(select(formals, kept), row.block().steps(), row.block().outputs());
                 yield new SequenceMap(inputs, body, select(map.outputs(), used));
             }
-            case Kernel kernel -> { needed.addAll(kernel.inputs()); yield kernel; }
+            case Kernel kernel -> {
+                var projected = replayed.contains(kernel) ? projectKernel(kernel, used, Set.of()).orElseThrow() : kernel;
+                needed.addAll(projected.inputs());
+                yield projected;
+            }
             case Builtin builtin -> { needed.addAll(builtin.inputs()); yield builtin; }
             case ValueOperation operation -> { needed.addAll(operation.inputs()); yield operation; }
             default -> step;
         };
     }
 
-    private static Loop loop(Loop loop, BitSet used, Set<String> needed, Function<String, ValueType> types) {
+    private static Loop loop(Loop loop, BitSet used, Set<String> needed, Function<String, ValueType> types, Set<Kernel> replayed) {
         loop.tripCount().ifPresent(needed::add);
         loop.condition().ifPresent(needed::add);
         var roots = new BitSet(loop.body().outputs().size());
         roots.set(0);
         used.stream().forEach(slot -> roots.set(slot + 1));
         int carried = loop.initial().size();
-        var closed = recurrence(loop.body(), roots, 2, 1, carried, types);
+        var closed = recurrence(loop.body(), roots, 2, 1, carried, types, replayed);
         closed.captureInto(needed);
         var liveCarries = roots.get(1, 1 + carried);
         var initial = select(loop.initial(), liveCarries);
@@ -362,12 +376,12 @@ final class PackedReplaySlice {
                 select(loop.outputs(), roots.get(1, loop.body().outputs().size())));
     }
 
-    private static Scan scan(Scan scan, BitSet roots, Set<String> needed, Function<String, ValueType> types) {
+    private static Scan scan(Scan scan, BitSet roots, Set<String> needed, Function<String, ValueType> types, Set<Kernel> replayed) {
         scan.lengths().ifPresent(needed::add);
         int carried = scan.carried();
         // Even a carry that does not feed a live history determines batch agreement.
         if (scan.batched()) roots.set(0, carried);
-        var closed = recurrence(scan.body(), roots, 0, 0, carried, types);
+        var closed = recurrence(scan.body(), roots, 0, 0, carried, types, replayed);
         closed.captureInto(needed);
         var liveCarries = roots.get(0, carried);
         var histories = roots.get(carried, scan.outputs().size());
@@ -382,9 +396,9 @@ final class PackedReplaySlice {
     }
 
     private static Closed recurrence(Block body, BitSet roots, int formalOffset, int resultOffset, int carried,
-                                     Function<String, ValueType> types) {
+                                     Function<String, ValueType> types, Set<Kernel> replayed) {
         for (;;) {
-            var closed = close(body, roots, types);
+            var closed = close(body, roots, types, Set.of(), replayed, null);
             boolean grew = false;
             for (int i = 0; i < carried; i++) {
                 int slot = i + resultOffset;

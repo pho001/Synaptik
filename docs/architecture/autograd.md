@@ -73,6 +73,8 @@ Rules may reuse canonical forward outputs. Exp and Sqrt need not recreate their 
 
 If builds ordinary selected-branch reverse expressions; While uses count/replay loops; Scan and recurrent operations preserve explicit saved trajectories and lexical activity. [Control-flow architecture](control-flow.md) details their costs and boundaries. No opaque host unrolling or zero-gradient fallback replaces their adjoints.
 
+For a structured loop with supported conditional dropout, the forward can record the selected predicates and Boolean masks as private histories. The same-point Jacobian uses the history length as its trip count and consumes a mask only in the arm that produced it. It may recompute pure arithmetic, but it does not draw again. A different evaluation point uses a local primal from the original entry cursor; its successor does not replace live RNG state. This native execution path does not make an ONNX graph with private RNG automatically exportable.
+
 A Gradients result can also carry `PrimalBinding` recipes that relate canonical public primal outputs to working expressions and positional private slots. VjpContext imports and binds those recipes within one request. GraphCapture uses this to coalesce working trajectories from independent derivative publications sharing the exact same primal occurrence. It is explicit identity-based sharing, **not** algebraic CSE, and it never identifies independent equal-looking recurrent calls.
 
 <ApiExample file="GraphExamples.java" region="primalBridge" />

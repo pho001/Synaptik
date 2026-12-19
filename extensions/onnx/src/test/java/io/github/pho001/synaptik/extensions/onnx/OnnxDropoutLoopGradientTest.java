@@ -3,6 +3,8 @@ package io.github.pho001.synaptik.extensions.onnx;
 import com.google.protobuf.ByteString;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
@@ -12,11 +14,24 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ModelProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.NodeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.OperatorSetIdProto;
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.StatefulGraph;
+import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.GraphNode;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.ir.GraphRegion;
+import io.github.pho001.synaptik.graph.ir.GraphValue;
+import io.github.pho001.synaptik.graph.ir.NodeId;
+import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSnapshot;
-import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
+import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,6 +42,7 @@ import java.io.IOException;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 import static io.github.pho001.synaptik.extensions.onnx.OnnxExport.integer;
@@ -38,6 +54,7 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -72,9 +89,13 @@ class OnnxDropoutLoopGradientTest {
     }
 
     @Test void replacementGradientFollowsTheSelectedDropoutInsideASequenceLoop() throws IOException {
-        var source = writeConditionalSource();
+        var source = writeConditionalSource(ConditionalGradient.REPLACEMENT);
         OnnxConformance.checkPortableRoundTrip(source, source);
         var model = loadNative(source);
+        var named = model.program().structuredInference().orElseThrow().root().steps().stream()
+                .filter(StructuredGraph.Annotated.class::isInstance).map(StructuredGraph.Annotated.class::cast)
+                .filter(step -> step.operation() instanceof StructuredGraph.Loop).findFirst().orElseThrow();
+        assertEquals("selected_dropout", named.descriptions().nodes().get(0).name());
         assertAll(() -> checkConditionalGradient(model, "xla"), () -> checkConditionalGradient(model, "iree"));
 
         var exported = directory.resolve("conditional-export.onnx");
@@ -83,19 +104,118 @@ class OnnxDropoutLoopGradientTest {
         System.out.println("G1 standard export refused: " + refusal.getMessage());
     }
 
+    @Test void gradientAtAnIntermediateCutDoesNotRetainLoopHistories() throws IOException {
+        var model = loadNative(writeConditionalSource(ConditionalGradient.INTERMEDIATE_CUT));
+        var loop = model.program().structuredInference().orElseThrow().root().steps().stream()
+                .filter(StructuredGraph.Loop.class::isInstance).map(StructuredGraph.Loop.class::cast).findFirst().orElseThrow();
+        assertEquals(List.of("samples"), loop.outputs().stream().map(StructuredGraph.Port::name).toList());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(model).compileInference()) {
+            var values = session.run(conditionalInputs(2));
+            assertArrayEquals(new float[]{1, 1, 1}, values.get(1).toFloatArray());
+            assertEquals(1L, rng(session.snapshot(), "cut gradient")[1]);
+        }
+    }
+
+    @Test void gradientDoesNotRetainTheTapeOfALoopUsedOnlyForTheTripCount() throws IOException {
+        var model = loadNative(writeConditionalSource(ConditionalGradient.TRIP_COUNT));
+        var loops = model.program().structuredInference().orElseThrow().root().steps().stream()
+                .filter(StructuredGraph.Loop.class::isInstance).map(StructuredGraph.Loop.class::cast).toList();
+        assertEquals(List.of("adjusted_steps"), loops.getFirst().outputs().stream().map(StructuredGraph.Port::name).toList());
+        // The second loop still records its observations and supplies the same-point derivative.
+        assertEquals(3, loops.get(1).outputs().size());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(model).compileInference()) {
+            var before = rng(session.snapshot(), "two loops");
+            var values = session.run(conditionalInputs(2));
+            float drop = splitmix(SEED, before[1] + 1) < 0 ? 2 : 0;
+            assertArrayEquals(new float[]{3 + drop}, values.get(1).toFloatArray());
+            assertArrayEquals(new long[]{before[0], before[1] + 2}, rng(session.snapshot(), "two loops"));
+        }
+    }
+
+    @Test void gradientDoesNotRetainTheMaskOfAnUnusedDropoutInTheSameLoop() throws IOException {
+        var model = loadNative(writeConditionalSource(ConditionalGradient.UNUSED_MASK));
+        var loop = model.program().structuredInference().orElseThrow().root().steps().stream()
+                .filter(StructuredGraph.Loop.class::isInstance).map(StructuredGraph.Loop.class::cast).findFirst().orElseThrow();
+        var retainedMasks = loop.outputs().stream().map(StructuredGraph.Port::type)
+                .filter(ValueType.Tensor.class::isInstance).map(ValueType.Tensor.class::cast)
+                .map(type -> type.descriptor().shape()).filter(shape -> shape.rank() == 2).toList();
+        assertEquals(1, retainedMasks.size());
+        var offTarget = loop.body().steps().stream().filter(StructuredGraph.If.class::isInstance)
+                .map(StructuredGraph.If.class::cast).filter(branch -> branch.outputs().getFirst().name().equals("unused"))
+                .findFirst().orElseThrow();
+        for (var arm : List.of(offTarget.whenTrue(), offTarget.whenFalse())) {
+            assertFalse(arm.steps().stream().flatMap(step -> step.outputs().stream())
+                    .anyMatch(port -> port.type().equals(new ValueType.Tensor(BOOL.descriptor(Shape.of(4))))));
+        }
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(model).compileInference()) {
+            var before = rng(session.snapshot(), "off-target dropout");
+            var values = session.run(conditionalInputs(2));
+            float drop = splitmix(SEED, before[1] + 4) < 0 ? 2 : 0;
+            assertArrayEquals(new float[]{3 + drop}, values.get(1).toFloatArray());
+            assertArrayEquals(new long[]{before[0], before[1] + 5}, rng(session.snapshot(), "off-target dropout"));
+        }
+    }
+
+    @Test void gradientDoesNotRedrawAfterAnIndependentStochasticLoop() throws IOException {
+        var model = loadNative(writeConditionalSource(ConditionalGradient.INDEPENDENT_LOOP));
+        for (String backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+                assertArrayEquals(new int[]{2, 2}, measureConditionalDraws(model, runtime), backend);
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
+                    var before = rng(session.snapshot(), backend);
+                    var values = session.run(conditionalInputs(2));
+                    float drop = splitmix(SEED, before[1] + 1) < 0 ? 2 : 0;
+                    assertArrayEquals(new float[]{3 + drop}, values.get(1).toFloatArray());
+                    assertArrayEquals(new long[]{3}, values.get(3).toLongArray());
+                    assertArrayEquals(new long[]{before[0], before[1] + 2}, rng(session.snapshot(), backend));
+                }
+            }
+        }
+    }
+
+    @Test void gradientRetainsOnlyTheLiveMaskWhenTwoDrawsShareAKernel() throws IOException {
+        var model = loadNative(writeConditionalSource(ConditionalGradient.SHARED_KERNEL));
+        var loop = model.program().structuredInference().orElseThrow().root().steps().stream()
+                .filter(StructuredGraph.Loop.class::isInstance).map(StructuredGraph.Loop.class::cast).findFirst().orElseThrow();
+        var branch = loop.body().steps().stream().filter(StructuredGraph.If.class::isInstance)
+                .map(StructuredGraph.If.class::cast).findFirst().orElseThrow();
+        var kernel = branch.whenTrue().steps().stream().filter(StructuredGraph.Kernel.class::isInstance)
+                .map(StructuredGraph.Kernel.class::cast).filter(step -> step.graph().graph().graph().nodes().stream()
+                        .filter(node -> node.operation() instanceof GraphOperation.Primitive primitive
+                                && primitive.operation() instanceof StructuredOperation.DropoutWithMode).count() == 2)
+                .findFirst().orElseThrow();
+        assertTrue(kernel.outputs().stream().noneMatch(port -> port.type().equals(new ValueType.Tensor(BOOL.descriptor(Shape.of(4))))));
+        assertEquals(2, branch.outputs().size()); // The data and its only live mask.
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(model).compileInference()) {
+            var before = rng(session.snapshot(), "shared kernel");
+            var values = session.run(conditionalInputs(2));
+            float drop = splitmix(SEED, before[1] + 4) < 0 ? 2 : 0;
+            assertArrayEquals(new float[]{3 + drop}, values.get(1).toFloatArray());
+            assertArrayEquals(new long[]{before[0], before[1] + 5}, rng(session.snapshot(), "shared kernel"));
+        }
+    }
+
+    private static List<HostValue> conditionalInputs(long steps) {
+        var vector = Shape.of(1);
+        var flags = BOOL.descriptor(Shape.of(2));
+        return List.of(HostValue.floats(vector, 3), HostValue.longs(SCALAR, 2), HostValue.copyOf(flags, new byte[]{1, 0}),
+                HostValue.floats(vector, 7), HostValue.longs(SCALAR, steps), HostValue.copyOf(flags, new byte[]{0, 1}));
+    }
+
     private static void checkConditionalGradient(ModelArtifact model, String backend) {
         var vector = Shape.of(1);
-        var maskType = BOOL.descriptor(Shape.of(2));
-        var forward = HostValue.copyOf(maskType, new byte[]{1, 0});
-        var replacement = HostValue.copyOf(maskType, new byte[]{0, 1});
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
              var session = Execution.on(runtime).load(model).compileInference()) {
             // Advance through both kept and dropped draws. The zero-trip replacement still sees the initial member.
             for (long steps : new long[]{2, 0, 2, 2}) {
                 var before = rng(session.snapshot(), backend);
-                float drop = splitmix(SEED, before[1]) < 0 ? 2 : 0;
-                var results = session.run(List.of(HostValue.floats(vector, 3), HostValue.longs(SCALAR, 2), forward,
-                        HostValue.floats(vector, 7), HostValue.longs(SCALAR, steps), replacement));
+                boolean kept = splitmix(SEED, before[1]) < 0;
+                float drop = kept ? 2 : 0;
+                var results = session.run(conditionalInputs(steps));
                 assertEquals(FLOAT.descriptor(SCALAR), results.get(0).descriptor(), backend);
                 assertArrayEquals(new float[]{3 * (3 + drop)}, results.get(0).toFloatArray(), 0, backend + " loss");
                 assertEquals(FLOAT.descriptor(vector), results.get(1).descriptor(), backend);
@@ -103,17 +223,157 @@ class OnnxDropoutLoopGradientTest {
                 assertEquals(FLOAT.descriptor(vector), results.get(2).descriptor(), backend);
                 assertArrayEquals(new float[]{steps == 0 ? 1 : 2 + 2 * drop}, results.get(2).toFloatArray(), 0,
                         backend + " replacement gradient");
+                assertEquals(BOOL.descriptor(Shape.of(3)), results.get(3).descriptor(), backend);
+                assertArrayEquals(new byte[]{1, (byte) (kept ? 1 : 0), 1}, results.get(3).toByteArray(),
+                        backend + " initial, dropped, and skipped members");
                 assertArrayEquals(new long[]{before[0], before[1] + 1}, rng(session.snapshot(), backend), backend);
+            }
+            var before = rng(session.snapshot(), backend);
+            // The replacement draws at iteration 1, then indexes past its flags at iteration 2.
+            var failure = assertThrows(IllegalArgumentException.class, () -> session.run(conditionalInputs(3)), backend);
+            assertEquals("Index is outside its data axis", failure.getMessage(), backend);
+            assertArrayEquals(before, rng(session.snapshot(), backend), backend + " failed replacement rolls back the forward draw");
+
+            var counts = measureConditionalDraws(model, runtime);
+            assertArrayEquals(new int[]{1, 2}, counts, backend
+                    + " draws: forward + same-point derivative, then forward + same-point + replacement");
+        }
+    }
+
+    private static int[] measureConditionalDraws(ModelArtifact model, DeviceRuntime runtime) {
+        var graph = model.program().structuredInference().orElseThrow();
+        var counts = new int[2];
+        for (int site = 0; ; site++) {
+            var probe = new DrawProbe(site);
+            var root = probe.block(graph.root());
+            if (!probe.installed) return counts;
+            var instrumented = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, graph.schema())),
+                    model.state(), model.storedValues());
+            for (int test = 0; test < counts.length; test++) {
+                try (var session = Execution.on(runtime).load(instrumented).compileInference()) {
+                    try {
+                        session.run(conditionalInputs(2L * test));
+                    } catch (IllegalArgumentException failure) {
+                        // Only the native check inserted at this site's state transition can report this error.
+                        assertEquals("OneHot index is outside depth", failure.getMessage(), "draw probe " + site);
+                        counts[test]++;
+                    }
+                }
             }
         }
     }
 
-    private Path writeConditionalSource() throws IOException {
+    /**
+     * Counts native probe hits, not graph nodes or session commits. Each replay uses the same
+     * entry cursor and probes just one site, so a first-error ABI cannot hide another site.
+     * Both flag patterns select at most one iteration for any site in this fixture.
+     */
+    private static final class DrawProbe {
+        private int remaining;
+        private boolean installed;
+
+        DrawProbe(int site) { remaining = site; }
+
+        StructuredGraph.Block block(StructuredGraph.Block block) {
+            var steps = block.steps().stream().map(this::step).toList();
+            return new StructuredGraph.Block(block.inputs(), steps, block.outputs(), block.description(), block.quantization());
+        }
+
+        private StructuredGraph.Step step(StructuredGraph.Step step) {
+            if (installed) return step;
+            return switch (step) {
+                case StructuredGraph.Annotated annotation -> new StructuredGraph.Annotated(
+                        step(annotation.operation()), annotation.descriptions(), annotation.ports());
+                case StructuredGraph.If branch -> new StructuredGraph.If(branch.condition(), block(branch.whenTrue()),
+                        block(branch.whenFalse()), branch.outputs());
+                case StructuredGraph.Loop loop -> new StructuredGraph.Loop(loop.tripCount(), loop.condition(),
+                        loop.initial(), block(loop.body()), loop.outputs());
+                case StructuredGraph.Kernel kernel -> kernel(kernel);
+                default -> step;
+            };
+        }
+
+        private StructuredGraph.Kernel kernel(StructuredGraph.Kernel kernel) {
+            var state = kernel.graph();
+            var captured = state.graph();
+            var graph = graph(captured.graph());
+            if (graph == captured.graph()) return kernel;
+            return new StructuredGraph.Kernel(kernel.inputs(), kernel.outputs(), new StatefulGraph(
+                    new CapturedGraph(graph, captured.forwardOutputs(), captured.gradients()),
+                    state.schema(), state.bindings(), state.forwardOutputCount()), kernel.dimensions(), kernel.stateNames());
+        }
+
+        private Graph graph(Graph graph) {
+            if (installed) return graph;
+            for (var node : graph.nodes()) {
+                var previous = node.operation();
+                boolean selected = previous instanceof GraphOperation.Primitive primitive
+                        && (primitive.operation() instanceof StructuredOperation.DropoutWithMode
+                            || primitive.operation() instanceof StructuredOperation.Dropout)
+                        && remaining-- == 0;
+                var operation = switch (previous) {
+                    case GraphOperation.RuntimeIf branch -> new GraphOperation.RuntimeIf(
+                            region(branch.whenTrue()), region(branch.whenFalse()));
+                    case GraphOperation.If branch -> new GraphOperation.If(
+                            region(branch.whenTrue()), region(branch.whenFalse()));
+                    case GraphOperation.RuntimeLoop loop -> new GraphOperation.RuntimeLoop(
+                            region(loop.body()), loop.carryCount(), loop.hasLimit(), loop.usesCondition());
+                    case GraphOperation.While loop -> new GraphOperation.While(
+                            region(loop.condition()), region(loop.body()), loop.carryCount());
+                    default -> previous;
+                };
+                if (selected) {
+                    installed = true;
+                    return checkDraw(graph, node);
+                }
+                if (installed) {
+                    var nodes = new ArrayList<>(graph.nodes());
+                    nodes.set(node.id().value(), new GraphNode(node.id(), operation, node.inputs(), node.outputs()));
+                    return new Graph(graph.values(), nodes, graph.inputs(), graph.outputs());
+                }
+            }
+            return graph;
+        }
+
+        private GraphRegion region(GraphRegion region) {
+            var graph = graph(region.graph());
+            return graph == region.graph() ? region : new GraphRegion(graph, region.results(), region.residuals());
+        }
+
+        private static Graph checkDraw(Graph graph, GraphNode draw) {
+            var nodes = new ArrayList<>(graph.nodes());
+            var values = new ArrayList<>(graph.values());
+            var scalar = INT.descriptor(SCALAR);
+            var before = append(nodes, values, new IndexOperation.Select(0, 1), scalar, draw.inputs().getLast());
+            var after = append(nodes, values, new IndexOperation.Select(0, 1), scalar, draw.outputs().getLast());
+            var advance = append(nodes, values, new Operation.Sub(), scalar, after, before);
+            // Index 0 is valid, 1 isn't. A backend reports the error only if this invocation advanced.
+            append(nodes, values, new IndexOperation.OneHot(1), BOOL.descriptor(Shape.of(1)), advance);
+            return new Graph(values, nodes, graph.inputs(), graph.outputs());
+        }
+
+        private static ValueId append(List<GraphNode> nodes, List<GraphValue> values, Operation operation,
+                                      TensorDescriptor descriptor, ValueId... operands) {
+            var result = new ValueId(values.size());
+            values.add(new GraphValue(result, descriptor));
+            nodes.add(new GraphNode(new NodeId(nodes.size()), new GraphOperation.Primitive(operation),
+                    List.of(operands), List.of(result)));
+            return result;
+        }
+    }
+
+    private enum ConditionalGradient { REPLACEMENT, INTERMEDIATE_CUT, TRIP_COUNT, UNUSED_MASK, INDEPENDENT_LOOP, SHARED_KERNEL }
+
+    private Path writeConditionalSource(ConditionalGradient gradient) throws IOException {
         var vector = FLOAT.descriptor(Shape.of(1));
         var sequence = new ValueType.Sequence(new ValueType.Tensor(vector));
         var yes = GraphProto.newBuilder().setName("draw")
                 .addNode(node("Dropout", "drawn", "x", "", "enter").addAttribute(integer("seed", SEED)))
                 .addOutput(valueInfo("drawn", vector));
+        if (gradient == ConditionalGradient.SHARED_KERNEL) {
+            yes.addNode(0, node("Concat", "wide", "x", "x", "x", "x").addAttribute(integer("axis", 0)))
+                    .addNode(1, node("Dropout", "unused_wide", "wide", "", "enter").addAttribute(integer("seed", SEED)));
+        }
         var no = GraphProto.newBuilder().setName("skip")
                 .addNode(node("Identity", "plain", "x")).addOutput(valueInfo("plain", vector));
         var body = GraphProto.newBuilder().setName("conditional_append")
@@ -129,6 +389,16 @@ class OnnxDropoutLoopGradientTest {
                 .addNode(node("Identity", "again", "keep_running"))
                 .addOutput(valueInfo("again", BOOL.descriptor(SCALAR)))
                 .addOutput(OnnxValueTypes.port("next_history", sequence));
+        if (gradient == ConditionalGradient.UNUSED_MASK) {
+            var wide = FLOAT.descriptor(Shape.of(4));
+            var off = GraphProto.newBuilder().setName("off_target")
+                    .addNode(node("Dropout", "drawn_wide", "wide", "", "enter").addAttribute(integer("seed", SEED)))
+                    .addOutput(valueInfo("drawn_wide", wide));
+            var skip = GraphProto.newBuilder().setName("skip_off_target")
+                    .addNode(node("Identity", "plain_wide", "wide")).addOutput(valueInfo("plain_wide", wide));
+            body.addNode(0, node("Concat", "wide", "x", "x", "x", "x").addAttribute(integer("axis", 0)))
+                    .addNode(2, node("If", "unused", "draw_here").addAttribute(branch("then_branch", off)).addAttribute(branch("else_branch", skip)));
+        }
         var graph = GraphProto.newBuilder().setName("gradient_conditional_sequence_loop")
                 .addInput(valueInfo("x", vector))
                 .addInput(valueInfo("steps", INT.descriptor(SCALAR)))
@@ -138,17 +408,64 @@ class OnnxDropoutLoopGradientTest {
                 .addInput(valueInfo("point_flags", BOOL.descriptor(Shape.of(2))))
                 .addInitializer(tensor("enter", BOOL, SCALAR).addInt32Data(1))
                 .addInitializer(tensor("one", FLOAT, SCALAR).addFloatData(1))
-                .addNode(node("SequenceConstruct", "initial", "x"))
-                .addNode(node("Loop", "samples", "steps", "enter", "initial").addAttribute(branch("body", body)))
+                .addInitializer(tensor("zero", FLOAT, SCALAR).addFloatData(0))
+                .addNode(node("SequenceConstruct", "initial", "x"));
+        String steps = "steps";
+        if (gradient == ConditionalGradient.TRIP_COUNT) {
+            graph.addInitializer(tensor("one_step", INT, SCALAR).addInt64Data(1))
+                    .addNode(node("Loop", "adjusted_steps", "one_step", "enter", "steps")
+                            .addAttribute(branch("body", tripCountBody())));
+            steps = "adjusted_steps";
+        }
+        if (gradient == ConditionalGradient.INDEPENDENT_LOOP)
+            graph.addNode(node("Loop", "independent_samples", "steps", "enter", "initial").addAttribute(branch("body", body)));
+        var observed = node("Loop", "samples", steps, "enter", "initial").addAttribute(branch("body", body));
+        if (gradient == ConditionalGradient.REPLACEMENT) observed.setName("selected_dropout");
+        graph.addNode(observed)
                 .addNode(node("ConcatFromSequence", "flat", "samples").addAttribute(integer("axis", 0)))
                 .addNode(node("ReduceSum", "loss", "flat").addAttribute(integer("keepdims", 0)))
-                .addNode(conditionalGradient("dx", "x", "steps", "flags"))
-                .addNode(conditionalGradient("point_dx", "point", "point_steps", "point_flags"))
-                .addOutput(valueInfo("loss", FLOAT.descriptor(SCALAR)))
-                .addOutput(valueInfo("dx", vector)).addOutput(valueInfo("point_dx", vector));
+                .addOutput(valueInfo("loss", FLOAT.descriptor(SCALAR)));
+        if (gradient == ConditionalGradient.INTERMEDIATE_CUT) {
+            graph.addNode(node("Gradient", "d_flat", "flat").setDomain(TRAINING)
+                            .addAttribute(AttributeProto.newBuilder().setName("y").setType(AttributeType.STRING)
+                                    .setS(ByteString.copyFromUtf8("loss")))
+                            .addAttribute(AttributeProto.newBuilder().setName("xs").setType(AttributeType.STRINGS)
+                                    .addStrings(ByteString.copyFromUtf8("flat"))))
+                    .addOutput(valueInfo("d_flat", FLOAT.descriptor(Shape.ofDimensions(OnnxValueTypes.unknown()))));
+        } else {
+            graph.addNode(conditionalGradient("dx", "x", "steps", "flags")).addOutput(valueInfo("dx", vector));
+            if (gradient == ConditionalGradient.REPLACEMENT)
+                graph.addNode(conditionalGradient("point_dx", "point", "point_steps", "point_flags"))
+                        .addOutput(valueInfo("point_dx", vector));
+        }
+        graph.addNode(node("Greater", "retained", "flat", "zero"))
+                .addOutput(valueInfo("retained", BOOL.descriptor(Shape.ofDimensions(OnnxValueTypes.unknown()))));
+        if (gradient == ConditionalGradient.INDEPENDENT_LOOP)
+            graph.addNode(node("SequenceLength", "independent_length", "independent_samples"))
+                    .addOutput(valueInfo("independent_length", INT.descriptor(SCALAR)));
         return Files.write(directory.resolve("conditional-source.onnx"), ModelProto.newBuilder().setIrVersion(9).setGraph(graph)
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(19))
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
+    }
+
+    private static GraphProto.Builder tripCountBody() {
+        var index = INT.descriptor(SCALAR);
+        var bool = BOOL.descriptor(SCALAR);
+        var yes = GraphProto.newBuilder().setName("draw_for_limit")
+                .addInitializer(tensor("first_item", INT, SCALAR).addInt64Data(0))
+                .addNode(node("Dropout", "drawn_for_limit", "x", "", "enter").addAttribute(integer("seed", SEED)))
+                .addNode(node("SequenceConstruct", "members", "drawn_for_limit"))
+                .addNode(node("SequenceAt", "member", "members", "first_item"))
+                .addNode(node("Size", "width", "member"))
+                .addNode(node("Add", "limit", "width", "one_step"))
+                .addOutput(valueInfo("limit", index));
+        var no = GraphProto.newBuilder().setName("keep_limit")
+                .addNode(node("Identity", "unchanged_limit", "previous_limit")).addOutput(valueInfo("unchanged_limit", index));
+        return GraphProto.newBuilder().setName("calculate_limit")
+                .addInput(valueInfo("i", index)).addInput(valueInfo("active", bool)).addInput(valueInfo("previous_limit", index))
+                .addNode(node("If", "new_limit", "active").addAttribute(branch("then_branch", yes)).addAttribute(branch("else_branch", no)))
+                .addNode(node("Identity", "run_again", "active"))
+                .addOutput(valueInfo("run_again", bool)).addOutput(valueInfo("new_limit", index));
     }
 
     private static AttributeProto.Builder branch(String name, GraphProto.Builder graph) {

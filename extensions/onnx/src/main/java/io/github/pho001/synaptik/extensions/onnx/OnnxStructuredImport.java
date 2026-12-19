@@ -425,6 +425,17 @@ final class OnnxStructuredImport {
 
     private record DenseCapture(Region scope, Map<String, Tensor> expressions, boolean unpinned) {}
 
+    private record LoopObservation(Step original, Loop loop, StructuredAdjoints.LoopMasks masks, Step published) {
+        static Loop loopOf(Step step) {
+            return (step instanceof Annotated annotated ? annotated.operation() : step) instanceof Loop loop ? loop : null;
+        }
+
+        Step atSite(Loop replacement) {
+            return original instanceof Annotated annotated
+                    ? new Annotated(replacement, annotated.descriptions(), annotated.ports()) : replacement;
+        }
+    }
+
     private final class Region {
         final Region parent;
         final Map<String, NodeProto> producers = new HashMap<>();
@@ -446,6 +457,7 @@ final class OnnxStructuredImport {
         final Set<NodeProto> gradientBoundaries = Collections.newSetFromMap(new IdentityHashMap<>());
         final Set<NodeProto> gradientCone = Collections.newSetFromMap(new IdentityHashMap<>());
         final Set<NodeProto> controlTargets = Collections.newSetFromMap(new IdentityHashMap<>());
+        final Map<Step, LoopObservation> observedLoops = new IdentityHashMap<>();
         final Map<NodeProto, List<String>> controlTapes = new IdentityHashMap<>();
         final GraphProto graph;
         final List<Port> inputs = new ArrayList<>();
@@ -546,7 +558,7 @@ final class OnnxStructuredImport {
             for (var node : graph.getNodeList()) if (OnnxGradient.matches(node)) {
                 var point = OnnxGradient.signature(node, semantics.get(node).opset());
                 pending.add(point.target());
-                replacement |= OnnxGradient.replaces(point, node);
+                if (OnnxGradient.replaces(point, node)) replacement = true;
                 bindableCoordinates(point, node, this::planCoordinate);
             }
             for (var node : graph.getNodeList()) for (var child : OnnxImport.subgraphs(node)) {
@@ -555,7 +567,7 @@ final class OnnxStructuredImport {
                 captures.coordinates().forEach(this::planCoordinate);
                 for (var objective : captures.objectives().entrySet()) if (producers.containsKey(objective.getKey())) {
                     pending.add(objective.getKey());
-                    replacement |= objective.getValue();
+                    if (objective.getValue()) replacement = true;
                 }
             }
             var mapTargets = Collections.newSetFromMap(new IdentityHashMap<NodeProto, Boolean>());
@@ -864,7 +876,8 @@ final class OnnxStructuredImport {
             if (!values.containsKey(name)) {
                 var snapshot = StructuredOps.randomState(rng, name);
                 // Read the staged value before the effect, not when evaluating Gradient.
-                steps.add(steps.indexOf(primal), snapshot);
+                var observed = observedLoops.get(primal);
+                steps.add(steps.indexOf(observed == null ? primal : observed.published()), snapshot);
                 values.put(name, snapshot.outputs().getFirst().type());
             }
             return name;
@@ -1562,9 +1575,8 @@ final class OnnxStructuredImport {
             // Avoid publishing a private RNG entry unless the objective actually needs its state.
             if (pureTypedJacobian(forward, target, cuts, actuals, targets, publications)) return true;
             if (firstEffect == null || cutsRandomResult) return false;
-            if (changed.isEmpty() && owner == region && publishAdjoint(StructuredAdjoints.jacobianFromLoopMasks(
-                    new Block(cuts, forward, List.of(target)), targets, publications, region::freshGradientValue),
-                    region, null, null)) return true;
+            if (changed.isEmpty() && owner == region && publishLoopMaskJacobian(forward, target, cuts, targets, publications))
+                return true;
             var observed = new ArrayList<Port>();
             if (changed.isEmpty()) {
                 var saved = new HashSet<String>();
@@ -1770,6 +1782,61 @@ final class OnnxStructuredImport {
             }
             return publishAdjoint(objective.flatMap(block -> StructuredAdjoints.jacobianAt(
                     block, actuals, targets, results, region::freshGradientValue)), region, null, null);
+        }
+
+        private boolean publishLoopMaskJacobian(List<Step> forward, Port target, List<Port> cuts,
+                                                List<Integer> targets, List<String> results) {
+            var pending = new ArrayDeque<String>();
+            var visited = Collections.newSetFromMap(new IdentityHashMap<NodeProto, Boolean>());
+            var candidates = new IdentityHashMap<Step, LoopObservation>();
+            for (var previous : region.observedLoops.values()) candidates.put(previous.published(), previous);
+            pending.add(target.name());
+            while (!pending.isEmpty()) {
+                var name = pending.removeLast();
+                if (isCut(name)) continue;
+                var producer = region.producers.get(name);
+                if (producer == null || !visited.add(producer)) continue;
+                if (region.controlTargets.contains(producer)) {
+                    var site = region.controlStages.get(producer);
+                    var loop = LoopObservation.loopOf(site);
+                    if (loop != null && !region.observedLoops.containsKey(site))
+                        candidates.put(site, new LoopObservation(site, loop, null, site));
+                }
+                pending.addAll(references(producer));
+            }
+            List<Step> observed = forward;
+            var additions = new LinkedHashMap<Integer, LoopObservation>();
+            for (int i = 0; i < forward.size(); i++) {
+                var loop = candidates.get(forward.get(i));
+                if (loop == null) continue;
+                var masks = loop.masks() == null
+                        ? StructuredAdjoints.recordLoopMasks(loop.loop(), region::freshGradientValue) : loop.masks();
+                if (masks.forward() == LoopObservation.loopOf(loop.published())) continue;
+                if (observed == forward) observed = new ArrayList<>(forward);
+                observed.set(i, loop.atSite(masks.forward()));
+                additions.put(i, new LoopObservation(loop.original(), loop.loop(), masks, loop.published()));
+            }
+            var adjoint = StructuredAdjoints.jacobianFromLoopMasks(new Block(cuts, observed, List.of(target)),
+                    targets, results, region::freshGradientValue);
+            if (adjoint.isEmpty()) return false;
+            // Publish only histories used by an admitted same-point Jacobian.
+            // Keep the original stages for local primals at replacement points.
+            if (!additions.isEmpty()) {
+                var used = new HashSet<String>();
+                for (var input : adjoint.orElseThrow().inputs()) used.add(input.name());
+                additions.forEach((i, loop) -> {
+                    int originals = loop.original().outputs().size();
+                    var published = loop.published().outputs();
+                    for (var port : published.subList(originals, published.size())) used.add(port.name());
+                    var retained = loop.atSite(loop.masks().retaining(used));
+                    if (retained.outputs().size() == published.size()) return;
+                    region.observedLoops.put(loop.original(), new LoopObservation(loop.original(), loop.loop(), loop.masks(), retained));
+                    region.steps.set(i, retained);
+                    for (var port : retained.outputs().subList(originals, retained.outputs().size()))
+                        region.values.put(port.name(), port.type());
+                });
+            }
+            return publishAdjoint(adjoint, region, null, null);
         }
 
         private boolean publishAdjoint(Optional<Block> nativeAdjoint, Region owner, Step firstEffect, String entry) {

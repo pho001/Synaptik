@@ -437,10 +437,15 @@ public final class StructuredAdjoints {
      */
     public static Optional<Block> jacobianAt(Block objective, List<Port> point, List<Integer> targets,
                                              List<String> results, Supplier<String> temporary) {
+        return jacobianAt(objective, point, targets, results, objective.inputs().size(), Set.of(), temporary);
+    }
+
+    private static Optional<Block> jacobianAt(Block objective, List<Port> point, List<Integer> targets,
+                                              List<String> results, int userInputs, Set<Kernel> replayed, Supplier<String> temporary) {
         if (!floatingResult(objective)) return Optional.empty();
         if (point.size() != objective.inputs().size())
             throw new IllegalArgumentException("Jacobian needs one evaluation port per formal");
-        var differentiated = targetSlots(point.size(), targets);
+        var differentiated = targetSlots(userInputs, targets);
         var actuals = LinkedHashMap.<String, Port>newLinkedHashMap(point.size());
         for (int i = 0; i < point.size(); i++) {
             var formal = objective.inputs().get(i);
@@ -460,8 +465,56 @@ public final class StructuredAdjoints {
             if (!names.add(name)) throw new IllegalArgumentException("Duplicate Jacobian temporary name: " + name);
             return name;
         };
-        return objectiveJacobian(objective, List.copyOf(actuals.values()), point, targets, differentiated, results,
-                List.of(), fresh);
+        var program = PackedReplaySlice.gradient(objective, userInputs, replayed, fresh).orElse(null);
+        if (program == null || !replayed.isEmpty() && program.steps().stream().anyMatch(StructuredAdjoints::containsDraw))
+            return Optional.empty();
+        // Only same-point callers append fixed tape inputs, so no rebinding is lost.
+        if (program.inputs().size() != point.size()) {
+            point = program.inputs();
+            return objectiveJacobian(program, point, point, targets, differentiated, results, List.of(), fresh);
+        }
+        return objectiveJacobian(program, List.copyOf(actuals.values()), point, targets, differentiated, results, List.of(), fresh);
+    }
+
+    /**
+     * Plans private, stacked observations for supported conditional dropout inside a structured
+     * loop. Use {@link LoopMasks#forward()} to construct a {@link #jacobianFromLoopMasks}, then
+     * publish the observed loop or just its selected histories. An unsupported loop has no new observations.
+     *
+     * @param loop forward loop to observe
+     * @param temporary supplies fresh names in the enclosing scope
+     * @return the candidate observations, with stable names for repeated derivative requests
+     */
+    public static LoopMasks recordLoopMasks(Loop loop, Supplier<String> temporary) {
+        return new LoopMasks(loop, RecordedLoopMasks.recordConditionals(loop, temporary));
+    }
+
+    /** Candidate observations of a typed loop; only retained histories need be published by the forward. */
+    public static final class LoopMasks {
+        private final Loop original;
+        private final Loop observed;
+
+        private LoopMasks(Loop original, Loop observed) {
+            this.original = original;
+            this.observed = observed;
+        }
+
+        /**
+         * Returns the original loop plus all eligible histories, for planning a derivative.
+         * @return the loop with all candidate histories
+         */
+        public Loop forward() {
+            return observed;
+        }
+
+        /**
+         * Keeps the original outputs and only the named private histories, without changing the draws.
+         * @param names requested history names from {@link #forward()}
+         * @return the loop to publish at the forward site
+         */
+        public Loop retaining(Set<String> names) {
+            return RecordedLoopMasks.retain(original, observed, names);
+        }
     }
 
     /**
@@ -473,7 +526,8 @@ public final class StructuredAdjoints {
     public static Optional<Block> jacobianFromLoopMasks(Block objective, List<Integer> targets,
                                                         List<String> results, Supplier<String> temporary) {
         var frozen = RecordedLoopMasks.freeze(objective, temporary);
-        return frozen == null ? Optional.empty() : jacobianAt(frozen, frozen.inputs(), targets, results, temporary);
+        return frozen == null ? Optional.empty() : jacobianAt(frozen.block(), frozen.block().inputs(), targets, results,
+                objective.inputs().size(), frozen.replayed(), temporary);
     }
 
     /**
@@ -497,8 +551,9 @@ public final class StructuredAdjoints {
         var inputs = new LinkedHashMap<String, Port>();
         for (var input : objective.inputs()) inputs.put(input.name(), input);
         for (var input : recorded) inputs.putIfAbsent(input.name(), input);
-        return objectiveJacobian(objective, List.copyOf(inputs.values()), objective.inputs(), targets,
-                targetSlots(objective.inputs().size(), targets), results, recorded, temporary);
+        return PackedReplaySlice.gradient(objective, temporary).flatMap(program ->
+                objectiveJacobian(program, List.copyOf(inputs.values()), objective.inputs(), targets,
+                        targetSlots(objective.inputs().size(), targets), results, recorded, temporary));
     }
 
     private static BitSet targetSlots(int count, List<Integer> targets) {
@@ -511,12 +566,10 @@ public final class StructuredAdjoints {
         return differentiated;
     }
 
-    private static Optional<Block> objectiveJacobian(Block objective, List<Port> inputs, List<Port> point,
+    private static Optional<Block> objectiveJacobian(Block program, List<Port> inputs, List<Port> point,
             List<Integer> targets, BitSet differentiated, List<String> results, List<Port> recorded, Supplier<String> fresh) {
         boolean samePoint = !recorded.isEmpty();
         var steps = new ArrayList<Step>();
-        var program = PackedReplaySlice.gradient(objective, fresh).orElse(null);
-        if (program == null) return Optional.empty();
         while (true) {
             if (!samePoint) {
                 var direct = directSequenceProjection(program, point, targets, results, fresh);
@@ -619,23 +672,38 @@ public final class StructuredAdjoints {
     }
 
     static boolean containsDraw(Step step) {
-        return switch (step) {
-            case Annotated annotated -> containsDraw(annotated.operation());
-            case Kernel kernel -> containsDraw(kernel.graph().graph().graph());
-            case If branch -> branch.whenTrue().steps().stream().anyMatch(StructuredAdjoints::containsDraw)
-                    || branch.whenFalse().steps().stream().anyMatch(StructuredAdjoints::containsDraw);
-            case Loop loop -> loop.body().steps().stream().anyMatch(StructuredAdjoints::containsDraw);
-            case Scan scan -> scan.body().steps().stream().anyMatch(StructuredAdjoints::containsDraw);
-            case SequenceMap map -> map.body().steps().stream().anyMatch(StructuredAdjoints::containsDraw);
-            default -> false;
-        };
+        var pending = new ArrayDeque<Step>();
+        var seen = new IdentityHashMap<Step, Boolean>();
+        pending.push(step);
+        while (!pending.isEmpty()) {
+            var next = pending.pop();
+            if (seen.put(next, true) != null) continue;
+            switch (next) {
+                case Annotated annotated -> pending.push(annotated.operation());
+                case Kernel kernel -> {
+                    if (containsDraw(kernel.graph().graph().graph())) return true;
+                }
+                case If branch -> {
+                    pending.addAll(branch.whenTrue().steps());
+                    pending.addAll(branch.whenFalse().steps());
+                }
+                case Loop loop -> pending.addAll(loop.body().steps());
+                case Scan scan -> pending.addAll(scan.body().steps());
+                case SequenceMap map -> pending.addAll(map.body().steps());
+                default -> { }
+            }
+        }
+        return false;
     }
 
     static boolean containsDraw(Graph root) {
         var pending = new ArrayDeque<Graph>();
+        var seen = new IdentityHashMap<Graph, Boolean>();
         pending.push(root);
-        while (!pending.isEmpty()) for (var node : pending.pop().nodes()) {
-            switch (node.operation()) {
+        while (!pending.isEmpty()) {
+            var graph = pending.pop();
+            if (seen.put(graph, true) != null) continue;
+            for (var node : graph.nodes()) switch (node.operation()) {
                 case GraphOperation.Primitive p when p.operation() instanceof StructuredOperation.Dropout
                         || p.operation() instanceof StructuredOperation.DropoutWithMode
                         || p.operation() instanceof StructuredOperation.RandomDraw

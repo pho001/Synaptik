@@ -1153,6 +1153,112 @@ class StructuredOpsExecutionTest {
         }
     }
 
+    @Test void recordedConditionalLoopAdjointUsesTheExecutedPrefix() {
+        var input = new Port("input", FLOAT);
+        var limit = new Port("limit", INDEX);
+        var last = new Port("last", INDEX);
+        var useDropout = new Port("use_dropout", type(DataType.BOOL, SCALAR));
+        var iteration = new Port("iteration", INDEX);
+        var incoming = new Port("active", useDropout.type());
+        var carried = new Port("carried", FLOAT);
+        var stream = new StateEntry("stream", StateRole.RNG, new TensorDescriptor(DataType.INT64, Shape.of(2)));
+        var schema = new StateSchema(List.of(stream));
+        var x = Tensor.input(((ValueType.Tensor) input.type()).descriptor());
+        var state = Tensor.input(stream.descriptor());
+        // At counter 0 the mask keeps the scalar; at counter 1 it drops it.
+        var sample = RandomOps.dropoutWithMode(x, Tensor.scalar(ScalarValue.float32(.5f)),
+                Tensor.scalar(ScalarValue.bool(true)), GraphRngState.fromTensor(state), Optional.of(19L));
+        var draw = new Kernel(List.of(input.name()),
+                List.of(new Port("drawn", FLOAT), new Port("public_mask", type(DataType.BOOL, Shape.unranked()))),
+                StateCapture.capture(CaptureRequest.forward(List.of(sample.output(), sample.mask())).withInputs(List.of(x, state)),
+                        schema, Map.of(stream.name(), state), Map.of(stream.name(), sample.nextState().tensor())),
+                Map.of(), Map.of(stream.name(), stream.name()));
+        var shadowIndex = StructuredOps.kernel(List.of(), List.of(iteration.name()),
+                ignored -> List.of(Tensor.scalar(ScalarValue.int64(0))));
+        var shadowPredicate = StructuredOps.kernel(List.of(), List.of(useDropout.name()),
+                ignored -> List.of(Tensor.scalar(ScalarValue.bool(false))));
+        var plain = StructuredOps.kernel(List.of(input), List.of("plain"),
+                args -> List.of(args.getFirst().mul(Tensor.scalar(ScalarValue.float32(3)))));
+        var branch = StructuredOps.conditional(useDropout,
+                new Block(List.of(), List.of(shadowIndex, draw), List.of(draw.outputs().getFirst())),
+                new Block(List.of(), List.of(plain), plain.outputs()), List.of("item"));
+        var total = StructuredOps.kernel(List.of(carried, branch.outputs().getFirst()), List.of("total"),
+                args -> List.of(args.getFirst().add(args.getLast())));
+        var again = StructuredOps.kernel(List.of(iteration, last), List.of("again"),
+                args -> List.of(args.getFirst().lessThan(args.getLast())));
+        var body = new Block(List.of(iteration, incoming, carried), List.of(branch, shadowPredicate, total, again),
+                List.of(again.outputs().getFirst(), total.outputs().getFirst()));
+        var initial = StructuredOps.kernel(List.of(), List.of("initial", "start"),
+                ignored -> List.of(Tensor.scalar(ScalarValue.float32(0)), Tensor.scalar(ScalarValue.bool(true))));
+        var names = new AtomicInteger();
+        java.util.function.Supplier<String> fresh = () -> "loop_tape_" + names.getAndIncrement();
+        var carries = List.of(initial.outputs().getFirst());
+        var condition = Optional.of(initial.outputs().getLast());
+        var loop = StructuredAdjoints.recordLoopMasks(StructuredOps.loop(Optional.of(limit), condition,
+                carries, body, List.of("value")), fresh).forward();
+        // This extra direct dropout has no published history, so the loop tape cannot cover it.
+        var mixedBody = new Block(body.inputs(), List.of(branch, draw, shadowPredicate, total, again), body.outputs());
+        var mixed = StructuredOps.loop(Optional.of(limit), condition, carries, mixedBody, List.of("mixed"));
+        assertSame(mixed, StructuredAdjoints.recordLoopMasks(mixed, fresh).forward());
+        var inputs = List.of(input, limit, last, useDropout);
+        var value = loop.outputs().getFirst();
+        // An explicitly authored tape may emit the shadow, not the predicate the If actually read.
+        var recordedBranch = (StructuredGraph.If) loop.body().steps().get(1);
+        var originalCondition = new StructuredGraph.If(useDropout.name(), recordedBranch.whenTrue(),
+                recordedBranch.whenFalse(), recordedBranch.outputs());
+        var wrongEmissions = new java.util.ArrayList<>(loop.body().outputs());
+        wrongEmissions.set(body.outputs().size(), shadowPredicate.outputs().getFirst());
+        var wrongBody = new Block(body.inputs(), List.of(originalCondition, shadowPredicate, total, again), wrongEmissions);
+        var wrongTape = new StructuredGraph.Loop(loop.tripCount(), loop.condition(), loop.initial(), wrongBody, loop.outputs());
+        assertTrue(StructuredAdjoints.jacobianFromLoopMasks(new Block(inputs, List.of(initial, wrongTape), List.of(value)),
+                List.of(0), List.of("wrong_dx"), fresh).isEmpty());
+        // A valid tape may publish under names also used inside the loop and the selected arm.
+        var shadowHistory = StructuredOps.kernel(List.of(), List.of("choices", "kept_rows"),
+                ignored -> List.of(Tensor.full(Shape.of(2), ScalarValue.bool(false)), Tensor.full(Shape.of(2), ScalarValue.bool(true))));
+        var recordedBody = loop.body();
+        var historyPorts = List.of(value, new Port("choices", loop.outputs().get(1).type()),
+                new Port("coarse_mask", type(DataType.BOOL, Shape.unranked())),
+                new Port("kept_rows", loop.outputs().get(2).type()));
+        var yesBody = recordedBranch.whenTrue();
+        var yesSteps = new java.util.ArrayList<>(yesBody.steps());
+        yesSteps.addFirst(shadowHistory);
+        var collidingBranch = new StructuredGraph.If(recordedBranch.condition(),
+                new Block(yesBody.inputs(), yesSteps, yesBody.outputs()), recordedBranch.whenFalse(), recordedBranch.outputs());
+        var recordedSteps = new java.util.ArrayList<>(recordedBody.steps());
+        recordedSteps.set(1, collidingBranch);
+        recordedSteps.addFirst(shadowHistory);
+        var maskAliases = new java.util.ArrayList<>(recordedBody.outputs());
+        maskAliases.add(maskAliases.getLast());
+        var withShadows = new StructuredGraph.Loop(loop.tripCount(), loop.condition(), loop.initial(),
+                new Block(recordedBody.inputs(), recordedSteps, maskAliases), historyPorts);
+        var gradient = StructuredAdjoints.jacobianFromLoopMasks(new Block(inputs, List.of(initial, withShadows), List.of(value)),
+                List.of(0), List.of("dx"), fresh).orElseThrow();
+        assertTrue(gradient.inputs().stream().noneMatch(port -> port.name().equals("coarse_mask")));
+        var steps = new java.util.ArrayList<StructuredGraph.Step>(List.of(initial, withShadows));
+        steps.addAll(gradient.steps());
+        var root = new Block(inputs, steps, List.of(value, gradient.outputs().getFirst()));
+        var artifact = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)),
+                StateSnapshot.of(schema, Map.of(stream.name(), HostValue.longs(Shape.of(2), 19, 0).toByteArray())));
+        for (String backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                 var session = Execution.on(runtime).load(artifact).compileInference()) {
+                // The nonempty cases have a bound of five but terminate after two steps.
+                for (long[] path : new long[][]{{0, 1, 0, 0}, {5, 0, 0, 6}, {5, 1, 2, 2}}) {
+                    var before = session.snapshot().data(stream.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
+                    var result = session.run(List.of(scalar(3), HostValue.longs(SCALAR, path[0]),
+                            HostValue.longs(SCALAR, 1), HostValue.copyOf(((ValueType.Tensor) useDropout.type()).descriptor(),
+                                    new byte[]{(byte) path[1]})));
+                    float forward = result.getFirst().toFloatArray()[0];
+                    float derivative = result.getLast().toFloatArray()[0];
+                    assertEquals((float) path[3], derivative, backend);
+                    assertEquals(3f * path[3], forward, backend);
+                    assertArrayEquals(new long[]{before[0], before[1] + path[2]},
+                            session.snapshot().data(stream.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED), backend);
+                }
+            }
+        }
+    }
+
     @Test void recordedMapJacobianUsesTheForwardDrawWithoutAdvancingSessionAgain() {
         var map = new ValueType.Associative(ValueType.KeyType.INT64, FLOAT);
         var point = new Port("point", map);
