@@ -19,7 +19,6 @@ import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -367,7 +366,6 @@ public final class TrainingBuilder {
                 if (objective == null || optimizer == null) {
                     throw new IllegalStateException("Model training requires objective and optimizer");
                 }
-                validateParameterGroups();
                 var training = new ModelPreparation.Objective(0, target, objective, metrics);
                 var validation = metrics.isEmpty() ? Optional.<ModelPreparation.Evaluation>empty()
                         : Optional.of(new ModelPreparation.Evaluation(0, target, training.metrics()));
@@ -431,25 +429,6 @@ public final class TrainingBuilder {
             if (names.isEmpty()) throw new IllegalArgumentException("Validation requires a captured evaluation program");
             for (String required : requirements.evaluationMetrics().orElseThrow()) {
                 if (!names.contains(required)) throw new IllegalArgumentException("Unknown evaluation metric: " + required);
-            }
-        }
-    }
-
-    private void validateParameterGroups() {
-        List<String> selected = parameters == null ? model.trainableParameters() : parameters;
-        var available = new HashSet<>(model.parameters());
-        var selectedPaths = new HashSet<String>();
-        for (String path : selected) {
-            if (!available.contains(path) || !selectedPaths.add(path)) {
-                throw new IllegalArgumentException("Unknown or duplicate parameter: " + path);
-            }
-        }
-        var assigned = new HashSet<String>();
-        for (ParameterGroup group : parameterGroups) {
-            for (String path : group.paths()) {
-                if (!selectedPaths.contains(path) || !assigned.add(path)) {
-                    throw new IllegalArgumentException("Unknown, unselected or multiply grouped parameter: " + path);
-                }
             }
         }
     }

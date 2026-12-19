@@ -1,15 +1,14 @@
 package io.github.pho001.synaptik.training;
 
-import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
+import io.github.pho001.synaptik.training.internal.ParameterSelection;
 import io.github.pho001.synaptik.training.optimizer.ParameterGroup;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -101,25 +100,7 @@ public record TrainingRequest(Tensor loss, List<Tensor> dataInputs, StateSchema 
                 throw new IllegalArgumentException("state input descriptor differs from schema: " + name);
             }
         }
-        if (parameters.isEmpty()) throw new IllegalArgumentException("parameters must not be empty");
-        var selected = new HashSet<String>();
-        for (String name : parameters) {
-            if (!selected.add(name)) throw new IllegalArgumentException("duplicate selected parameter: " + name);
-            var entry = schema.entry(name);
-            if (entry.role() != StateRole.PARAMETER || !entry.descriptor().dataType().isFloating()
-                    || !entry.descriptor().shape().isFullyStatic()) {
-                throw new IllegalArgumentException("selected parameter must be floating static PARAMETER state: " + name);
-            }
-        }
-        var grouped = new HashSet<String>();
-        for (ParameterGroup group : parameterGroups) {
-            for (String name : group.paths()) {
-                if (!selected.contains(name)) {
-                    throw new IllegalArgumentException("group path is not a selected parameter: " + name);
-                }
-                if (!grouped.add(name)) throw new IllegalArgumentException("overlapping parameter group: " + name);
-            }
-        }
+        var selected = ParameterSelection.validate(schema, parameters, parameterGroups);
         for (var update : updates.entrySet()) {
             String name = update.getKey();
             var entry = schema.entry(name);

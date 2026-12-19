@@ -61,19 +61,29 @@ class AccumulationBuilderTest {
         }
     }
 
-    @Test void invalidParameterGroupsRejectBeforeNativeWork() {
+    @Test void invalidSelectionsRejectBeforeObjectiveOrNativeWork() {
         var events = new ArrayList<TraceEvent>();
         var model = AccumulationSessionTest.groupedModel();
         try (var runtime = XlaBackend.open(TraceContext.of(events::add))) {
             var execution = Execution.on(runtime);
+            java.util.function.BiFunction<Tensor, Tensor, Tensor> loss = (prediction, target) -> fail("loss called");
+            var normalized = Model.builder().input(DataType.FLOAT64, 2, 1).batchNorm(1, .5, 1).build();
+            var buffer = normalized.schema().entries().stream().filter(entry -> entry.role() == StateRole.BUFFER)
+                    .findFirst().orElseThrow().name();
+            var weight = normalized.parameters().getFirst();
+            for (var paths : List.of(List.<String>of(), List.of("unknown"), List.of(weight, weight), List.of(buffer))) {
+                var invalid = execution.training(normalized).objective(normalized.outputDescriptor(), loss)
+                        .optimizer(new Sgd(.1)).parameters(paths);
+                assertThrows(IllegalArgumentException.class, invalid::compile);
+            }
             for (var groups : List.of(
                     List.of(new ParameterGroup(List.of("unknown"), new Sgd(.2))),
                     List.of(new ParameterGroup(List.of("a"), new Sgd(.2)), new ParameterGroup(List.of("a"), new Sgd(.3))))) {
-                var invalid = execution.training(model).objective(model.outputDescriptor(), (prediction, target) -> prediction)
+                var invalid = execution.training(model).objective(model.outputDescriptor(), loss)
                         .optimizer(new Sgd(.1)).parameterGroups(groups);
                 assertThrows(IllegalArgumentException.class, invalid::compile);
             }
-            var frozen = execution.training(model).objective(model.outputDescriptor(), (prediction, target) -> prediction)
+            var frozen = execution.training(model).objective(model.outputDescriptor(), loss)
                     .optimizer(new Sgd(.1)).parameters(List.of("b", "c"))
                     .parameterGroup(new ParameterGroup(List.of("a"), new Sgd(.2)));
             assertThrows(IllegalArgumentException.class, frozen::compile);

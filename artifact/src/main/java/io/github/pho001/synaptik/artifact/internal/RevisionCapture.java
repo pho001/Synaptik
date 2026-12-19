@@ -21,6 +21,7 @@ import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.training.LossScaling;
 import io.github.pho001.synaptik.training.TrainingRequest;
 import io.github.pho001.synaptik.training.TrainingStep;
+import io.github.pho001.synaptik.training.internal.ParameterSelection;
 import io.github.pho001.synaptik.training.optimizer.Optimizer;
 import io.github.pho001.synaptik.training.optimizer.ParameterGroup;
 import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
@@ -121,7 +122,7 @@ public final class RevisionCapture {
         Objects.requireNonNull(trace, "trace");
         requireOutput(model, training.output(), "loss");
         evaluation.ifPresent(spec -> requireOutput(model, spec.output(), "evaluation"));
-        if (parameters.isEmpty()) throw new IllegalArgumentException("Select at least one trainable parameter");
+        ParameterSelection.validate(model.schema(), parameters, groups);
 
         List<Tensor> data = model.inputDescriptors().stream().map(Tensor::input).toList();
         var forward = model.forward(data, ForwardMode.TRAINING);

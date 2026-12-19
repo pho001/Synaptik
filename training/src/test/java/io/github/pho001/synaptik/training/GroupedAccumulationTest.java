@@ -46,6 +46,16 @@ class GroupedAccumulationTest {
                 request.metrics(), request.learningRate(), overlapping, request.gradientAccumulation()));
     }
 
+    @Test void frozenStepRejectsOverlappingOverridesIndependentlyOfCapture() {
+        var step = TrainingStep.capture(pair(DataType.FLOAT64, DataType.FLOAT64), new Sgd(.1));
+        var groups = List.of(new ParameterGroup(List.of("a"), new Sgd(.1)),
+                new ParameterGroup(List.of("a", "b"), new Sgd(.2)));
+        var error = assertThrows(IllegalArgumentException.class, () -> new TrainingStep(
+                step.graph(), step.modelSchema(), step.optimizer(), step.parameters(), step.lossScaling(),
+                step.metrics(), step.learningRate(), groups, step.accumulationClear()));
+        assertTrue(error.getMessage().contains("overlapping parameter group: a"));
+    }
+
     @Test void allAlgorithmsShareExactlyOneDefaultClockAndAssignedWorkingTypes() {
         var request = pair(DataType.FLOAT16, DataType.FLOAT64).withGradientAccumulation().withParameterGroups(List.of(
                 new ParameterGroup(List.of("b"), new Adam(.125, .5, .75, 1e-8, .2))));

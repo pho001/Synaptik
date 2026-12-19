@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.training;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
-import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -18,6 +17,7 @@ import io.github.pho001.synaptik.trace.TracePayload;
 import io.github.pho001.synaptik.trace.TracePhase;
 import io.github.pho001.synaptik.trace.TraceSpan;
 import io.github.pho001.synaptik.training.internal.MetricAbi;
+import io.github.pho001.synaptik.training.internal.ParameterSelection;
 import io.github.pho001.synaptik.training.internal.StatePaths;
 import io.github.pho001.synaptik.training.optimizer.Optimizer;
 import io.github.pho001.synaptik.training.optimizer.ParameterGroup;
@@ -91,25 +91,7 @@ public record TrainingStep(StatefulGraph graph, StateSchema modelSchema, Optimiz
                 throw new IllegalArgumentException("state schema entry differs: " + entry.name());
             }
         }
-        if (parameters.isEmpty()) throw new IllegalArgumentException("training requires selected parameters");
-        var selected = new HashSet<String>();
-        for (String name : parameters) {
-            if (!selected.add(name)) throw new IllegalArgumentException("duplicate selected parameter: " + name);
-            var entry = modelSchema.entry(name);
-            if (entry.role() != StateRole.PARAMETER || !entry.descriptor().dataType().isFloating()
-                    || !entry.descriptor().shape().isFullyStatic()) {
-                throw new IllegalArgumentException("selected state must be floating static PARAMETER state: " + name);
-            }
-        }
-        if (!parameterGroups.isEmpty()) {
-            var grouped = new HashSet<String>();
-            for (ParameterGroup group : parameterGroups) {
-                for (String name : group.paths()) {
-                    if (!selected.contains(name)) throw new IllegalArgumentException("group path is not selected: " + name);
-                    if (!grouped.add(name)) throw new IllegalArgumentException("overlapping parameter group: " + name);
-                }
-            }
-        }
+        ParameterSelection.validate(modelSchema, parameters, parameterGroups);
 
         boolean scheduled = learningRate.isPresent();
         boolean accumulation = accumulationClear.isPresent();
