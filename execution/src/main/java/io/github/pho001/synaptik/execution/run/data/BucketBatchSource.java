@@ -4,8 +4,9 @@ import io.github.pho001.synaptik.data.sampling.Shuffles;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.execution.run.internal.BucketCursor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import java.io.*;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -18,7 +19,6 @@ import java.util.*;
  * @see io.github.pho001.synaptik.execution.run.TrainingRunner
  */
 public final class BucketBatchSource implements BatchSource {
-    private static final String KIND = "synaptik.buckets.v1.splitmix64.v1";
     private final List<BatchSource> children;
     private final List<List<TensorDescriptor>> signatures;
     private final List<BatchSourceState> admitted;
@@ -196,17 +196,8 @@ public final class BucketBatchSource implements BatchSource {
      */
     @Override public BatchSourceState snapshot() {
         ensureOpen();
-        try {
-            var bytes = new ByteArrayOutputStream();
-            var output = new DataOutputStream(bytes);
-            output.writeInt(1);
-            output.writeLong(seed);
-            output.writeBoolean(shuffle);
-            output.writeInt(children.size());
-            for (var state : childStates()) writeState(output, state);
-            output.flush();
-            return new BatchSourceState(KIND, identity, epoch, position, bytes.toByteArray());
-        } catch (IOException impossible) { throw new UncheckedIOException(impossible); }
+        var cursor = new BucketCursor(seed, shuffle, childStates());
+        return new BatchSourceState(BucketCursor.KIND, identity, epoch, position, cursor.encode());
     }
 
     /** {@inheritDoc} */
@@ -230,27 +221,21 @@ public final class BucketBatchSource implements BatchSource {
 
     private Candidate candidate(BatchSourceState state) {
         ensureOpen();
-        if (!KIND.equals(state.kind()) || !identity.equals(state.identity()) || state.position() > batches) {
+        if (!BucketCursor.KIND.equals(state.kind()) || !identity.equals(state.identity()) || state.position() > batches) {
             throw new IllegalArgumentException("Bucket identity or cursor differs");
         }
+        BucketCursor cursor;
         try {
-            var input = new DataInputStream(new ByteArrayInputStream(state.payload()));
-            if (input.readInt() != 1) throw new IllegalArgumentException("Unsupported bucket state version");
-            long savedSeed = input.readLong();
-            int flag = input.readUnsignedByte();
-            if (flag > 1 || input.readInt() != children.size()) throw new IllegalArgumentException("Invalid bucket state header");
-            int[] restoredSchedule = schedule(flag == 1, savedSeed, state.epoch());
-            long[] prefix = new long[children.size()];
-            for (int i = 0; i < state.position(); i++) prefix[restoredSchedule[i]]++;
-            var states = new ArrayList<BatchSourceState>(children.size());
-            for (int i = 0; i < children.size(); i++) {
-                var child = readState(input);
-                if (child.epoch() != state.epoch() || child.position() != prefix[i]) throw new IllegalArgumentException("Bucket child cursor differs from acknowledged prefix");
-                states.add(child);
-            }
-            if (input.available() != 0) throw new IllegalArgumentException("Trailing bucket state bytes");
-            return new Candidate(savedSeed, flag == 1, restoredSchedule, List.copyOf(states));
+            cursor = BucketCursor.decode(state.payload(), children.size());
         } catch (IOException failure) { throw new IllegalArgumentException("Invalid bucket state", failure); }
+        int[] restoredSchedule = schedule(cursor.shuffle(), cursor.seed(), state.epoch());
+        long[] prefix = new long[children.size()];
+        for (int i = 0; i < state.position(); i++) prefix[restoredSchedule[i]]++;
+        for (int i = 0; i < children.size(); i++) {
+            var child = cursor.children().get(i);
+            if (child.epoch() != state.epoch() || child.position() != prefix[i]) throw new IllegalArgumentException("Bucket child cursor differs from acknowledged prefix");
+        }
+        return new Candidate(cursor.seed(), cursor.shuffle(), restoredSchedule, cursor.children());
     }
 
     private void rollbackEpoch(List<BatchSourceState> before, int attempted, Throwable primary) {
@@ -325,20 +310,6 @@ public final class BucketBatchSource implements BatchSource {
     }
 
     private record Candidate(long seed, boolean shuffle, int[] schedule, List<BatchSourceState> states) {}
-
-    private static void writeState(DataOutputStream output, BatchSourceState state) throws IOException {
-        output.writeUTF(state.kind()); output.writeUTF(state.identity());
-        output.writeLong(state.epoch()); output.writeLong(state.position());
-        byte[] payload = state.payload(); output.writeInt(payload.length); output.write(payload);
-    }
-
-    private static BatchSourceState readState(DataInputStream input) throws IOException {
-        String kind = input.readUTF(), identity = input.readUTF();
-        long epoch = input.readLong(), position = input.readLong();
-        int size = input.readInt();
-        if (size < 0 || size > input.available()) throw new IOException("Invalid child payload size");
-        return new BatchSourceState(kind, identity, epoch, position, input.readNBytes(size));
-    }
 
     private static String identity(List<String> identities, List<List<TensorDescriptor>> signatures) {
         try {

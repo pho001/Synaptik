@@ -212,7 +212,10 @@ public final class RunFiles {
             rebased.put(EXPERIMENT_ROOT, moved.isAbsolute() ? moved.toString() : relativeText(moved));
         } else {
             for (var entry : values.entrySet()) {
-                if (!entry.getValue().startsWith(RELATIVE)) continue;
+                // Frozen recipe properties are relative to the pipeline file, not the run.
+                if (!entry.getValue().startsWith(RELATIVE)
+                        || entry.getKey().startsWith("training.property.")
+                        || entry.getKey().startsWith("validation.property.")) continue;
                 Path target = resolveRelative(source, entry.getValue());
                 Path moved = relativeOrAbsolute(destination, target);
                 if (rebased == null) rebased = new HashMap<>(values);

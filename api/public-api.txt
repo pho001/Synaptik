@@ -3764,6 +3764,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#loadMode
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#loadModel(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpointLimits):io.github.pho001.synaptik.execution.run.RunMigration.AdmittedRun public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#migrate(java.nio.file.Path,java.nio.file.Path):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#migrateModel(java.nio.file.Path,java.nio.file.Path):void public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#migratePipeline(java.nio.file.Path,java.nio.file.Path):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration.AdmittedRun#archive():io.github.pho001.synaptik.artifact.ArtifactMigration.Archive public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration.AdmittedRun#checkpoint():io.github.pho001.synaptik.execution.run.RunCheckpoint public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration.AdmittedRun#promoteDefinition():io.github.pho001.synaptik.execution.run.RunCheckpoint public throws java.io.IOException
@@ -4002,6 +4003,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.Pipelin
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#lastBatch():io.github.pho001.synaptik.data.sampling.LastBatch public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#load(java.nio.file.Path):io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#open():io.github.pho001.synaptik.execution.run.BatchSource public throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#openMigrated(io.github.pho001.synaptik.execution.run.BatchSourceState):io.github.pho001.synaptik.execution.run.BatchSource public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#previewSamples(int,int):java.util.List<java.lang.String> public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#restore(java.nio.file.Path,java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#sampleRows():java.util.List<io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.Sample> public

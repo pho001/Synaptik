@@ -153,19 +153,15 @@ class PromotedRunExecutionTest {
         assertEquals(target.getFileName(), Files.readSymbolicLink(best));
     }
 
-    @Test void neverReplacesAnExistingPipelineSample() throws IOException {
+    @Test void refusesAnArchivedV22PipelineRecipeThatDoesNotMatchItsProvider() throws IOException {
         var source = directory.resolve("run-with-pipeline-v22.synmodel");
-        // The V22 recipe references recipe/pipeline.json and its manifest.csv, not individual samples.
         try (var fixture = getClass().getResourceAsStream("/legacy/linear-accumulation-pipeline-v22.synmodel")) {
             Files.copy(fixture, source);
         }
-
-        var recipe = Files.createDirectory(directory.resolve("recipe"));
-        Files.writeString(recipe.resolve("manifest.csv"), "sample.txt\t1\n");
-        var sample = Files.writeString(recipe.resolve("sample.txt"), "keep this training sample");
-        var refusal = assertThrows(IOException.class, () -> RunMigration.migrateModel(source, sample));
-        assertTrue(refusal.getMessage().contains("changed on disk"), refusal::getMessage);
-        assertEquals("keep this training sample", Files.readString(sample));
+        var destination = directory.resolve("converted.synmodel");
+        var refusal = assertThrows(IOException.class, () -> RunMigration.migrateModel(source, destination));
+        assertTrue(refusal.getMessage().contains("cursor provider differs from saved pipeline"), refusal::getMessage);
+        assertFalse(Files.exists(destination));
     }
 
     private static RunCheckpoint resumeOneBatch(DeviceRuntime runtime, Path data, RunCheckpoint checkpoint) throws IOException {

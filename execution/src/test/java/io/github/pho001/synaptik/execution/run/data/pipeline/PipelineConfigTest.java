@@ -132,6 +132,110 @@ class PipelineConfigTest {
         }
     }
 
+    @Test void fixedWidthResumesAcrossEpochWithEquivalentParsedSettings() throws Exception {
+        assertEquivalentTextResume("text.length=4", "text.length = 004");
+    }
+
+    @Test void variableWidthResumesAcrossEpochWithEquivalentParsedSettings() throws Exception {
+        assertEquivalentTextResume("text.buckets=2,4", "text.buckets = 02, 004");
+    }
+
+    private void assertEquivalentTextResume(String geometry, String equivalentGeometry) throws Exception {
+        String content = textIdentityFixture(geometry);
+        Path original = write("original.properties", content);
+        Path opener = write("opener.properties", equivalentGeometry + "\n" + """
+                # Different spelling, order, and launch settings; same effective dataset.
+                prefetch = 3
+                shuffle = false
+                seed = -93
+                text.lengths = false
+                text.mask = false
+                text.tokenizer = whitespace
+                text.truncate = REJECT
+                text.padding = RIGHT
+                text.vocabulary = vocabulary.txt
+                target.shape =
+                target.dtype = INT64
+                batch.last = REQUIRE_FULL
+                batch.size = 01
+                manifest = rows.tsv
+                reader = text
+                """);
+        try (BatchSource source = PipelineConfig.load(original).open();
+                BatchSource resumed = PipelineConfig.load(opener).open()) {
+            assertNotNull(source.peek());
+            source.advance();
+            var committed = source.snapshot();
+            assertEquals(0, committed.epoch());
+            assertEquals(1, committed.position());
+            resumed.restore(committed);
+
+            for (int epoch = 0; epoch < 2; epoch++) {
+                for (int step = epoch == 0 ? 1 : 0; step < 4; step++) {
+                    var cursor = resumed.snapshot();
+                    assertEquals(epoch, cursor.epoch());
+                    assertEquals(step, cursor.position());
+                    var expected = source.peek();
+                    var actual = resumed.peek();
+                    assertNotNull(expected);
+                    assertNotNull(actual);
+                    same(expected, actual);
+                    source.advance();
+                    resumed.advance();
+                }
+                assertNull(source.peek());
+                assertNull(resumed.peek());
+                assertEquals(source.snapshot().position(), resumed.snapshot().position());
+                if (epoch == 0) {
+                    source.nextEpoch();
+                    resumed.nextEpoch();
+                }
+            }
+        }
+    }
+
+    @Test void textIdentityRejectsChangedPortsSampleOrderGeometryTailPolicyAndMode() throws Exception {
+        String content = textIdentityFixture("text.length=4");
+        Path original = write("original.properties", content);
+        try (BatchSource source = PipelineConfig.load(original).open()) {
+            assertNotNull(source.peek());
+            source.advance();
+            var committed = source.snapshot();
+            for (String changed : List.of(
+                    content + "text.mask=true\n",
+                    content.replace("batch.size=1", "batch.size=2"),
+                    content.replace("batch.last=REQUIRE_FULL", "batch.last=DROP"),
+                    content.replace("text.length=4", "text.buckets=4"))) {
+                try (BatchSource incompatible = PipelineConfig.load(write("changed.properties", changed)).open()) {
+                    assertNotEquals(committed.identity(), incompatible.snapshot().identity(), changed);
+                    assertThrows(IllegalArgumentException.class, () -> incompatible.restore(committed), changed);
+                }
+            }
+
+            write("rows.tsv", "b.txt\t2\na.txt\t1\nc.txt\t3\nd.txt\t4\n");
+            try (BatchSource reordered = PipelineConfig.load(original).open()) {
+                assertThrows(IllegalArgumentException.class, () -> reordered.restore(committed));
+            }
+        }
+    }
+
+    private String textIdentityFixture(String geometry) throws IOException {
+        write("vocabulary.txt", "a\nb\nc\nd\n");
+        write("a.txt", "a");
+        write("b.txt", "a b c");
+        write("c.txt", "c b");
+        write("d.txt", "d c b a");
+        write("rows.tsv", "a.txt\t1\nb.txt\t2\nc.txt\t3\nd.txt\t4\n");
+        return common("text") + geometry + "\n" + """
+                text.vocabulary=vocabulary.txt
+                text.padding=RIGHT
+                text.truncate=REJECT
+                seed=12
+                shuffle=true
+                prefetch=1
+                """;
+    }
+
     @Test void bucketFamilyKeepsAllCursorsAndRejectsChangedLabelsVocabularyAndTransforms() throws Exception {
         write("vocabulary.txt", "a\nb\nc\nd\n");
         write("a.txt", "a"); write("b.txt", "a b c"); write("c.txt", "c b"); write("d.txt", "d c b a");

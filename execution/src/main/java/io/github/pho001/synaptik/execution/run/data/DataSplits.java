@@ -5,20 +5,16 @@ import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import java.io.DataOutputStream;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.lang.foreign.MemorySegment;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.DigestOutputStream;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -218,7 +214,7 @@ public final class DataSplits {
             verifyBatchCoverage(pipeline, inspection, selected);
             var reviewed = new ReviewedPipeline(pipeline.configuration(), pipeline.sampleRows(), inspection);
             return new Plan(request, samples, pipeline.batchSize(), valid, List.of(), inspection.descriptors(),
-                    pipelineIdentity(reviewed), inspection.sourceBytes(), selected, reviewed);
+                    inspection.contentIdentity(), inspection.sourceBytes(), selected, reviewed);
         }
 
         int samples, batchSize;
@@ -289,35 +285,6 @@ public final class DataSplits {
                 }
             }
         }
-    }
-
-    private static String pipelineIdentity(ReviewedPipeline pipeline) throws IOException {
-        var digest = BatchFiles.sha256();
-        try (var output = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
-            writeIdentityText(output, "synaptik.split-pipeline.v1");
-            var properties = new TreeMap<>(pipeline.properties());
-            output.writeInt(properties.size());
-            for (var property : properties.entrySet()) {
-                writeIdentityText(output, property.getKey());
-                writeIdentityText(output, property.getValue());
-            }
-            writeIdentityText(output, pipeline.inspection().vocabularyIdentity());
-            writeIdentityText(output, pipeline.inspection().contentIdentity());
-            output.writeInt(pipeline.rows().size());
-            for (int i = 0; i < pipeline.rows().size(); i++) {
-                var sample = pipeline.rows().get(i);
-                writeIdentityText(output, sample.path().toString());
-                writeIdentityText(output, sample.targetValues());
-                output.writeInt(pipeline.inspection().width(i));
-            }
-        }
-        return HexFormat.of().formatHex(digest.digest());
-    }
-
-    private static void writeIdentityText(DataOutputStream output, String text) throws IOException {
-        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        output.writeInt(bytes.length);
-        output.write(bytes);
     }
 
     /**
@@ -450,8 +417,7 @@ public final class DataSplits {
         if (plan.pipeline != null) {
             var pipeline = PipelineConfig.load(plan.request().source());
             var inspection = pipeline.inspectForSplit(cancelled);
-            if (pipelineIdentity(new ReviewedPipeline(pipeline.configuration(), pipeline.sampleRows(), inspection))
-                    .equals(plan.identity())) return;
+            if (inspection.contentIdentity().equals(plan.identity())) return;
         } else {
             try (var source = BatchFiles.open(plan.request().source())) {
                 if (source.snapshot().identity().equals(plan.identity())) return;

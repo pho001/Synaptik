@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.data;
+package io.github.pho001.synaptik.data.internal;
 
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -11,10 +11,10 @@ import java.util.HexFormat;
 import java.util.Objects;
 
 /** Versioned, unambiguous identity encoding; never retains dataset payloads. */
-final class DatasetIdentities {
+public final class DatasetIdentities {
     private DatasetIdentities() {}
 
-    static String requireId(String id, String name) {
+    public static String requireId(String id, String name) {
         Objects.requireNonNull(id, name);
         if (id.isBlank()) throw new IllegalArgumentException(name + " must not be blank");
         if (!StandardCharsets.UTF_8.newEncoder().canEncode(id))
@@ -30,13 +30,13 @@ final class DatasetIdentities {
         }
     }
 
-    static void text(DataOutputStream output, String text) throws IOException {
+    public static void text(DataOutputStream output, String text) throws IOException {
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         output.writeInt(bytes.length);
         output.write(bytes);
     }
 
-    static String hash(String version, Encoding encoding) {
+    public static String hash(String version, Encoding encoding) {
         var digest = sha256();
         try (var output = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
             text(output, version);
@@ -48,7 +48,7 @@ final class DatasetIdentities {
     }
 
     @FunctionalInterface
-    interface Encoding {
+    public interface Encoding {
         void write(DataOutputStream output) throws IOException;
     }
 }

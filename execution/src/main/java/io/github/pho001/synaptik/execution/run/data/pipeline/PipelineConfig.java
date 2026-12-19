@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.execution.run.data.pipeline;
 
 import io.github.pho001.synaptik.data.Dataset;
-import io.github.pho001.synaptik.data.Datasets;
+import io.github.pho001.synaptik.data.internal.FileSamples;
 import io.github.pho001.synaptik.data.image.ImageData;
 import io.github.pho001.synaptik.data.image.ImageReadLimits;
 import io.github.pho001.synaptik.data.image.ImageReaders;
@@ -13,14 +13,18 @@ import io.github.pho001.synaptik.data.text.TextReaders;
 import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSource;
+import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
+import io.github.pho001.synaptik.execution.run.internal.BucketCursor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.CastValueConversions;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.StringReader;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -29,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.DigestException;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -169,7 +174,7 @@ public final class PipelineConfig {
                     other.sampleHashes, otherStart, otherStart + SHA256_BYTES);
         }
 
-        /** {@return the hexadecimal SHA-256 of the raw sample hashes in manifest order} */
+        /** {@return the versioned identity of the evaluated pipeline and ordered sample contents} */
         public String contentIdentity() { return contentIdentity; }
     }
 
@@ -188,6 +193,11 @@ public final class PipelineConfig {
     private final String vocabularyIdentity;
     private final int vocabularySize;
     private final String semanticIdentity;
+    private final boolean bucketed;
+    private final boolean textMask;
+    private final boolean textLengths;
+    private final boolean leftPadding;
+    private final String truncation;
     private final boolean resize;
     private final int imageWidth;
     private final int imageHeight;
@@ -283,8 +293,6 @@ public final class PipelineConfig {
             lengths = p.containsKey("text.length") ? new int[] {integer(p, "text.length", 1, 1_000_000)} : widths(required(p, "text.buckets"));
             choice(p, "text.padding", "LEFT", "RIGHT");
             choice(p, "text.truncate", "REJECT", "LEFT", "RIGHT");
-            bool(p, "text.mask", false);
-            bool(p, "text.lengths", false);
             Path vocab = resolve(base, required(p, "text.vocabulary"));
             protectedPaths.add(vocab);
             vocabulary = readBounded(vocab, 16 * MIB);
@@ -293,6 +301,11 @@ public final class PipelineConfig {
         input = numeric;
         widths = lengths;
         tokenizer = tokens;
+        bucketed = p.containsKey("text.buckets");
+        textMask = bool(p, "text.mask", false);
+        textLengths = bool(p, "text.lengths", false);
+        leftPadding = "LEFT".equals(p.getProperty("text.padding"));
+        truncation = p.getProperty("text.truncate");
         resize = doResize;
         imageWidth = width;
         imageHeight = height;
@@ -308,16 +321,77 @@ public final class PipelineConfig {
         MessageDigest digest = sha256();
         vocabularyIdentity = tokenizer == null ? "" : HexFormat.of().formatHex(digest.digest(vocabulary));
         vocabularySize = vocabulary.length;
-        update(digest, "synaptik.properties-pipeline.v1");
-        for (String key : new TreeSet<>(p.stringPropertyNames())) {
-            if (Set.of("manifest", "text.vocabulary", "seed", "shuffle", "prefetch").contains(key)) continue;
-            update(digest, key);
-            update(digest, p.getProperty(key).trim());
+        semanticIdentity = canonicalIdentity(digest);
+    }
+
+    private String canonicalIdentity(MessageDigest digest) throws IOException {
+        try (var output = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest))) {
+            output.writeUTF("synaptik.properties-pipeline.v2");
+            output.writeUTF(reader);
+            output.writeInt(batchSize);
+            output.writeUTF(lastBatch.name());
+            writeDescriptor(output, target);
+            if (tokenizer != null) {
+                output.writeBoolean(bucketed);
+                output.writeInt(widths.length);
+                for (int width : widths) output.writeInt(width);
+                output.writeBoolean(leftPadding);
+                output.writeUTF(truncation);
+                output.writeBoolean(textMask);
+                output.writeBoolean(textLengths);
+                output.writeInt(tokenizer.ordinaryTokens().size());
+                for (String token : tokenizer.ordinaryTokens()) update(digest, token);
+            } else {
+                writeDescriptor(output, input);
+                if (reader.equals("image")) {
+                    output.writeBoolean(resize);
+                    output.writeBoolean(chw);
+                    output.writeDouble(scale);
+                    output.writeDouble(offset);
+                    output.writeDouble(flip == 0 ? 0 : flip);
+                }
+            }
+            output.writeInt(targets.size());
+            int laneBytes = target.dataType().bitWidth() / Byte.SIZE;
+            boolean canonicalOrder = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN || laneBytes == 1;
+            for (HostValue label : targets) {
+                var bytes = label.data().asByteBuffer();
+                if (canonicalOrder) digest.update(bytes);
+                else for (int i = 0; i < bytes.limit(); i += laneBytes) {
+                    for (int j = laneBytes - 1; j >= 0; j--) digest.update(bytes.get(i + j));
+                }
+            }
         }
-        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(vocabulary.length).array());
-        digest.update(vocabulary);
-        for (HostValue label : targets) digest.update(label.toByteArray());
-        semanticIdentity = HexFormat.of().formatHex(digest.digest());
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static void writeDescriptor(DataOutputStream output, TensorDescriptor descriptor) throws IOException {
+        output.writeUTF(descriptor.dataType().name());
+        long[] shape = descriptor.shape().toLongArray();
+        output.writeInt(shape.length);
+        for (long size : shape) output.writeLong(size);
+    }
+
+    // Only the explicit offline converter computes the pre-v2 recipe identity.
+    private String historicalIdentity() throws IOException {
+        var digest = sha256();
+        update(digest, "synaptik.properties-pipeline.v1");
+        var omitted = Set.of("manifest", "text.vocabulary", "seed", "shuffle", "prefetch");
+        for (String key : new TreeSet<>(properties.stringPropertyNames())) {
+            if (omitted.contains(key)) continue;
+            update(digest, key);
+            update(digest, properties.getProperty(key));
+        }
+        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(vocabularySize).array());
+        if (tokenizer != null) {
+            var vocabulary = readBounded(resolve(configurationPath.getParent(), properties.getProperty("text.vocabulary")), 16 * MIB);
+            if (!vocabularyIdentity.equals(HexFormat.of().formatHex(sha256().digest(vocabulary)))) {
+                throw new IOException("Vocabulary changed after parsing the saved pipeline");
+            }
+            digest.update(vocabulary);
+        }
+        for (HostValue label : targets) digest.update(label.data().asByteBuffer());
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     /**
@@ -331,18 +405,21 @@ public final class PipelineConfig {
      */
     public static PipelineConfig load(Path path) throws IOException {
         Path file = path.toAbsolutePath().normalize();
+        try { return new PipelineConfig(file, readProperties(file)); }
+        catch (IllegalArgumentException | ArithmeticException failure) {
+            throw new IOException("Invalid pipeline " + file + ": " + failure.getMessage(), failure);
+        }
+    }
+
+    private static Properties readProperties(Path file) throws IOException {
         Properties properties = new Properties() {
             @Override public synchronized Object put(Object key, Object value) {
                 if (containsKey(key)) throw invalid("Duplicate property: " + key);
                 return super.put(key, value);
             }
         };
-        try {
-            properties.load(new StringReader(utf8(readBounded(file, MIB))));
-            return new PipelineConfig(file, properties);
-        } catch (IllegalArgumentException | ArithmeticException failure) {
-            throw new IOException("Invalid pipeline " + file + ": " + failure.getMessage(), failure);
-        }
+        properties.load(new StringReader(utf8(readBounded(file, MIB))));
+        return properties;
     }
 
     /**
@@ -492,7 +569,6 @@ public final class PipelineConfig {
     public SplitInspection inspectForSplit(BooleanSupplier cancelled) throws IOException {
         checkSplitCancelled(cancelled);
         boolean text = tokenizer != null;
-        boolean bucketed = text && properties.containsKey("text.buckets");
         int[] bucketWidths = bucketed ? new int[samples.size()] : null;
         int representativeWidth = text ? widths[0] : 0;
         var sampleSizes = new int[samples.size()];
@@ -538,6 +614,9 @@ public final class PipelineConfig {
             }
         }
         checkSplitCancelled(cancelled);
+        update(digest, "synaptik.split-pipeline.v2");
+        update(digest, semanticIdentity);
+        update(digest, vocabularyIdentity);
         return new SplitInspection(sourceBytes, sampleSizes, sampleHashes, bucketWidths, representativeWidth,
                 vocabularyIdentity, vocabularySize,
                 BatchSources.batchDescriptors(descriptors(representativeWidth), batchSize),
@@ -590,24 +669,99 @@ public final class PipelineConfig {
      * @throws java.io.IOException if source hashing, metadata scanning or source construction fails
      */
     public BatchSource open() throws IOException {
-        if (reader.equals("numeric")) {
-            var files = Datasets.files(samples, semanticIdentity, stream -> numbers(readText(stream), input, false));
-            return lazy(files.map(semanticIdentity, (value, ctx) -> List.of(value, targets.get(ctx.index()))), 0, seed);
+        var samples = FileSamples.capture(this.samples);
+        if (!bucketed) return openFixed(samples, semanticIdentity);
+        var files = samples.dataset(semanticIdentity, PipelineConfig::readText);
+        return openBuckets(files, semanticIdentity, buckets(files));
+    }
+
+    /**
+     * Explicitly opens a current source at a verified saved cursor, including cursors saved
+     * before the canonical identity. Both identities refer to the same parsed recipe and file snapshot.
+     * @param cursor saved cursor, including its original seed, shuffle order and acknowledged position
+     * @return an owned source restored to the acknowledged position using the current identity
+     * @throws IOException if the properties, source identity or exact continuation cannot be proved
+     */
+    public BatchSource openMigrated(BatchSourceState cursor) throws IOException {
+        try {
+            return restoreMigrated(cursor);
+        } catch (IllegalArgumentException | ArithmeticException failure) {
+            throw new IOException("Cannot prove exact continuation of pipeline " + configurationPath + ": " + failure.getMessage(), failure);
         }
-        if (reader.equals("image")) {
-            var files = Datasets.files(samples, semanticIdentity, ImageReaders::read);
-            return lazy(files.map(semanticIdentity, (value, ctx) -> List.of(image(value, ctx.random(0).nextDouble() < flip), targets.get(ctx.index()))), 0, seed);
+    }
+
+    private BatchSource restoreMigrated(BatchSourceState cursor) throws IOException {
+        var files = FileSamples.capture(samples);
+        List<LengthBucket> plans = List.of();
+        BatchSource current;
+        if (bucketed) {
+            var text = files.dataset(semanticIdentity, PipelineConfig::readText);
+            plans = buckets(text);
+            current = openBuckets(text, semanticIdentity, plans);
+        } else {
+            current = openFixed(files, semanticIdentity);
         }
-        var files = Datasets.files(samples, semanticIdentity, PipelineConfig::readText);
-        if (!properties.containsKey("text.buckets")) return lazy(text(files, widths[0]), widths[0], seed);
+        try {
+            var pristine = current.snapshot();
+            if (!matches(cursor, pristine)) {
+                String historicalIdentity = historicalIdentity();
+                try (var historical = bucketed
+                        ? openBuckets(files.dataset(historicalIdentity, PipelineConfig::readText), historicalIdentity, plans)
+                        : openFixed(files, historicalIdentity)) {
+                    historical.validateRestore(cursor);
+                }
+                cursor = bucketed ? reidentifyBuckets(cursor, pristine, plans.size()) : reidentify(cursor, pristine);
+            }
+            current.restore(cursor);
+            return current;
+        } catch (IOException | RuntimeException | Error failure) {
+            try { current.close(); } catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
+            throw failure;
+        }
+    }
+
+    private static BatchSourceState reidentifyBuckets(BatchSourceState cursor, BatchSourceState pristine, int count) throws IOException {
+        var saved = BucketCursor.decode(cursor.payload(), count);
+        var target = BucketCursor.decode(pristine.payload(), count);
+        var children = new ArrayList<BatchSourceState>(count);
+        for (int i = 0; i < count; i++) {
+            children.add(reidentify(saved.children().get(i), target.children().get(i)));
+        }
+        return new BatchSourceState(pristine.kind(), pristine.identity(), cursor.epoch(), cursor.position(),
+                new BucketCursor(saved.seed(), saved.shuffle(), children).encode());
+    }
+
+    private static boolean matches(BatchSourceState state, BatchSourceState reference) {
+        return state.kind().equals(reference.kind()) && state.identity().equals(reference.identity());
+    }
+
+    private static BatchSourceState reidentify(BatchSourceState old, BatchSourceState current) {
+        return new BatchSourceState(current.kind(), current.identity(), old.epoch(), old.position(), old.payload());
+    }
+
+    private BatchSource openFixed(FileSamples manifest, String identity) throws IOException {
+        return switch (reader) {
+            case "numeric" -> lazy(manifest.dataset(identity, stream -> numbers(readText(stream), input, false))
+                    .map(identity, (value, ctx) -> List.of(value, targets.get(ctx.index()))), 0, seed);
+            case "image" -> lazy(manifest.dataset(identity, ImageReaders::read)
+                    .map(identity, (value, ctx) -> List.of(image(value, ctx.random(0).nextDouble() < flip), targets.get(ctx.index()))), 0, seed);
+            case "text" -> lazy(text(manifest.dataset(identity, PipelineConfig::readText), identity, widths[0]), widths[0], seed);
+            default -> throw new AssertionError(reader);
+        };
+    }
+
+    private List<LengthBucket> buckets(Dataset<String> files) throws IOException {
         int[] lengths = new int[files.size()];
         for (int i = 0; i < lengths.length; i++) lengths[i] = bucketLength(WhitespaceTokenizer.tokenCount(files.get(i)), i);
-        var plans = LengthBuckets.partition(lengths, widths);
+        return LengthBuckets.partition(lengths, widths);
+    }
+
+    private BatchSource openBuckets(Dataset<String> files, String identity, List<LengthBucket> plans) throws IOException {
         var children = new ArrayList<BatchSource>();
         try {
             for (var plan : plans) {
                 // Map before selecting: labels and augmentation coordinates retain original indices.
-                children.add(lazy(text(files, plan.length()).select(plan.indices()), plan.length(), seed ^ (0x9e3779b97f4a7c15L * plan.length())));
+                children.add(lazy(text(files, identity, plan.length()).select(plan.indices()), plan.length(), seed ^ (0x9e3779b97f4a7c15L * plan.length())));
             }
             var builder = BatchSources.bucketed(children).seed(seed);
             return (shuffle ? builder.shuffle(seed) : builder.ordered()).build();
@@ -622,7 +776,7 @@ public final class PipelineConfig {
     private int bucketLength(int length, int index) {
         int max = widths[widths.length - 1];
         if (length <= max) return length;
-        if (properties.getProperty("text.truncate").equals("REJECT")) throw invalid("Text sample exceeds largest bucket: " + index);
+        if (truncation.equals("REJECT")) throw invalid("Text sample exceeds largest bucket: " + index);
         return max;
     }
 
@@ -636,38 +790,36 @@ public final class PipelineConfig {
         var result = new ArrayList<TensorDescriptor>();
         if (reader.equals("text")) {
             result.add(new TensorDescriptor(DataType.INT64, Shape.of(width)));
-            if (bool(properties, "text.mask", false)) result.add(new TensorDescriptor(DataType.BOOL, Shape.of(width)));
-            if (bool(properties, "text.lengths", false)) result.add(new TensorDescriptor(DataType.INT64, Shape.scalar()));
+            if (textMask) result.add(new TensorDescriptor(DataType.BOOL, Shape.of(width)));
+            if (textLengths) result.add(new TensorDescriptor(DataType.INT64, Shape.scalar()));
         } else result.add(input);
         result.add(target);
         return List.copyOf(result);
     }
 
     private void validateFixedTextLength(int length, int width, int index) throws IOException {
-        if (length > width && properties.getProperty("text.truncate").equals("REJECT")) {
+        if (length > width && truncation.equals("REJECT")) {
             throw new IOException("Text sample exceeds text.length: " + index);
         }
     }
 
-    private Dataset<List<HostValue>> text(Dataset<String> files, int width) {
-        return files.map(semanticIdentity + ":width=" + width, (sample, ctx) -> {
+    private Dataset<List<HostValue>> text(Dataset<String> files, String identity, int width) {
+        return files.map(identity + ":width=" + width, (sample, ctx) -> {
             long[] ids = tokenizer.encode(sample);
-            boolean leftPad = properties.getProperty("text.padding").equals("LEFT");
-            String truncate = properties.getProperty("text.truncate");
             validateFixedTextLength(ids.length, width, ctx.index());
             int count = Math.min(ids.length, width);
             long[] padded = new long[width];
-            int start = leftPad ? width - count : 0;
-            int source = ids.length > width && truncate.equals("LEFT") ? ids.length - count : 0;
+            int start = leftPadding ? width - count : 0;
+            int source = ids.length > width && truncation.equals("LEFT") ? ids.length - count : 0;
             System.arraycopy(ids, source, padded, start, count);
             var values = new ArrayList<HostValue>();
             values.add(HostValue.longs(Shape.of(width), padded));
-            if (bool(properties, "text.mask", false)) {
+            if (textMask) {
                 byte[] mask = new byte[width];
                 Arrays.fill(mask, start, start + count, (byte) 1);
                 values.add(HostValue.copyOf(new TensorDescriptor(DataType.BOOL, Shape.of(width)), mask));
             }
-            if (bool(properties, "text.lengths", false)) values.add(HostValue.longs(Shape.scalar(), count));
+            if (textLengths) values.add(HostValue.longs(Shape.scalar(), count));
             values.add(targets.get(ctx.index()));
             return List.copyOf(values);
         });

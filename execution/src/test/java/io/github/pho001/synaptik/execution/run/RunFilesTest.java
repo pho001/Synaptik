@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.artifact.RunSection;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
+import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.state.StateEntry;
@@ -1260,7 +1261,7 @@ class RunFilesTest {
         recipe.put("studio.configuration", "1");
         recipe.put("studio.experiment.root", "..");
         recipe.put("training.data", "@/fixtures/training.synrun"); // Dataset paths are opaque even with this suffix.
-        recipe.put("validation.pipeline", "@/fixtures/validation.properties");
+        recipe.put("validation.data", "@/fixtures/validation.synrun");
         recipe.put("policy.best-checkpoint", "@/outputs/best.SYNRUN");
         recipe.put("output.checkpoint", "@/outputs/latest.synrun");
         recipe.put("optimization.version", "2");
@@ -1277,7 +1278,7 @@ class RunFilesTest {
         assertEquals(root.resolve("outputs/best.synmodel"), RunFiles.resolvePath(values, "policy.best-checkpoint", converted));
         assertEquals(root.resolve("outputs/latest.synmodel"), RunFiles.resolvePath(values, "output.checkpoint", converted));
         assertEquals(root.resolve("fixtures/training.synrun"), RunFiles.resolvePath(values, "training.data", converted));
-        assertEquals(root.resolve("fixtures/validation.properties"), RunFiles.resolvePath(values, "validation.pipeline", converted));
+        assertEquals(root.resolve("fixtures/validation.synrun"), RunFiles.resolvePath(values, "validation.data", converted));
         assertEquals(original.source(), migrated.source());
         assertEquals(original.validationSource(), migrated.validationSource());
         assertEquals(original.progress(), migrated.progress());
@@ -1362,6 +1363,63 @@ class RunFilesTest {
         assertTrue(failure.getMessage().contains("conversion destination"), failure::getMessage);
         assertTrue(failure.getMessage().contains("policy.best-checkpoint"), failure::getMessage);
         assertEquals("keep original model", Files.readString(model));
+    }
+
+    @Test void refusesRetargetingALegacyBestCheckpointToAPipelineSample() throws Exception {
+        Path base = directory.resolve("base-v7.synrun");
+        try (var input = getClass().getResourceAsStream("/legacy/run-v7.synrun")) {
+            Files.copy(input, base);
+        }
+        var original = RunMigration.load(base).checkpoint();
+        Path sample = directory.resolve("best.synmodel");
+        Files.writeString(sample, "1");
+        var rows = new StringBuilder("best.synmodel\t1\n");
+        for (int i = 2; i <= 6; i++) {
+            var name = "sample-" + i + ".txt";
+            Files.writeString(directory.resolve(name), Integer.toString(i));
+            rows.append(name).append('\t').append(i).append('\n');
+        }
+        Files.writeString(directory.resolve("manifest.tsv"), rows);
+        var config = PipelineConfig.load(Files.writeString(directory.resolve("train.properties"), """
+                reader=numeric
+                manifest=manifest.tsv
+                numeric.dtype=FLOAT64
+                numeric.shape=1
+                target.dtype=FLOAT64
+                target.shape=1
+                batch.size=2
+                batch.last=REQUIRE_FULL
+                """));
+        var recipe = new LinkedHashMap<String, String>();
+        recipe.put("training.pipeline", "@/train.properties");
+        recipe.put("policy.best-checkpoint", "@/best.synrun");
+        config.configuration().forEach((key, value) -> recipe.put("training.property." + key, value));
+        Path history = directory.resolve("history.synrun");
+        Path converted = directory.resolve("converted.synmodel");
+        try (var train = config.open()) {
+            while (true) {
+                while (train.peek() != null) train.advance();
+                if (train.snapshot().epoch() == original.source().epoch()) break;
+                train.nextEpoch();
+            }
+            var checkpoint = new RunCheckpoint(original.model(), original.options(), train.snapshot(),
+                    original.progress(), original.metrics(), original.validationSource(), recipe, original.directory());
+            writeLegacyVariant(7, base, history, checkpoint);
+            var failure = assertThrows(IOException.class, () -> RunMigration.migrate(history, converted));
+            assertTrue(failure.getMessage().contains("policy.best-checkpoint"), failure::getMessage);
+            assertTrue(failure.getMessage().contains("pipeline input"), failure::getMessage);
+            assertEquals("1", Files.readString(sample));
+            assertFalse(Files.exists(converted));
+
+            var safeRecipe = new LinkedHashMap<>(recipe);
+            safeRecipe.put("policy.best-checkpoint", "@/safe.synrun");
+            writeLegacyVariant(7, base, history, checkpoint.withConfiguration(safeRecipe));
+            RunMigration.migrate(history, converted);
+            var migrated = RunFiles.load(converted);
+            assertEquals(directory.toRealPath().resolve("safe.synmodel"),
+                    migrated.options().monitor().orElseThrow().bestCheckpoint().orElseThrow());
+            assertEquals(train.snapshot(), migrated.source());
+        }
     }
 
     private static void writeLegacyVariant(int version, Path base, Path target, RunCheckpoint checkpoint) throws Exception {

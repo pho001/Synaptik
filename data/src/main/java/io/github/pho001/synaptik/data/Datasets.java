@@ -3,6 +3,7 @@ package io.github.pho001.synaptik.data;
 import io.github.pho001.synaptik.data.image.ImageData;
 import io.github.pho001.synaptik.data.image.ImageReadLimits;
 import io.github.pho001.synaptik.data.image.ImageReaders;
+import io.github.pho001.synaptik.data.internal.DatasetIdentities;
 import io.github.pho001.synaptik.data.text.TextReadLimits;
 import io.github.pho001.synaptik.data.text.TextReaders;
 import java.io.IOException;

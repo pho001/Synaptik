@@ -100,6 +100,47 @@ class DataSplitsTest {
         assertUnpublished(plan);
     }
 
+    @Test void splitReviewAcceptsEquivalentSettingsButRejectsDifferentBatchGeometry() throws Exception {
+        Path source = pipeline();
+        var request = new DataSplits.Request(source, true, directory.resolve("normalized-split"), .4, 41,
+                DataSplits.Order.ORDERED, List.of());
+        var plan = DataSplits.plan(request);
+        String equivalent = Files.readString(source).replace("batch.size=1", "batch.size=01")
+                .replace("target.shape=1", "target.shape=01").replace("seed=17", "seed=29\nprefetch=2");
+        Files.writeString(source, equivalent.replace("batch.size=01", "batch.size=2"));
+        assertThrows(IOException.class, () -> DataSplits.create(plan, () -> false, ignored -> {}));
+        assertUnpublished(plan);
+
+        Files.writeString(source, equivalent);
+        assertEquals(plan.identity(), DataSplits.plan(request).identity());
+        var result = DataSplits.create(plan, () -> false, ignored -> {});
+        try (var training = PipelineConfig.load(result.training()).open();
+             var validation = PipelineConfig.load(result.validation()).open()) {
+            assertEquals(6, training.examplesPerEpoch());
+            assertEquals(4, validation.examplesPerEpoch());
+            assertArrayEquals(new long[]{6}, validation.peek().inputs().getFirst().toLongArray());
+        }
+    }
+
+    @Test void physicalSplitIdentityDistinguishesVocabularyBytesWithTheSameTokenIds() throws Exception {
+        Path source = bucketedText("REQUIRE_FULL", 1, 2, 1, 2, 1, 2, 1, 2);
+        var request = new DataSplits.Request(source, true, directory.resolve("vocabulary-newlines"), .5, 0,
+                DataSplits.Order.ORDERED, List.of());
+        var review = DataSplits.plan(request);
+        var vocabulary = directory.resolve("vocabulary.txt");
+        try (var before = PipelineConfig.load(source).open()) {
+            Files.writeString(vocabulary, Files.readString(vocabulary).replace("\n", "\r\n"));
+            try (var after = PipelineConfig.load(source).open()) {
+                after.restore(before.snapshot());
+            }
+        }
+        var updated = DataSplits.plan(request);
+        assertNotEquals(review.identity(), updated.identity());
+        assertThrows(IOException.class, () -> DataSplits.create(review, () -> false, ignored -> {}));
+        assertUnpublished(review);
+        assertEquals(4, DataSplits.create(updated, () -> false, ignored -> {}).validationSamples());
+    }
+
     @Test void pipelineCopiesRawSamplesAndCanBeReopenedWithoutTheOriginalCorpus() throws Exception {
         Path source = pipeline();
         var result = DataSplits.create(DataSplits.plan(request(source, true, "pipeline-split", .4, List.of())), () -> false, ignored -> {});
