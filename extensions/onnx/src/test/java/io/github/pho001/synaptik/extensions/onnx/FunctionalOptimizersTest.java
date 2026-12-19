@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.training;
+package io.github.pho001.synaptik.extensions.onnx;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
@@ -23,8 +23,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import static io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode.NESTEROV;
-import static io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode.STANDARD;
+import static io.github.pho001.synaptik.extensions.onnx.FunctionalOptimizers.MomentumMode.NESTEROV;
+import static io.github.pho001.synaptik.extensions.onnx.FunctionalOptimizers.MomentumMode.STANDARD;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;

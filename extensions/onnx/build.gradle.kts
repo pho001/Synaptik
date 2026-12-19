@@ -9,7 +9,6 @@ dependencies {
     implementation(project(":signal"))
     implementation(project(":image"))
     implementation(project(":ml"))
-    implementation(project(":training"))
     implementation("com.google.protobuf:protobuf-java:$protobufVersion")
     testImplementation(project(":execution"))
     testRuntimeOnly(project(":backends:xla"))

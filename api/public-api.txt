@@ -1339,30 +1339,6 @@ APPLICATION COMPONENT io.github.pho001.synaptik.training.AdamW#beta2:double posi
 APPLICATION COMPONENT io.github.pho001.synaptik.training.AdamW#epsilon:double position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.training.AdamW#learningRate:double position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.training.AdamW#weightDecay:double position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Adagrad#decayFactor:double position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Adagrad#epsilon:double position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Adagrad#l2:double position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#alpha:double position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#beta:double position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#epsilon:double position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#l2:double position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#postUpdateShrinkage:double position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput#firstMoment:io.github.pho001.synaptik.tensor.Tensor position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput#gradient:io.github.pho001.synaptik.tensor.Tensor position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput#parameter:io.github.pho001.synaptik.tensor.Tensor position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput#secondMoment:io.github.pho001.synaptik.tensor.Tensor position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.AdamUpdate#firstMoment:io.github.pho001.synaptik.tensor.Tensor position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.AdamUpdate#parameter:io.github.pho001.synaptik.tensor.Tensor position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.AdamUpdate#secondMoment:io.github.pho001.synaptik.tensor.Tensor position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Input#gradient:io.github.pho001.synaptik.tensor.Tensor position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Input#history:io.github.pho001.synaptik.tensor.Tensor position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Input#parameter:io.github.pho001.synaptik.tensor.Tensor position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum#alpha:double position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum#beta:double position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum#l2:double position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum#mode:io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Update#history:io.github.pho001.synaptik.tensor.Tensor position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.training.FunctionalOptimizers.Update#parameter:io.github.pho001.synaptik.tensor.Tensor position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.training.LossScaling#backoffFactor:float position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.training.LossScaling#growthFactor:float position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.training.LossScaling#growthInterval:int position=1
@@ -1938,13 +1914,6 @@ APPLICATION CTOR io.github.pho001.synaptik.trace.TracePayload.Transfer#<init>(lo
 APPLICATION CTOR io.github.pho001.synaptik.training.AccumulationState#<init>(long,long):void public
 APPLICATION CTOR io.github.pho001.synaptik.training.Adam#<init>(double,double,double,double,double):void public
 APPLICATION CTOR io.github.pho001.synaptik.training.AdamW#<init>(double,double,double,double,double):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.FunctionalOptimizers.Adagrad#<init>(double,double,double):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#<init>(double,double,double,double,double):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput#<init>(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.FunctionalOptimizers.AdamUpdate#<init>(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.FunctionalOptimizers.Input#<init>(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum#<init>(double,double,double,io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode):void public
-APPLICATION CTOR io.github.pho001.synaptik.training.FunctionalOptimizers.Update#<init>(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):void public
 APPLICATION CTOR io.github.pho001.synaptik.training.LossScaling#<init>(float,int,float,float,float,float):void public
 APPLICATION CTOR io.github.pho001.synaptik.training.ParameterGroup#<init>(java.util.List<java.lang.String>,io.github.pho001.synaptik.training.Optimizer):void public
 APPLICATION CTOR io.github.pho001.synaptik.training.Sgd#<init>(double):void public
@@ -2461,8 +2430,6 @@ APPLICATION ENUM io.github.pho001.synaptik.trace.TracePhase#EXECUTE:io.github.ph
 APPLICATION ENUM io.github.pho001.synaptik.trace.TracePhase#HOST_TO_DEVICE:io.github.pho001.synaptik.trace.TracePhase final public static ordinal=4
 APPLICATION ENUM io.github.pho001.synaptik.trace.TracePhase#LOWER:io.github.pho001.synaptik.trace.TracePhase final public static ordinal=2
 APPLICATION ENUM io.github.pho001.synaptik.trace.TracePhase#SPECIALIZE:io.github.pho001.synaptik.trace.TracePhase final public static ordinal=1
-APPLICATION ENUM io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode#NESTEROV:io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode final public static ordinal=1
-APPLICATION ENUM io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode#STANDARD:io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.training.GradientMode#ACCUMULATE:io.github.pho001.synaptik.training.GradientMode final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.training.GradientMode#ACCUMULATE_AND_STEP:io.github.pho001.synaptik.training.GradientMode final public static ordinal=2
 APPLICATION ENUM io.github.pho001.synaptik.training.GradientMode#RESET_AND_STEP:io.github.pho001.synaptik.training.GradientMode final public static ordinal=0
@@ -8244,56 +8211,6 @@ APPLICATION METHOD io.github.pho001.synaptik.training.AdamW#hashCode():int final
 APPLICATION METHOD io.github.pho001.synaptik.training.AdamW#learningRate():double public
 APPLICATION METHOD io.github.pho001.synaptik.training.AdamW#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.training.AdamW#weightDecay():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adagrad#apply(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,java.util.List<io.github.pho001.synaptik.training.FunctionalOptimizers.Input>):java.util.List<io.github.pho001.synaptik.training.FunctionalOptimizers.Update> public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adagrad#decayFactor():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adagrad#epsilon():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adagrad#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adagrad#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adagrad#l2():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adagrad#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#alpha():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#apply(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,java.util.List<io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput>):java.util.List<io.github.pho001.synaptik.training.FunctionalOptimizers.AdamUpdate> public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#beta():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#epsilon():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#l2():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#postUpdateShrinkage():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Adam#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput#firstMoment():io.github.pho001.synaptik.tensor.Tensor public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput#gradient():io.github.pho001.synaptik.tensor.Tensor public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput#parameter():io.github.pho001.synaptik.tensor.Tensor public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput#secondMoment():io.github.pho001.synaptik.tensor.Tensor public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.AdamUpdate#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.AdamUpdate#firstMoment():io.github.pho001.synaptik.tensor.Tensor public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.AdamUpdate#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.AdamUpdate#parameter():io.github.pho001.synaptik.tensor.Tensor public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.AdamUpdate#secondMoment():io.github.pho001.synaptik.tensor.Tensor public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.AdamUpdate#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Input#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Input#gradient():io.github.pho001.synaptik.tensor.Tensor public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Input#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Input#history():io.github.pho001.synaptik.tensor.Tensor public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Input#parameter():io.github.pho001.synaptik.tensor.Tensor public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Input#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum#alpha():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum#apply(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,java.util.List<io.github.pho001.synaptik.training.FunctionalOptimizers.Input>):java.util.List<io.github.pho001.synaptik.training.FunctionalOptimizers.Update> public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum#beta():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum#l2():double public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum#mode():io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode#valueOf(java.lang.String):io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode public static
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode#values():io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode[] public static
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Update#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Update#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Update#history():io.github.pho001.synaptik.tensor.Tensor public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Update#parameter():io.github.pho001.synaptik.tensor.Tensor public
-APPLICATION METHOD io.github.pho001.synaptik.training.FunctionalOptimizers.Update#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.training.GradientMode#runtimeId():int public
 APPLICATION METHOD io.github.pho001.synaptik.training.GradientMode#valueOf(java.lang.String):io.github.pho001.synaptik.training.GradientMode public static
 APPLICATION METHOD io.github.pho001.synaptik.training.GradientMode#values():io.github.pho001.synaptik.training.GradientMode[] public static
@@ -9300,15 +9217,6 @@ APPLICATION TYPE io.github.pho001.synaptik.trace.TraceSpan final public class ex
 APPLICATION TYPE io.github.pho001.synaptik.training.AccumulationState final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.training.Adam final public record extends java.lang.Record implements io.github.pho001.synaptik.training.Optimizer
 APPLICATION TYPE io.github.pho001.synaptik.training.AdamW final public record extends java.lang.Record implements io.github.pho001.synaptik.training.Optimizer
-APPLICATION TYPE io.github.pho001.synaptik.training.FunctionalOptimizers final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.training.FunctionalOptimizers.Adagrad final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.training.FunctionalOptimizers.Adam final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.training.FunctionalOptimizers.AdamInput final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.training.FunctionalOptimizers.AdamUpdate final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.training.FunctionalOptimizers.Input final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.training.FunctionalOptimizers.Momentum final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode final public static enum extends java.lang.Enum<io.github.pho001.synaptik.training.FunctionalOptimizers.MomentumMode>
-APPLICATION TYPE io.github.pho001.synaptik.training.FunctionalOptimizers.Update final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.training.GradientMode final public enum extends java.lang.Enum<io.github.pho001.synaptik.training.GradientMode>
 APPLICATION TYPE io.github.pho001.synaptik.training.LossScaling final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.training.Optimizer abstract public sealed interface permits io.github.pho001.synaptik.training.Adam,io.github.pho001.synaptik.training.AdamW,io.github.pho001.synaptik.training.Sgd

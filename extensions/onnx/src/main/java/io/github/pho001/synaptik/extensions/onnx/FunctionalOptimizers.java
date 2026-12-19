@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.training;
+package io.github.pho001.synaptik.extensions.onnx;
 
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -13,7 +13,7 @@ import java.util.Objects;
 import java.util.function.Function;
 
 /**
- * Pure optimizer expressions over explicit parameters, gradients and history. No gradient is
+ * ONNX preview optimizer expressions over explicit parameters, gradients and history. No gradient is
  * computed and nothing is updated in place. Each call returns one result per input, in input order.
  *
  * <p>Each input tuple uses one FLOAT32 or FLOAT64 type and supports elementwise broadcasting.
@@ -21,12 +21,12 @@ import java.util.function.Function;
  * each tuple's type before its arithmetic; the update count is a scalar INT64. Optimizer
  * arithmetic does not participate in ambient autocasting.
  */
-public final class FunctionalOptimizers {
+final class FunctionalOptimizers {
     private FunctionalOptimizers() {}
 
     /** One parameter, its gradient, and its accumulated square (Adagrad) or velocity (Momentum). */
-    public record Input(Tensor parameter, Tensor gradient, Tensor history) {
-        public Input {
+    record Input(Tensor parameter, Tensor gradient, Tensor history) {
+        Input {
             var dtype = parameterType(parameter);
             requireType(gradient, dtype, "gradient");
             requireType(history, dtype, "history");
@@ -34,11 +34,11 @@ public final class FunctionalOptimizers {
     }
 
     /** The new parameter and its new accumulated square (Adagrad) or velocity (Momentum). */
-    public record Update(Tensor parameter, Tensor history) {}
+    record Update(Tensor parameter, Tensor history) {}
 
     /** One parameter, its gradient, and its first and second moment estimates. */
-    public record AdamInput(Tensor parameter, Tensor gradient, Tensor firstMoment, Tensor secondMoment) {
-        public AdamInput {
+    record AdamInput(Tensor parameter, Tensor gradient, Tensor firstMoment, Tensor secondMoment) {
+        AdamInput {
             var dtype = parameterType(parameter);
             requireType(gradient, dtype, "gradient");
             requireType(firstMoment, dtype, "first moment");
@@ -47,11 +47,11 @@ public final class FunctionalOptimizers {
     }
 
     /** The new parameter and its new first and second moments. */
-    public record AdamUpdate(Tensor parameter, Tensor firstMoment, Tensor secondMoment) {}
+    record AdamUpdate(Tensor parameter, Tensor firstMoment, Tensor secondMoment) {}
 
     /** Adagrad with time-decayed rate, coupled L2 regularization and epsilon outside the root. */
-    public record Adagrad(double decayFactor, double epsilon, double l2) {
-        public List<Update> apply(Tensor rate, Tensor iteration, List<Input> inputs) {
+    record Adagrad(double decayFactor, double epsilon, double l2) {
+        List<Update> apply(Tensor rate, Tensor iteration, List<Input> inputs) {
             validateControls(rate, iteration);
             return applyByType(inputs, Input::parameter, dtype -> {
                 var one = Tensor.scalar(scalar(dtype, 1));
@@ -68,8 +68,8 @@ public final class FunctionalOptimizers {
     }
 
     /** Adam with coupled L2 and post-update shrinkage. Bias correction applies only at positive steps. */
-    public record Adam(double alpha, double beta, double epsilon, double l2, double postUpdateShrinkage) {
-        public List<AdamUpdate> apply(Tensor rate, Tensor iteration, List<AdamInput> inputs) {
+    record Adam(double alpha, double beta, double epsilon, double l2, double postUpdateShrinkage) {
+        List<AdamUpdate> apply(Tensor rate, Tensor iteration, List<AdamInput> inputs) {
             validateControls(rate, iteration);
             var positive = positiveStep(iteration);
             var exponent = iteration.maximum(ScalarValue.int64(1));
@@ -99,15 +99,15 @@ public final class FunctionalOptimizers {
     }
 
     /** Selects whether the update direction is the velocity or a Nesterov lookahead. */
-    public enum MomentumMode { STANDARD, NESTEROV }
+    enum MomentumMode { STANDARD, NESTEROV }
 
     /** Momentum with coupled L2 and a current-gradient scale of one at nonpositive steps. */
-    public record Momentum(double alpha, double beta, double l2, MomentumMode mode) {
-        public Momentum {
+    record Momentum(double alpha, double beta, double l2, MomentumMode mode) {
+        Momentum {
             Objects.requireNonNull(mode, "mode");
         }
 
-        public List<Update> apply(Tensor rate, Tensor iteration, List<Input> inputs) {
+        List<Update> apply(Tensor rate, Tensor iteration, List<Input> inputs) {
             validateControls(rate, iteration);
             var positive = positiveStep(iteration);
             return applyByType(inputs, Input::parameter, dtype -> {

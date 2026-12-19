@@ -72,14 +72,14 @@ jobs:
             :graph:test --tests '*GraphScanRowsTest' \
             :signal:test --tests '*SignalFrontendTest' :image:test --tests '*ResizeTest' :ml:test --tests '*Fitted*Test' \
             :artifact:test --tests '*CollectionAdjointsTest' \
-            :training:test --tests '*FunctionalOptimizersTest' \
             :execution:test --tests '*StructuredOpsExecutionTest' --tests '*RuntimeShapeOpsExecutionTest' \
             --tests '*SplitSequenceAdjointsExecutionTest' --tests '*PackedSequenceOpsExecutionTest' \
             --tests '*RuntimeAutogradTest' --tests '*DynamicDropoutExecutionTest' --tests '*NativeNeuralCompositionsTest' \
             --tests '*NativeActivationNormalizationLossTest' --tests '*EncodedOpsExecutionTest' --tests '*ConfiguredRecurrentScanTest' \
             :extensions:onnx:test --tests '*OnnxEarlyIrTest' --tests '*OnnxExportProfileTest' \
             --tests '*OnnxNativeAttentionTest' --tests '*OnnxNativeNeuralCompositionsTest' --tests '*OnnxNativeMlPipelineTest' \
-            --tests '*OnnxTrainingOpsTest' --tests '*OnnxNativeTrainingTest' --tests '*ConfiguredRecurrentOnnxTest' \
+            --tests '*FunctionalOptimizersTest' --tests '*OnnxTrainingOpsTest' \
+            --tests '*OnnxNativeTrainingTest' --tests '*ConfiguredRecurrentOnnxTest' \
             --tests '*OnnxEncodedExecutionTest' --tests '*OnnxPowerExecutionTest' \
             --tests '*OnnxNativeWindowExportTest' --tests '*OnnxNativeNeuralExportTest' --tests '*OnnxNativeSignalExportTest' \
             --tests '*OnnxMaskedScanExportTest.reverseScanPreservesTimeAndSkipsCheckedOperationsInInactiveRows' \

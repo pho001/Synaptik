@@ -202,8 +202,7 @@ def native_surface(path):
             member, returns = remainder.split("):", 1)
             method = re.split(r"[<(]", member, maxsplit=1)[0]
             transition = (path_name in {"capture.StateCapture", "StatefulTraining.Builder"}
-                          or path_name == "ModelProgram" and method == "withStatefulTraining"
-                          or path_name.startswith("FunctionalOptimizers.") and method == "apply")
+                          or path_name == "ModelProgram" and method == "withStatefulTraining")
             authoring = ("static" in flags.split()
                          and (module in {"signal", "image", "ml"} or name.endswith(("Ops", "Adjoints"))
                               or name in {"Autograd", "RuntimeAutograd", "StructuredRandom", "ConfiguredRecurrentScan", "If", "While", "Scan"})

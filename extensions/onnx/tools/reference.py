@@ -945,10 +945,11 @@ def native_fixture(case):
                   ("g32", tensor(f)), ("g64", tensor(d)),
                   ("v32", tensor(f, 2)), ("v64", tensor(d, 2)),
                   ("h32", tensor(f, 2)), ("h64", tensor(d, 2)))
-        bases = ("ada_x", "ada_h", "adam_x", "adam_v", "adam_h", "mom_x", "mom_v")
+        bases = ("ada_x", "ada_h", "adam_x", "adam_v", "adam_h", "nesterov_x", "nesterov_v",
+                 "standard_x", "standard_v")
         outputs = tuple((base + width, tensor(dtype, 2))
                         for base in bases for width, dtype in (("32", f), ("64", d)))
-        p, q = array([2, -3]), array([2, -3], np.float64)
+        p, q = array([2, -3]), array([4, -1.5], np.float64)
         gf, gd = array(-.5), array(1e-8, np.float64)
         vf, vd = array([.5, -.25]), array([0, .001], np.float64)
         hf, hd = array([3, .25]), array([0, .25], np.float64)
@@ -966,7 +967,8 @@ def native_fixture(case):
             return tuple(np.asarray(a, dtype=x.dtype) for a in (
                 work - float(rate) * gradient / (np.sqrt(accum) + eps), accum,
                 work - float(rate) * corrected * first / (np.sqrt(second) + eps), first, second,
-                work - float(rate) * (regularized + .5 * momentum), momentum))
+                work - float(rate) * (regularized + .5 * momentum), momentum,
+                work - float(rate) * momentum, momentum))
 
         return (inputs, outputs), [
             ((rate, array(step, np.int64), p, q, gf, gd, vf, vd, hf, hd),

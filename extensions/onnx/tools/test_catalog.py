@@ -113,7 +113,6 @@ class CatalogTests(unittest.TestCase):
             "ai.onnx.ml::Scaler@1": "ml-classifier-pipeline",
             "ai.onnx.ml::LinearClassifier@1": "ml-classifier-pipeline",
             "ai.onnx.ml::SVMClassifier@1": "fitted-support-vectors",
-            "ai.onnx.preview.training::Adam@1": "optimizer-transitions",
             "ai.onnx::ConstantOfShape@25": "shape-values",
             "ai.onnx.preview.training::Gradient@1": "runtime-stochastic-adjoints",
             "ai.onnx::Dropout@10": "fixed-dropout", "ai.onnx::Dropout@13": "runtime-stochastic-adjoints",
@@ -131,6 +130,32 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual("annotations", inventory["ownership"]["ir"]["GraphProto.quantization_annotation"]["contract"])
         self.assertEqual("ir-values", inventory["ownership"]["ir"]["TypeProto.Tensor.elem_type"]["contract"])
         self.assertEqual("wire-graph", inventory["ownership"]["ir"]["NodeProto.doc_string"]["contract"])
+
+    def test_preview_optimizer_operators_are_separate_from_public_native_configurations(self):
+        inventory = catalog.make_catalog()
+        ownership = inventory["ownership"]
+        incoming = "optimizer-transitions"
+        native = "native-optimizer-configurations"
+        self.assertEqual("extensions:onnx", ownership["contracts"][incoming]["module"])
+        self.assertEqual([], ownership["contracts"][incoming]["symbols"])
+        self.assertEqual({f"ai.onnx.preview.training::{op}@1" for op in ("Adagrad", "Adam", "Momentum")},
+                         {row["id"] for row in inventory["schemas"] if row["migration"]["contract"] == incoming})
+        self.assertEqual("training", ownership["contracts"][native]["module"])
+        configurations = {"Sgd", "Adam", "AdamW"}
+        self.assertEqual(configurations, set(ownership["contracts"][native]["symbols"]))
+        manifest = catalog.NATIVE_API_PATH.read_text(encoding="utf-8")
+        self.assertNotIn(".FunctionalOptimizers", manifest)
+        outgoing = {row["symbol"]: row for row in ownership["outgoing"] if row["contract"] == native}
+        self.assertEqual(configurations, outgoing.keys())
+        for symbol, row in outgoing.items():
+            with self.subTest(symbol=symbol):
+                declaration = f"io.github.pho001.synaptik.training.{symbol}"
+                self.assertIn(f"APPLICATION TYPE {declaration} ", manifest)
+                self.assertEqual([declaration], row["declarations"])
+                self.assertEqual("training", row["native_module"])
+                self.assertEqual("not-expressible", row["export_kind"])
+                self.assertEqual([], row["schemas"])
+        self.assertFalse(any(row["contract"] == incoming for row in ownership["outgoing"]))
 
     def test_authored_activations_share_tensor_wire_forms(self):
         outgoing = {entry["symbol"]: entry for entry in catalog.make_catalog()["ownership"]["outgoing"]}
@@ -170,7 +195,6 @@ class CatalogTests(unittest.TestCase):
             ("StructuredGraph.Kind.SEQUENCE_AT", "artifact", "value-operation"),
             ("StructuredGraph.ValueKind.MAP_PACK", "artifact", "value-operation"),
             ("StatefulTraining.ValueStep", "artifact", "operation"),
-            ("FunctionalOptimizers.Adam.apply", "training", "state-transition"),
             ("ModelBuilder.relu", "nn", "authoring"),
         ]:
             with self.subTest(key=key):
@@ -178,7 +202,6 @@ class CatalogTests(unittest.TestCase):
                 self.assertEqual((module, surface), (entry["native_module"], entry["surface"]))
                 self.assertEqual("open", entry["export_profiles"]["standard"])
                 self.assertTrue(all("io.github.pho001.synaptik." in name for name in entry["declarations"]))
-        self.assertEqual("standard-decomposition", outgoing["FunctionalOptimizers.Adam.apply"]["export_kind"])
         self.assertEqual("custom-domain-only", outgoing["StructuredGraph.ValueKind.MAP_PACK"]["export_kind"])
         self.assertEqual([], outgoing["StructuredGraph.ValueKind.MAP_PACK"]["schemas"])
         self.assertEqual("native-symbolic-ceil-pool", outgoing["SpatialOperation.DescriptorPool"]["witness"])

@@ -4,7 +4,6 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributePro
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto.AttributeType;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.NodeProto;
 import io.github.pho001.synaptik.tensor.Tensor;
-import io.github.pho001.synaptik.training.FunctionalOptimizers;
 
 import java.util.ArrayList;
 import java.util.Arrays;
