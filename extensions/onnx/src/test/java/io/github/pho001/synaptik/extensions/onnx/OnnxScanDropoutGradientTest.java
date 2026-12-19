@@ -21,6 +21,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -195,6 +196,90 @@ class OnnxScanDropoutGradientTest {
         assertFalse(Files.exists(exported));
     }
 
+    @ParameterizedTest
+    @CsvSource({"xla, false", "iree, false", "xla, true", "iree, true"})
+    void samePointReusesVariableUniformRowsInLoopAndScan(String backend, boolean loop) throws Exception {
+        var scalar = FLOAT.descriptor(SCALAR);
+        var count = OnnxTensor.INT64.descriptor(SCALAR);
+        var lengths = OnnxTensor.INT64.descriptor(Shape.ofDimensions(OnnxValueTypes.unknown()));
+        var flag = OnnxTensor.BOOL.descriptor(SCALAR);
+        var data = FLOAT.descriptor(Shape.of(4));
+        float seed = 43;
+        var body = GraphProto.newBuilder().setName("ragged_samples");
+        if (loop) body.addInput(valueInfo("step", count)).addInput(valueInfo("active", flag));
+        body.addInput(valueInfo("carry", scalar));
+        if (loop) body.addNode(node("Gather", "width", "lengths", "step"));
+        else body.addInput(valueInfo("width", count));
+        body.addNode(node("Unsqueeze", "end", "width", "start"))
+                .addNode(node("Slice", "row", "x", "start", "end"))
+                .addNode(node("RandomUniformLike", "sample", "row")
+                        .addAttribute(AttributeProto.newBuilder().setName("seed").setType(AttributeType.FLOAT).setF(seed)))
+                .addNode(node("Mul", "weighted", "row", "sample"))
+                .addNode(node("ReduceSum", "sum", "weighted").addAttribute(integer("keepdims", 0)))
+                .addNode(node("Add", "next", "carry", "sum"));
+        if (loop) body.addOutput(valueInfo("active", flag));
+        body.addOutput(valueInfo("next", scalar));
+        var graph = GraphProto.newBuilder().setName("variable_uniform")
+                .addInput(valueInfo("x", data)).addInput(valueInfo("lengths", lengths)).addInput(valueInfo("point_lengths", lengths))
+                .addInitializer(tensor("start", OnnxTensor.INT64, Shape.of(1)).addInt64Data(0))
+                .addInitializer(tensor("zero", FLOAT, SCALAR).addFloatData(0));
+        if (loop) {
+            graph.addInitializer(tensor("active", OnnxTensor.BOOL, SCALAR).addInt32Data(1))
+                    .addNode(node("Size", "steps", "lengths"))
+                    .addNode(node("Loop", "loss", "steps", "active", "zero").addAttribute(branch("body", body)));
+        } else graph.addNode(node("Scan", "loss", "zero", "lengths").addAttribute(branch("body", body))
+                .addAttribute(integer("num_scan_inputs", 1)).addAttribute(axis("scan_input_directions", 1)));
+        for (var point : List.of("lengths", "point_lengths")) {
+            graph.addNode(node("Gradient", point.equals("lengths") ? "dx" : "dp", "x", point).setDomain(TRAINING)
+                    .addAttribute(AttributeProto.newBuilder().setName("y").setType(AttributeType.STRING).setS(bytes("loss")))
+                    .addAttribute(AttributeProto.newBuilder().setName("xs").setType(AttributeType.STRINGS).addStrings(bytes("x")))
+                    .addAttribute(AttributeProto.newBuilder().setName("zs").setType(AttributeType.STRINGS).addStrings(bytes("lengths"))));
+        }
+        graph.addOutput(valueInfo("loss", scalar)).addOutput(valueInfo("dx", data)).addOutput(valueInfo("dp", data));
+        var wire = directory.resolve("variable-uniform.onnx");
+        Files.write(wire, ModelProto.newBuilder().setIrVersion(9).setGraph(graph)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(19))
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
+        OnnxConformance.checkPortableRoundTrip(wire, wire);
+        var saved = directory.resolve("variable-uniform.synmodel");
+        Artifacts.save(saved, Onnx.read(wire));
+        var model = Artifacts.load(saved);
+        var steps = model.program().structuredInference().orElseThrow().root().steps();
+        assertFalse(draws(steps, "dx"), "same-point derivative must consume the sampled rows");
+        assertTrue(draws(steps, "dp"), "changed geometry must use its own draws");
+        var rng = model.state().schema().entries().stream().filter(entry -> entry.role() == StateRole.RNG).findFirst().orElseThrow();
+        long key = Integer.toUnsignedLong(Float.floatToRawIntBits(seed));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(model).compileInference()) {
+            var values = new float[]{2, 3, 5, 7};
+            var input = HostValue.floats(Shape.of(4), values);
+            var point = HostValue.longs(Shape.of(2), 1, 3);
+            for (long[] widths : List.of(new long[]{2, 0, 4}, new long[0])) {
+                var old = session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
+                var actual = session.run(List.of(input, HostValue.longs(Shape.of(widths.length), widths), point));
+                var dx = uniformGradient(widths, key, old[1], !loop);
+                float loss = 0;
+                for (int i = 0; i < values.length; i++) loss += dx[i] * values[i];
+                assertArrayEquals(new float[]{loss}, actual.getFirst().toFloatArray(), 3e-6f);
+                assertArrayEquals(dx, actual.get(1).toFloatArray(), 1e-6f);
+                assertArrayEquals(uniformGradient(new long[]{1, 3}, key, old[1], !loop), actual.getLast().toFloatArray(), 1e-6f);
+                long consumed = 0;
+                for (var width : widths) consumed += width;
+                assertArrayEquals(new long[]{old[0], old[1] + consumed},
+                        session.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
+            }
+        }
+    }
+
+    private static float[] uniformGradient(long[] widths, long key, long cursor, boolean reverse) {
+        var gradient = new float[4];
+        for (int step = 0; step < widths.length; step++) {
+            var width = widths[reverse ? widths.length - 1 - step : step];
+            for (int i = 0; i < width; i++) gradient[i] += (splitmix(key, cursor++) >>> 40) * 0x1p-24f;
+        }
+        return gradient;
+    }
+
     private static float[] raggedGradient(int[] lengths, long cursor) {
         var gradient = new float[4];
         for (int step = lengths.length - 1; step >= 0; step--)
@@ -257,7 +342,10 @@ class OnnxScanDropoutGradientTest {
         while (!pending.isEmpty()) for (var node : pending.removeLast().nodes()) {
             switch (node.operation()) {
                 case GraphOperation.Primitive p when p.operation() instanceof StructuredOperation.DropoutWithMode
-                        || p.operation() instanceof StructuredOperation.Dropout -> { return true; }
+                        || p.operation() instanceof StructuredOperation.Dropout
+                        || p.operation() instanceof StructuredOperation.RandomDraw
+                        || p.operation() instanceof StructuredOperation.RandomUniform
+                        || p.operation() instanceof StructuredOperation.RandomNormal -> { return true; }
                 case GraphOperation.Scan scan -> pending.add(scan.body().graph());
                 case GraphOperation.RuntimeLoop loop -> pending.add(loop.body().graph());
                 case GraphOperation.RuntimeIf branch -> { pending.add(branch.whenTrue().graph()); pending.add(branch.whenFalse().graph()); }

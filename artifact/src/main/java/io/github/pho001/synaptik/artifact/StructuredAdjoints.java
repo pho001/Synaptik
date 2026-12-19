@@ -481,7 +481,7 @@ public final class StructuredAdjoints {
     /**
      * Plans private stochastic observations for a structured loop. Fixed-shape samples,
      * masks and branch selections use stacked histories, including in conditional arms
-     * and fixed-length unbatched recurrences. Masks with varying extents and nested loop
+     * and fixed-length unbatched recurrences. Samples and masks with varying extents and nested loop
      * histories of varying length use sequences of exact rows. Use {@link LoopMasks#forward()} and its
      * {@link LoopMasks#initializers(Loop) initializers} to construct a
      * {@link #jacobianFromLoopMasks}, then publish only the needed histories.

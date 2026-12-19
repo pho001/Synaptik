@@ -294,7 +294,7 @@ final class RecordedLoopMasks {
                     return null;
                 var value = node.outputs().get(slot);
                 var descriptor = graph.value(value).descriptor();
-                if (!fixedRow(descriptor) && !(slot == 1 && mode == DirectMasks.RAGGED && raggedObservation(descriptor))) return null;
+                if (!fixedRow(descriptor) && !(mode == DirectMasks.RAGGED && raggedObservation(descriptor))) return null;
                 var port = new Port(fresh.get(), new ValueType.Tensor(descriptor));
                 ports.add(port);
                 values.add(value);
