@@ -861,7 +861,8 @@ public final class ProgramValidation {
             for (int i = carried; i < loop.outputs().size(); i++) {
                 var output = loop.outputs().get(i).type();
                 var element = body.outputs().get(i + 1).type();
-                tensorAxis(output, element, 0, true);
+                if (output instanceof ValueType.Sequence sequence) sequenceEmission(sequence, element, "Loop sequence member");
+                else tensorAxis(output, element, 0, true);
             }
             block(body, scope);
         }
@@ -918,10 +919,7 @@ public final class ProgramValidation {
                 if (output instanceof ValueType.Sequence sequence) {
                     require(!scan.batched() && axis == 0 && !scan.reverseOutputs().get(i),
                             "Scan sequence emissions must use unbatched traversal order");
-                    compatible(sequence.element(), member, "Scan sequence member");
-                    var leaf = member;
-                    while (leaf instanceof ValueType.Sequence nested) leaf = nested.element();
-                    denseShape(leaf);
+                    sequenceEmission(sequence, member, "Scan sequence member");
                     continue;
                 }
                 tensorAxis(output, member, axis, true, scan.batched());
@@ -937,6 +935,12 @@ public final class ProgramValidation {
                 return size.size();
             }
             return expected;
+        }
+
+        private static void sequenceEmission(ValueType.Sequence sequence, ValueType member, String context) {
+            compatible(sequence.element(), member, context);
+            while (member instanceof ValueType.Sequence nested) member = nested.element();
+            denseShape(member);
         }
 
         private void sequenceMap(StructuredGraph.SequenceMap map, Scope scope) {

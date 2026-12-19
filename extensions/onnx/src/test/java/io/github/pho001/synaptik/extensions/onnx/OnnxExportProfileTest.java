@@ -68,6 +68,23 @@ class OnnxExportProfileTest {
         assertFalse(Files.exists(target));
     }
 
+    @Test void doesNotPublishAStandardLoopWithSequenceEmissions() {
+        var index = new ValueType.Tensor(OnnxTensor.INT64.descriptor(SCALAR));
+        var input = new StructuredGraph.Port("limit", index);
+        var iteration = new StructuredGraph.Port("iteration", index);
+        var active = new StructuredGraph.Port("active", new ValueType.Tensor(OnnxTensor.BOOL.descriptor(SCALAR)));
+        var result = new StructuredGraph.Port("items", new ValueType.Sequence(index));
+        var body = new StructuredGraph.Block(List.of(iteration, active), List.of(), List.of(active, iteration));
+        var loop = new StructuredGraph.Loop(Optional.of(input.name()), Optional.empty(), List.of(), body, List.of(result));
+        var root = new StructuredGraph.Block(List.of(input), List.of(loop), List.of(result));
+        var schema = new StateSchema(List.of());
+        var model = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)), StateSnapshot.of(schema, Map.of()));
+        var target = directory.resolve("sequence-loop.onnx");
+        var refusal = assertThrows(IOException.class, () -> Onnx.write(target, model));
+        assertTrue(refusal.getMessage().contains("Loop output port items has no legal standard type"), refusal::getMessage);
+        assertFalse(Files.exists(target));
+    }
+
     @Test void limitsLogicalOutputDeclarationsEvenWhenTheyShareOnePhysicalResult() throws IOException {
         var destination = directory.resolve("aliased-limit.onnx");
         var atLimit = aliasedOutputs(10_000);

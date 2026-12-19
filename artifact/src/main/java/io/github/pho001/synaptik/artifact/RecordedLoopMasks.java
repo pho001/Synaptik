@@ -48,7 +48,6 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 /** Random observations shared by loop and scan bodies and their conditional arms. */
@@ -59,105 +58,33 @@ final class RecordedLoopMasks {
 
     private RecordedLoopMasks() {}
 
-    private sealed interface History {
-        Port row();
-        Port result();
-    }
-
-    private record StackedHistory(Port row, Port result) implements History {}
-    private record SequenceHistory(Port row, Port result, Builtin empty, Port previous, Builtin append) implements History {}
-
-    record Plan(Loop original, Block recorded, List<History> histories) {
-        List<Step> initializers(Loop selected) {
-            if (selected == original) return List.of();
-            var steps = new ArrayList<Step>();
-            for (var history : histories)
-                if (history instanceof SequenceHistory sequence
-                        && selected.initial().contains(sequence.empty().outputs().getFirst().name()))
-                    steps.add(sequence.empty());
-            return List.copyOf(steps);
-        }
-
-        Loop retain(Loop forward, Set<String> names) {
-            if (names.isEmpty()) return original;
-            return histories.stream().allMatch(history -> names.contains(history.result().name()))
-                    ? forward : select(names::contains);
-        }
-
-        Loop select(Predicate<String> keep) {
-            if (histories.isEmpty()) return original;
-            var outputs = new ArrayList<Port>(original.outputs().size() + histories.size());
-            var emissions = new ArrayList<>(original.body().outputs());
-            int carried = original.initial().size();
-            var initial = new ArrayList<>(original.initial());
-            var formals = new ArrayList<>(recorded.inputs());
-            var appends = new ArrayList<Step>();
-            outputs.addAll(original.outputs().subList(0, carried));
-            for (var history : histories) {
-                if (!(history instanceof SequenceHistory sequence) || !keep.test(history.result().name())) continue;
-                emissions.add(sequence.row());
-                initial.add(sequence.empty().outputs().getFirst().name());
-                formals.add(sequence.previous());
-                appends.add(sequence.append());
-                outputs.add(sequence.result());
-            }
-            outputs.addAll(original.outputs().subList(carried, original.outputs().size()));
-            for (var history : histories) {
-                if (!(history instanceof StackedHistory) || !keep.test(history.result().name())) continue;
-                emissions.add(history.row());
-                outputs.add(history.result());
-            }
-            if (outputs.size() == original.outputs().size()) return original;
-            var body = retainBody(original.body(), recorded, emissions);
-            if (appends.isEmpty()) return new Loop(original.tripCount(), original.condition(), original.initial(), body, outputs);
-            var steps = new ArrayList<Step>(body.steps().size() + appends.size());
-            steps.addAll(body.steps());
-            steps.addAll(appends);
-            // Sequence carries precede original scan emissions in the Loop ABI.
-            var results = new ArrayList<>(body.outputs().subList(0, 1 + carried));
-            appends.forEach(append -> results.add(append.outputs().getFirst()));
-            results.addAll(body.outputs().subList(1 + carried, original.body().outputs().size()));
-            results.addAll(body.outputs().subList(original.body().outputs().size() + appends.size(), body.outputs().size()));
-            return new Loop(original.tripCount(), original.condition(), initial,
-                    new Block(formals, steps, results, body.description(), body.quantization()), outputs);
-        }
-    }
-
-    static Plan recordLoop(Loop loop, Function<String, ValueType> enclosing, Supplier<String> names) {
+    static Loop recordLoop(Loop loop, Function<String, ValueType> enclosing, Supplier<String> names) {
         var body = loop.body();
-        if (!withinExpansionBudget(body)) return new Plan(loop, body, List.of());
-        var fresh = freshNames(localNames(body), names);
-        var recorded = recordBody(body, DirectMasks.RAGGED, false, enclosing, fresh);
-        if (recorded == null) return new Plan(loop, body, List.of());
-        var histories = new ArrayList<History>();
-        for (var row : recorded.outputs().subList(body.outputs().size(), recorded.outputs().size())) {
-            if (stackable(row)) {
-                histories.add(new StackedHistory(row, new Port(fresh.get(), StructuredOps.stackedHistoryType(row.type()))));
-            } else if (raggedRow(row.type())) {
-                var empty = StructuredOps.sequenceEmpty(fresh.get(), row.type());
-                var sequence = empty.outputs().getFirst().type();
-                var previous = new Port(fresh.get(), sequence);
-                var append = StructuredOps.sequenceInsert(fresh.get(), previous, row, Optional.empty());
-                histories.add(new SequenceHistory(row, new Port(fresh.get(), sequence), empty, previous, append));
-            } else {
-                return new Plan(loop, body, List.of());
-            }
-        }
-        return new Plan(loop, recorded, List.copyOf(histories));
+        if (!withinExpansionBudget(body)) return loop;
+        return record(loop, null, DirectMasks.RAGGED, enclosing, freshNames(localNames(body), names));
     }
 
     private static Loop recordNested(Loop loop, DirectMasks parent, Function<String, ValueType> visible, Supplier<String> fresh) {
         var time = fixedTime(loop);
         if (time == null && parent == DirectMasks.STATIC) return null;
+        var observed = record(loop, time, parent, visible, fresh);
+        return observed == loop ? null : observed;
+    }
+
+    private static Loop record(Loop loop, StaticDimension time, DirectMasks mode, Function<String, ValueType> visible,
+                               Supplier<String> fresh) {
         var body = loop.body();
-        var recorded = recordBody(body, false, visible, fresh);
-        if (recorded == null || recorded.outputs().size() == body.outputs().size()) return null;
+        var recorded = recordBody(body, mode, false, visible, fresh);
+        if (recorded == null || recorded.outputs().size() == body.outputs().size()) return loop;
         var publications = new ArrayList<>(loop.outputs());
         for (var observation : recorded.outputs().subList(body.outputs().size(), recorded.outputs().size())) {
-            if (!stackable(observation)) return null;
             var type = observation.type();
-            var history = time == null ? StructuredOps.stackedHistoryType(type)
-                    : ValueTypes.withShape(type, ValueTypes.insertAxis(ValueTypes.shape(type), 0, time));
+            ValueType history;
+            if (stackable(observation)) {
+                history = time == null ? StructuredOps.stackedHistoryType(type)
+                        : ValueTypes.withShape(type, ValueTypes.insertAxis(ValueTypes.shape(type), 0, time));
+            } else if (mode == DirectMasks.RAGGED && raggedRow(type)) history = new ValueType.Sequence(type);
+            else return loop;
             publications.add(new Port(fresh.get(), history));
         }
         return new Loop(loop.tripCount(), loop.condition(), loop.initial(), recorded, publications);
@@ -209,10 +136,6 @@ final class RecordedLoopMasks {
     }
 
     enum DirectMasks { STATIC, RAGGED }
-
-    static Block recordBody(Block body, boolean batched, Function<String, ValueType> enclosing, Supplier<String> fresh) {
-        return recordBody(body, DirectMasks.STATIC, batched, enclosing, fresh);
-    }
 
     static Block recordBody(Block body, DirectMasks directMasks, boolean batched, Function<String, ValueType> enclosing,
                             Supplier<String> fresh) {
@@ -358,7 +281,8 @@ final class RecordedLoopMasks {
         return retainBody(original, observed, slots.stream().map(observed.outputs()::get).toList());
     }
 
-    private static Loop retainNested(Loop original, Loop observed, Set<String> live) {
+    static Loop retain(Loop original, Loop observed, Set<String> live) {
+        if (original == observed || live.isEmpty()) return original;
         var outputs = new ArrayList<>(original.outputs());
         var emissions = new ArrayList<>(original.body().outputs());
         for (int i = original.outputs().size(); i < observed.outputs().size(); i++) {
@@ -389,7 +313,7 @@ final class RecordedLoopMasks {
             } else if (unannotated(step) instanceof Scan scan) {
                 steps.add(replace(step, RecordedScanMasks.retain(scan, (Scan) unannotated(next), live)));
             } else if (unannotated(step) instanceof Loop loop) {
-                steps.add(replace(step, retainNested(loop, (Loop) unannotated(next), live)));
+                steps.add(replace(step, retain(loop, (Loop) unannotated(next), live)));
             } else {
                 steps.add(replace(step, retain((Kernel) unannotated(step), (Kernel) unannotated(next), live)));
             }
@@ -677,7 +601,9 @@ final class RecordedLoopMasks {
         if (!freezeBody(body, available, replay, steps, new Rows(1, (history, member, at) -> {
             if (!matchingRows(history, member, 1)) return null;
             var stream = captures.computeIfAbsent(history, port -> parent.read(enclosing.get(port.name()), port.type(), parentSteps));
-            return stream == null ? null : gather(stream, index, at, fresh);
+            if (stream == null) return null;
+            return stream.type() instanceof ValueType.Sequence
+                    ? publish(StructuredOps.sequenceAt(fresh.get(), stream, index), at) : gather(stream, index, at, fresh);
         }), fresh)) return null;
         if (captures.isEmpty()) return null;
         Step count;

@@ -486,7 +486,7 @@ public final class StructuredValueReplay {
                 var body = rebindHostBlock(loop.body(), carryTypes, formals, point, temporary, true);
                 if (body != null) {
                     var rebound = preserveLoopDeclarations(loop, original,
-                            StructuredOps.loop(limit, condition, initial, body, outputs));
+                            StructuredOps.loop(limit, condition, initial, body, outputs, loop.outputs()));
                     if (rebound != null) return rebound;
                 }
             } catch (IllegalArgumentException | IndexOutOfBoundsException | ArithmeticException incompatible) {
@@ -495,7 +495,7 @@ public final class StructuredValueReplay {
         }
         var body = rebindHostBlock(loop.body(), formals, point, temporary);
         return body == null ? null : preserveLoopDeclarations(loop, original,
-                StructuredOps.loop(limit, condition, initial, body, outputs));
+                StructuredOps.loop(limit, condition, initial, body, outputs, loop.outputs()));
     }
 
     private static List<ValueType> invariantLoopCarryTypes(Block body, List<Port> original, List<Port> initial) {

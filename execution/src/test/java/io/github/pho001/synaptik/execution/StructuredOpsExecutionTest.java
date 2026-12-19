@@ -443,11 +443,13 @@ class StructuredOpsExecutionTest {
         var emission = ValueLayoutOps.transpose(carry, Optional.empty(), "emission");
         var item = emission.outputs().getFirst();
         var body = new Block(List.of(iteration, condition, carry), List.of(next, emission),
-                List.of(condition, next.outputs().getFirst(), item, item));
+                List.of(condition, next.outputs().getFirst(), item, item, item));
         var declaration = new ValueType.Text(Shape.ofDimensions(new DynamicDimension("declared_visits"),
                 Shape.of(3).dimension(0), Shape.of(2).dimension(0)));
+        var rows = new ValueType.Sequence(new ValueType.Text(Shape.of(3, 2)));
         var loop = new StructuredGraph.Loop(Optional.of(limit.name()), Optional.empty(), List.of(initial.name()), body,
-                List.of(new Port("last", anyText), new Port("history", anyText), new Port("declared", declaration)));
+                List.of(new Port("last", anyText), new Port("history", anyText), new Port("declared", declaration),
+                        new Port("rows", rows)));
 
         var value = StringTensorValue.of(Shape.of(2, 3), List.of("a", "b", "c", "d", "e", "f"));
         var replacement = new Port("point", value.type());
@@ -455,22 +457,31 @@ class StructuredOpsExecutionTest {
         var actual = Map.of(limit.name(), limit, initial.name(), replacement);
         var fresh = new AtomicInteger();
         var rebound = StructuredValueReplay.rebindRegion(loop, original::get, actual::get,
-                List.of("last_at_point", "history_at_point", "declared_at_point"),
+                List.of("last_at_point", "history_at_point", "declared_at_point", "rows_at_point"),
                 () -> "loop_" + fresh.getAndIncrement()).orElseThrow();
         assertEquals(replacement.type(), rebound.outputs().getFirst().type());
-        assertEquals(declaration, rebound.outputs().getLast().type());
+        assertEquals(declaration, rebound.outputs().get(2).type());
+        assertEquals(rows, rebound.outputs().getLast().type());
 
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var session = Execution.on(runtime).load(artifact(new Block(List.of(limit, replacement),
                      List.of(rebound), rebound.outputs()))).compileInference()) {
             var zero = session.runValues(List.of(HostValue.longs(SCALAR, 0), value));
             assertEquals(Shape.of(0, 3, 2), assertInstanceOf(StringTensorValue.class, zero.get(1)).shape());
-            assertEquals(Shape.of(0, 3, 2), assertInstanceOf(StringTensorValue.class, zero.getLast()).shape());
+            assertEquals(Shape.of(0, 3, 2), assertInstanceOf(StringTensorValue.class, zero.get(2)).shape());
+            assertTrue(assertInstanceOf(SequenceValue.class, zero.getLast()).elements().isEmpty());
             var visited = session.runValues(List.of(HostValue.longs(SCALAR, 2), value));
             assertEquals(value.strings(), assertInstanceOf(StringTensorValue.class, visited.getFirst()).strings());
             var history = assertInstanceOf(StringTensorValue.class, visited.get(1));
             assertEquals(Shape.of(2, 3, 2), history.shape());
             assertEquals(List.of("a", "d", "b", "e", "c", "f", "a", "d", "b", "e", "c", "f"), history.strings());
+            var members = assertInstanceOf(SequenceValue.class, visited.getLast()).elements();
+            assertEquals(2, members.size());
+            for (var member : members) {
+                var text = assertInstanceOf(StringTensorValue.class, member);
+                assertEquals(Shape.of(3, 2), text.shape());
+                assertEquals(List.of("a", "d", "b", "e", "c", "f"), text.strings());
+            }
         }
     }
 
@@ -1631,7 +1642,6 @@ class StructuredOpsExecutionTest {
         var tape = StructuredAdjoints.recordLoopMasks(loop, name -> name.equals("stream") ? fixed : null, fresh);
         var forward = tape.forward();
         var steps = new java.util.ArrayList<StructuredGraph.Step>(List.of(initial));
-        steps.addAll(tape.initializers(forward));
         steps.add(forward);
         var points = List.of(data, limit);
         var total = loop.outputs().getFirst();
@@ -1701,7 +1711,6 @@ class StructuredOpsExecutionTest {
         var plan = StructuredAdjoints.recordLoopMasks(outer, fresh);
         var forward = plan.forward();
         var objective = new java.util.ArrayList<StructuredGraph.Step>(List.of(initial));
-        objective.addAll(plan.initializers(forward));
         objective.add(forward);
         var total = outer.outputs().getFirst();
         var gradient = StructuredAdjoints.jacobianFromLoopMasks(new Block(inputs, objective, List.of(total)),
@@ -1710,7 +1719,6 @@ class StructuredOpsExecutionTest {
         assertEquals(2, live.outputs().size(), "the unused wide draw must not be stored just to obtain the inner trip count");
         var mask = live.outputs().getLast();
         var steps = new java.util.ArrayList<StructuredGraph.Step>(List.of(initial));
-        steps.addAll(plan.initializers(live));
         steps.add(live);
         steps.addAll(gradient.steps());
         var root = new Block(inputs, steps, List.of(total, mask, gradient.outputs().getFirst()));
@@ -2235,6 +2243,25 @@ class StructuredOpsExecutionTest {
         }
     }
 
+    @Test void pureLoopDirectSequenceEmissionRunsButIsNotAStackedPackedRecipe() {
+        var limit = new Port("limit", INDEX);
+        var iteration = new Port("iteration", INDEX);
+        var active = new Port("active", BOOL);
+        var result = new Port("visits", new ValueType.Sequence(INDEX));
+        var body = new Block(List.of(iteration, active), List.of(), List.of(active, iteration));
+        var loop = new StructuredGraph.Loop(Optional.of(limit.name()), Optional.empty(), List.of(), body, List.of(result));
+        var root = new Block(List.of(limit), List.of(loop), List.of(result));
+        assertTrue(StructuredAdjoints.packedSequenceRow(root, ignored -> null, List::of).isEmpty());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var run = Execution.on(runtime).load(artifact(root)).compileInference()) {
+            var values = assertInstanceOf(SequenceValue.class, run.runValues(List.of(HostValue.longs(SCALAR, 3))).getFirst());
+            assertEquals(List.of(0L, 1L, 2L), values.elements().stream().map(HostValue.class::cast)
+                    .map(value -> value.toLongArray()[0]).toList());
+            var empty = assertInstanceOf(SequenceValue.class, run.runValues(List.of(HostValue.longs(SCALAR, 0))).getFirst());
+            assertTrue(empty.elements().isEmpty());
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"xla", "iree"})
     void publicLoopSampleHistoryCanDeclareABroaderRowShape(String backend) {
@@ -2350,7 +2377,6 @@ class StructuredOpsExecutionTest {
         var forward = plan.forward();
         var points = List.of(rows, scale, limit, stop);
         var steps = new java.util.ArrayList<StructuredGraph.Step>(List.of(initial));
-        steps.addAll(plan.initializers(forward));
         steps.add(forward);
         var loss = loop.outputs().getFirst();
         var gradient = StructuredAdjoints.jacobianFromLoopMasks(new Block(points, steps, List.of(loss)),
@@ -2361,7 +2387,6 @@ class StructuredOpsExecutionTest {
         var mask = masksRetained.getFirst();
         steps.clear();
         steps.add(initial);
-        steps.addAll(plan.initializers(retained));
         steps.add(retained);
         steps.addAll(gradient.steps());
 
@@ -2451,7 +2476,6 @@ class StructuredOpsExecutionTest {
         var plan = StructuredAdjoints.recordLoopMasks(loop, fresh);
         var forward = plan.forward();
         var steps = new java.util.ArrayList<StructuredGraph.Step>(List.of(zero, empty));
-        steps.addAll(plan.initializers(forward));
         steps.add(forward);
         var gradient = StructuredAdjoints.jacobianFromLoopMasks(new Block(points, steps, List.of(loss)),
                 List.of(1), List.of("dx"), fresh).orElseThrow();
@@ -2466,7 +2490,6 @@ class StructuredOpsExecutionTest {
         var actual = new StructuredGraph.Loop(retained.tripCount(), retained.condition(), retained.initial(), retained.body(), outputs);
         steps.clear();
         steps.addAll(List.of(zero, empty));
-        steps.addAll(plan.initializers(retained));
         steps.add(actual);
         steps.addAll(gradient.steps());
         var root = new Block(points, steps, List.of(loss, gradient.outputs().getFirst()));

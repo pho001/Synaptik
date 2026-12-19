@@ -225,7 +225,8 @@ final class PackedRowReplay {
         }
         for (int i = types.size(); i < loop.body().outputs().size(); i++) {
             var type = loop.body().outputs().get(i).type();
-            if (!(type instanceof ValueType.Tensor)) throw new Unsupported();
+            if (!(type instanceof ValueType.Tensor) || loop.outputs().get(i - 1).type() instanceof ValueType.Sequence)
+                throw new Unsupported();
             types.add(type);
         }
         var body = block(loop.body(), scope, types);

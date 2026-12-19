@@ -482,8 +482,7 @@ public final class StructuredAdjoints {
      * Plans private stochastic observations for a structured loop. Fixed-shape samples,
      * masks and branch selections use stacked histories, including in conditional arms
      * and fixed-length unbatched recurrences. Samples and masks with varying extents and nested loop
-     * histories of varying length use sequences of exact rows. Use {@link LoopMasks#forward()} and its
-     * {@link LoopMasks#initializers(Loop) initializers} to construct a
+     * histories of varying length use sequences of exact rows. Use {@link LoopMasks#forward()} to construct a
      * {@link #jacobianFromLoopMasks}, then publish only the needed histories.
      * An unsupported loop has no new observations.
      *
@@ -503,17 +502,17 @@ public final class StructuredAdjoints {
      * @return the candidate observations
      */
     public static LoopMasks recordLoopMasks(Loop loop, Function<String, ValueType> enclosingType, Supplier<String> temporary) {
-        return new LoopMasks(RecordedLoopMasks.recordLoop(loop, enclosingType, temporary));
+        return new LoopMasks(loop, RecordedLoopMasks.recordLoop(loop, enclosingType, temporary));
     }
 
     /** Candidate observations of a typed loop; only retained histories need be published by the forward. */
     public static final class LoopMasks {
-        private final RecordedLoopMasks.Plan plan;
+        private final Loop original;
         private final Loop observed;
 
-        private LoopMasks(RecordedLoopMasks.Plan plan) {
-            this.plan = plan;
-            this.observed = plan.select(_ -> true);
+        private LoopMasks(Loop original, Loop observed) {
+            this.original = original;
+            this.observed = observed;
         }
 
         /**
@@ -525,21 +524,12 @@ public final class StructuredAdjoints {
         }
 
         /**
-         * Returns the empty sequence declarations required immediately before a selected loop.
-         * @param loop the candidate from {@link #forward()} or {@link #retaining(Set)}
-         * @return the declarations, empty when all selected histories are stacked
-         */
-        public List<Step> initializers(Loop loop) {
-            return plan.initializers(loop);
-        }
-
-        /**
          * Keeps the original outputs and only the named private histories, without changing the draws.
          * @param names requested history names from {@link #forward()}
          * @return the loop to publish at the forward site
          */
         public Loop retaining(Set<String> names) {
-            return plan.retain(observed, names);
+            return RecordedLoopMasks.retain(original, observed, names);
         }
     }
 

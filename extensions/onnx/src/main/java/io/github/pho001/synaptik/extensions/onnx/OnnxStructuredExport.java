@@ -341,8 +341,11 @@ final class OnnxStructuredExport {
                             .addAttribute(region("else_branch", branch.whenFalse(), names, types)));
                 }
                 case Loop loop -> {
-                    for (var port : loop.outputs()) require(typedControlValue(port.type()),
-                            graph.getName() + "/Loop output " + port.name() + " has no legal standard type: " + port.type());
+                    for (int i = 0; i < loop.outputs().size(); i++) {
+                        var port = loop.outputs().get(i);
+                        validateStandardType(typedControlValue(port.type())
+                                && (i < loop.initial().size() || !(port.type() instanceof ValueType.Sequence)), graph, "Loop output", port);
+                    }
                     var node = NodeProto.newBuilder().setOpType("Loop").addInput(name(names, loop.tripCount()))
                             .addInput(name(names, loop.condition())).addAllOutput(written)
                             .addAttribute(region("body", loop.body(), names, types));

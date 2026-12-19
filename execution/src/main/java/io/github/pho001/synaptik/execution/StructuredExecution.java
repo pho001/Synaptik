@@ -339,7 +339,8 @@ final class StructuredExecution implements AutoCloseable {
                     for (int s = 0; s < scans.size(); s++) {
                         var scan = scans.get(s);
                         var emission = host(result.result(body.outputs().get(carried + 1 + s)));
-                        if (!scan.isEmpty() && !scan.getFirst().type().equals(emission.type())) {
+                        if (!(loop.outputs().get(carried + s).type() instanceof ValueType.Sequence)
+                                && !scan.isEmpty() && !scan.getFirst().type().equals(emission.type())) {
                             throw new IllegalArgumentException("Loop scan changes its element type or shape across iterations");
                         }
                         scan.add(emission);
@@ -350,7 +351,9 @@ final class StructuredExecution implements AutoCloseable {
             var emissions = new Value[scans.size()];
             for (int s = 0; s < scans.size(); s++) {
                 var scan = scans.get(s);
-                emissions[s] = scan.isEmpty() ? emptyScan(loop, carried + s, frame, actual)
+                if (loop.outputs().get(carried + s).type() instanceof ValueType.Sequence sequence)
+                    emissions[s] = SequenceValue.of(sequence.element(), scan);
+                else emissions[s] = scan.isEmpty() ? emptyScan(loop, carried + s, frame, actual)
                         : scan.getFirst() instanceof HostValue ? HostValue.stackTensors(scan)
                         : StructuredNumericalValues.concat(scan, 0, true);
             }

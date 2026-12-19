@@ -233,6 +233,11 @@ public final class StructuredOps {
 
     /** Iterates a lexical body, joining the initial and returned carry types and stacking the remaining results. */
     public static Loop loop(Optional<Port> limit, Optional<Port> condition, List<Port> initial, Block body, List<String> results) {
+        return loop(limit, condition, initial, body, results, null);
+    }
+
+    static Loop loop(Optional<Port> limit, Optional<Port> condition, List<Port> initial, Block body, List<String> results,
+                     List<Port> declarations) {
         require(limit.isPresent() || condition.isPresent(), "Loop needs a trip count or condition");
         limit.ifPresent(port -> check(INDEX, port.type(), "Loop trip count"));
         condition.ifPresent(port -> check(BOOLEAN, port.type(), "Loop initial condition"));
@@ -253,6 +258,9 @@ public final class StructuredOps {
                 check(formal, start, "Loop initial carried value");
                 check(formal, next, "Loop body carried result");
                 output = ValueTypes.join(start, next);
+            } else if (declarations != null && declarations.get(i).type() instanceof ValueType.Sequence sequence) {
+                check(sequence.element(), next, "Loop sequence emission");
+                output = sequence;
             } else {
                 output = stackedHistoryType(next);
             }

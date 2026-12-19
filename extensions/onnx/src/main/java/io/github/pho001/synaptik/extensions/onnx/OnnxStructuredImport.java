@@ -427,17 +427,16 @@ final class OnnxStructuredImport {
 
     private record DenseCapture(Region scope, Map<String, Tensor> expressions, boolean unpinned) {}
 
-    private record MaskPlan(Step forward, Function<Set<String>, ? extends Step> retain,
-                            Function<Step, List<Step>> initializers) {
+    private record MaskPlan(Step forward, Function<Set<String>, ? extends Step> retain) {
         static MaskPlan record(Step step, Function<String, ValueType> enclosingType, Supplier<String> names) {
             return switch (MaskObservation.operation(step)) {
                 case Loop loop -> {
                     var masks = StructuredAdjoints.recordLoopMasks(loop, enclosingType, names);
-                    yield new MaskPlan(masks.forward(), masks::retaining, selected -> masks.initializers((Loop) selected));
+                    yield new MaskPlan(masks.forward(), masks::retaining);
                 }
                 case Scan scan -> {
                     var masks = StructuredAdjoints.recordScanMasks(scan, enclosingType, names);
-                    yield new MaskPlan(masks.forward(), masks::retaining, _ -> List.of());
+                    yield new MaskPlan(masks.forward(), masks::retaining);
                 }
                 default -> throw new AssertionError(step);
             };
@@ -1941,8 +1940,6 @@ final class OnnxStructuredImport {
                 if (masks.forward() == MaskObservation.operation(candidate.published())) continue;
                 if (observed == forward) observed = new ArrayList<>(forward.size());
                 observed.addAll(forward.subList(copied, i));
-                for (var init : masks.initializers().apply(masks.forward()))
-                    if (!region.values.containsKey(init.outputs().getFirst().name())) observed.add(init);
                 observed.add(candidate.atSite(masks.forward()));
                 copied = i + 1;
                 additions.put(i, new MaskObservation(candidate.original(), masks, candidate.published()));
@@ -1971,10 +1968,6 @@ final class OnnxStructuredImport {
                     if (retained.outputs().size() == published.size()) continue;
                     region.observedRegions.put(candidate.original(), new MaskObservation(candidate.original(), candidate.masks(), retained));
                     region.steps.set(i, retained);
-                    for (var init : candidate.masks().initializers().apply(operation)) {
-                        var port = init.outputs().getFirst();
-                        if (region.values.putIfAbsent(port.name(), port.type()) == null) region.steps.add(i++, init);
-                    }
                     for (var port : retained.outputs())
                         if (!originals.contains(port)) region.values.put(port.name(), port.type());
                 }

@@ -212,7 +212,7 @@ public record StructuredGraph(Block root, StateSchema schema) {
         }
     }
 
-    /** Iterates a body with iteration, condition and carried formals; emits carried values then stacked scans. */
+    /** Iterates a body with iteration, condition and carried formals; emits carried values then stacked or sequence histories. */
     public record Loop(Optional<String> tripCount, Optional<String> condition, List<String> initial, Block body,
                        List<Port> outputs) implements Step {
         public Loop {

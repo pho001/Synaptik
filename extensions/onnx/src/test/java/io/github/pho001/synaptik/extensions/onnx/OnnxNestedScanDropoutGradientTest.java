@@ -169,16 +169,29 @@ class OnnxNestedScanDropoutGradientTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"xla, false, false", "iree, false, false", "xla, true, false", "iree, true, false", "xla, true, true", "iree, true, true"})
-    void samePointReadsNestedScansWithVariableTripsAndVariableMasks(String backend, boolean outerLoop, boolean conditional) throws Exception {
+    @CsvSource({"xla, false, false, false", "iree, false, false, false",
+            "xla, true, false, false", "iree, true, false, false", "xla, true, true, false", "iree, true, true, false",
+            "xla, false, false, true", "iree, false, false, true", "xla, true, true, true", "iree, true, true, true"})
+    void samePointReadsNestedRegionsWithVariableTripsAndVariableMasks(String backend, boolean outerLoop, boolean conditional,
+                                                                      boolean innerLoop) throws Exception {
         var index = OnnxTensor.INT64.descriptor(SCALAR);
         var flag = OnnxTensor.BOOL.descriptor(SCALAR);
         var scalar = FLOAT.descriptor(SCALAR);
         var data = FLOAT.descriptor(Shape.of(4));
         var prefixes = OnnxTensor.INT64.descriptor(Shape.ofDimensions(OnnxValueTypes.unknown()));
-        var inner = GraphProto.newBuilder().setName("ragged_masks")
-                .addInput(valueInfo("carry", scalar)).addInput(valueInfo("row_index", index))
-                .addNode(node("SequenceAt", "width", "width_rows", "row_index"))
+        var inner = GraphProto.newBuilder().setName("ragged_masks");
+        String rowIndex = "row_index";
+        if (innerLoop) {
+            rowIndex = "reverse_index";
+            inner.addInput(valueInfo("row_index", index)).addInput(valueInfo("inner_active", flag))
+                    .addOutput(valueInfo("inner_active", flag))
+                    .addInitializer(tensor("one", OnnxTensor.INT64, SCALAR).addInt64Data(1))
+                    .addNode(node("Sub", "last_index", "width_count", "one"))
+                    .addNode(node("Sub", rowIndex, "last_index", "row_index"));
+        }
+        inner.addInput(valueInfo("carry", scalar));
+        if (!innerLoop) inner.addInput(valueInfo("row_index", index));
+        inner.addNode(node("SequenceAt", "width", "width_rows", rowIndex))
                 .addNode(node("Unsqueeze", "row_end", "width", "start"))
                 .addNode(node("Slice", "row", "x", "start", "row_end"))
                 .addNode(dropout("kept"))
@@ -191,12 +204,13 @@ class OnnxNestedScanDropoutGradientTest {
         if (outerLoop) outer.addNode(node("Gather", "width_count", "prefixes", "step"));
         else outer.addInput(valueInfo("width_count", index));
         var route = conditional ? GraphProto.newBuilder().setName("active_prefix") : outer;
-        route.addNode(node("Unsqueeze", "prefix_end", "width_count", "start"))
+        var innerBody = AttributeProto.newBuilder().setName("body").setType(AttributeType.GRAPH).setG(inner);
+        if (innerLoop) route.addNode(node("Loop", "prefix_total", "width_count", "", "total").addAttribute(innerBody));
+        else route.addNode(node("Unsqueeze", "prefix_end", "width_count", "start"))
                 .addNode(node("Slice", "inner_indices", "row_indices", "start", "prefix_end"))
                 .addNode(node("Scan", "prefix_total", "total", "inner_indices").addAttribute(integer("num_scan_inputs", 1))
-                        .addAttribute(axis("scan_input_directions", 1))
-                        .addAttribute(AttributeProto.newBuilder().setName("body").setType(AttributeType.GRAPH).setG(inner)))
-                .addOutput(valueInfo("prefix_total", scalar));
+                        .addAttribute(axis("scan_input_directions", 1)).addAttribute(innerBody));
+        route.addOutput(valueInfo("prefix_total", scalar));
         if (conditional) {
             var skipped = GraphProto.newBuilder().setName("skipped_prefix").addNode(node("Identity", "unchanged", "total"))
                     .addOutput(valueInfo("unchanged", scalar));
@@ -221,7 +235,8 @@ class OnnxNestedScanDropoutGradientTest {
                 .addAttribute(axis("scan_input_directions", 1)).addAttribute(body));
         graph.addNode(gradient("loss", "prefixes", "widths"))
                 .addOutput(valueInfo("loss", scalar)).addOutput(valueInfo("dx", data));
-        if (!outerLoop) graph.addInput(valueInfo("replacement_prefixes", prefixes))
+        boolean replace = !outerLoop && !innerLoop;
+        if (replace) graph.addInput(valueInfo("replacement_prefixes", prefixes))
                 .addNode(gradient("loss", "prefixes", "widths").setOutput(0, "dp").setInput(3, "replacement_prefixes"))
                 .addOutput(valueInfo("dp", data));
         var source = directory.resolve("nested-varying-masks.onnx");
@@ -238,7 +253,7 @@ class OnnxNestedScanDropoutGradientTest {
                 .map(ValueType.Sequence.class::cast).findFirst().orElseThrow();
         assertInstanceOf(ValueType.Sequence.class, tape.element());
         assertFalse(draws(steps, "dx"), "same-point derivative must read each captured variable prefix");
-        if (!outerLoop) assertTrue(draws(steps, "dp"), "replacement prefixes need independent draws");
+        if (replace) assertTrue(draws(steps, "dp"), "replacement prefixes need independent draws");
         var rng = model.state().schema().entries().stream().filter(entry -> entry.role() == StateRole.RNG).findFirst().orElseThrow();
         var values = new float[]{2, 3, 5, 7};
         var input = HostValue.floats(Shape.of(values.length), values);
@@ -251,14 +266,14 @@ class OnnxNestedScanDropoutGradientTest {
             for (long[] point : List.of(conditional ? new long[]{3, 2, 1, 0} : new long[]{3, 0, 2, 1}, new long[0])) {
                 var old = run.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED);
                 var arguments = new ArrayList<>(List.of(input, ratio, training, HostValue.longs(Shape.of(point.length), point), widths));
-                if (!outerLoop) arguments.add(HostValue.longs(Shape.of(replacement.length), replacement));
+                if (replace) arguments.add(HostValue.longs(Shape.of(replacement.length), replacement));
                 var actual = run.run(arguments);
                 var exact = masksForPrefixes(point, outerLoop, conditional, old[1]);
                 float loss = 0;
                 for (int i = 0; i < values.length; i++) loss += exact.gain()[i] * values[i];
                 assertArrayEquals(new float[]{loss}, actual.getFirst().toFloatArray());
                 assertArrayEquals(exact.gain(), actual.get(1).toFloatArray());
-                if (!outerLoop) assertArrayEquals(masksForPrefixes(replacement, false, false, old[1]).gain(), actual.getLast().toFloatArray());
+                if (replace) assertArrayEquals(masksForPrefixes(replacement, false, false, old[1]).gain(), actual.getLast().toFloatArray());
                 assertArrayEquals(new long[]{old[0], exact.cursor()}, run.snapshot().data(rng.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED));
             }
         }
