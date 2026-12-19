@@ -481,7 +481,8 @@ public final class StructuredAdjoints {
     /**
      * Plans private stochastic observations for a structured loop. Fixed-shape samples,
      * masks and branch selections use stacked histories, including in conditional arms
-     * and fixed-length unbatched scans. Direct masks with varying extents use sequences
+     * and fixed-length unbatched recurrences. A nested loop needs a trip limit, no stopping
+     * condition and a declared history with a fixed trip extent. Direct masks with varying extents use sequences
      * of exact rows. Use {@link LoopMasks#forward()} and its
      * {@link LoopMasks#initializers(Loop) initializers} to construct a
      * {@link #jacobianFromLoopMasks}, then publish only the needed histories.
@@ -546,7 +547,7 @@ public final class StructuredAdjoints {
     /**
      * Plans private streams for fixed-shape samples, dropout masks and branch selections,
      * including within nested conditional arms. Unbatched scans can also observe fixed-length
-     * unbatched scans in their bodies.
+     * unbatched recurrences in their bodies, subject to the nested loop requirements of {@link #recordLoopMasks}.
      * @param scan forward scan to observe
      * @param temporary supplies fresh names in the enclosing scope
      * @return the candidate observations, with stable names for repeated derivative requests

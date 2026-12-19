@@ -33,6 +33,7 @@ import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.ops.RandomOps;
 import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -145,6 +146,38 @@ final class RecordedLoopMasks {
         return new Plan(loop, recorded, List.copyOf(histories));
     }
 
+    private static Loop recordNested(Loop loop, Function<String, ValueType> visible, Supplier<String> fresh) {
+        var time = fixedTime(loop);
+        if (time == null) return null;
+        var body = loop.body();
+        var recorded = recordBody(body, false, visible, fresh);
+        if (recorded == null || recorded.outputs().size() == body.outputs().size()) return null;
+        var publications = new ArrayList<>(loop.outputs());
+        for (var observation : recorded.outputs().subList(body.outputs().size(), recorded.outputs().size())) {
+            if (!stackable(observation)) return null;
+            var type = observation.type();
+            publications.add(new Port(fresh.get(), ValueTypes.withShape(type, ValueTypes.insertAxis(ValueTypes.shape(type), 0, time))));
+        }
+        return new Loop(loop.tripCount(), loop.condition(), loop.initial(), recorded, publications);
+    }
+
+    private static StaticDimension fixedTime(Loop loop) {
+        if (loop.tripCount().isEmpty() || loop.condition().isPresent()) return null;
+        // The forward checks the leading extent of each declared history.
+        // Such an extent fixes the length of the private histories too.
+        for (int i = loop.initial().size(); i < loop.outputs().size(); i++) {
+            var type = loop.outputs().get(i).type();
+            switch (type) {
+                case ValueType.Tensor _, ValueType.Text _, ValueType.Complex _ -> {
+                    var shape = ValueTypes.shape(type);
+                    if (shape.isRanked() && shape.rank() > 0 && shape.dimension(0) instanceof StaticDimension time) return time;
+                }
+                default -> {}
+            }
+        }
+        return null;
+    }
+
     private static If record(If branch, Port predicate, boolean batched, Function<String, ValueType> visible,
                              Supplier<String> fresh) {
         var yes = recordBody(branch.whenTrue(), batched, visible, fresh);
@@ -202,6 +235,7 @@ final class RecordedLoopMasks {
                         observations.add(predicate);
                     }
                     case Scan scan when !batched -> recorded = RecordedScanMasks.recordNested(scan, visible, fresh);
+                    case Loop loop when !batched -> recorded = recordNested(loop, visible, fresh);
                     case Kernel kernel -> recorded = record(kernel, directMasks, fresh);
                     default -> { return null; }
                 }
@@ -317,6 +351,21 @@ final class RecordedLoopMasks {
         return retainBody(original, observed, slots.stream().map(observed.outputs()::get).toList());
     }
 
+    private static Loop retainNested(Loop original, Loop observed, Set<String> live) {
+        var outputs = new ArrayList<>(original.outputs());
+        var emissions = new ArrayList<>(original.body().outputs());
+        for (int i = original.outputs().size(); i < observed.outputs().size(); i++) {
+            var port = observed.outputs().get(i);
+            if (!live.contains(port.name())) continue;
+            outputs.add(port);
+            emissions.add(observed.body().outputs().get(i + 1));
+        }
+        if (outputs.size() == original.outputs().size()) return original;
+        if (outputs.size() == observed.outputs().size()) return observed;
+        return new Loop(original.tripCount(), original.condition(), original.initial(),
+                retainBody(original.body(), observed.body(), emissions), outputs);
+    }
+
     static Block retainBody(Block original, Block observed, List<Port> outputs) {
         var live = new HashSet<String>();
         outputs.forEach(port -> live.add(port.name()));
@@ -332,6 +381,8 @@ final class RecordedLoopMasks {
                 steps.add(replace(step, retain(branch, modified, next, live, steps)));
             } else if (unannotated(step) instanceof Scan scan) {
                 steps.add(replace(step, RecordedScanMasks.retain(scan, (Scan) unannotated(next), live)));
+            } else if (unannotated(step) instanceof Loop loop) {
+                steps.add(replace(step, retainNested(loop, (Loop) unannotated(next), live)));
             } else {
                 steps.add(replace(step, retain((Kernel) unannotated(step), (Kernel) unannotated(next), live)));
             }
@@ -524,7 +575,6 @@ final class RecordedLoopMasks {
     private static Loop freeze(Loop loop, Map<String, Port> empty, Map<String, Port> inputs, List<Step> prelude,
                                PackedReplaySlice.Replay replay, Supplier<String> names) {
         var body = loop.body();
-        var iteration = body.inputs().getFirst();
         var localNames = localNames(body);
         var fresh = freshNames(localNames, names);
         var histories = new Histories(localNames, prelude, fresh);
@@ -541,9 +591,7 @@ final class RecordedLoopMasks {
             if (!inputs.containsKey(loop.outputs().get(i).name()))
                 available.merge(body.outputs().get(i + 1).name(), loop.outputs().get(i), RecordedLoopMasks::rankedHistory);
         var steps = new ArrayList<Step>(body.steps().size());
-        // Nested arms can have local names matching the loop's iteration formal.
-        var index = body.steps().stream().anyMatch(step -> unannotated(step) instanceof If && StructuredOps.hasRandomUpdates(step))
-                ? bind(iteration, steps, fresh) : iteration;
+        var index = replayIndex(body, steps, fresh);
         if (!freezeBody(body, available, replay, steps, new Rows(1, (history, descriptor, at) -> {
             if (history.type() instanceof ValueType.Sequence) {
                 if (!exactSequenceRows(history, descriptor)) return null;
@@ -580,6 +628,44 @@ final class RecordedLoopMasks {
         }
         return new Loop(Optional.of(tripCount.outputs().getFirst().name()), Optional.empty(), loop.initial(),
                 withOutputs(body, steps, emissions), publications);
+    }
+
+    private static Port replayIndex(Block body, List<Step> steps, Supplier<String> fresh) {
+        // Nested arms can have local names matching the loop's iteration formal.
+        var iteration = body.inputs().getFirst();
+        return body.steps().stream().anyMatch(step -> unannotated(step) instanceof If && StructuredOps.hasRandomUpdates(step))
+                ? bind(iteration, steps, fresh) : iteration;
+    }
+
+    private static Loop freezeNested(Loop loop, Map<String, Port> enclosing, PackedReplaySlice.Replay replay,
+                                     Rows parent, List<Step> parentSteps, Supplier<String> fresh) {
+        var time = fixedTime(loop);
+        if (time == null) return null;
+        var body = loop.body();
+        var available = new HashMap<String, Port>();
+        for (int i = loop.initial().size(); i < loop.outputs().size(); i++) {
+            var history = loop.outputs().get(i);
+            var stacked = enclosing.get(history.name());
+            if (stacked != null && stackable(history)
+                    && exactRows(stacked, ((ValueType.Tensor) history.type()).descriptor(), parent.axes()))
+                available.merge(body.outputs().get(i + 1).name(), history, RecordedLoopMasks::rankedHistory);
+        }
+        if (available.isEmpty()) return null;
+        var steps = new ArrayList<Step>(body.steps().size());
+        var index = replayIndex(body, steps, fresh);
+        var captures = new HashMap<Port, Port>();
+        if (!freezeBody(body, available, replay, steps, new Rows(1, (history, descriptor, at) -> {
+            if (!exactRows(history, descriptor, 1)) return null;
+            var stream = captures.computeIfAbsent(history, port -> parent.read(enclosing.get(port.name()),
+                    ((ValueType.Tensor) port.type()).descriptor(), parentSteps));
+            return stream == null ? null : gather(stream, index, at, fresh);
+        }), fresh)) return null;
+        if (captures.isEmpty()) return null;
+        // The original loop has already validated this extent. Keep its local
+        // publications, since a following instruction can still consume them.
+        var limit = publish(StructuredOps.kernel(List.of(), List.of(fresh.get()),
+                _ -> List.of(Tensor.scalar(ScalarValue.int64(time.size())))), parentSteps);
+        return new Loop(Optional.of(limit.name()), Optional.empty(), loop.initial(), withOutputs(body, steps, body.outputs()), loop.outputs());
     }
 
     static Step tripCount(Port history, String result) {
@@ -671,6 +757,7 @@ final class RecordedLoopMasks {
                         ? freeze(branch, available, replay, steps, rows, fresh) : null;
                 case Scan scan when rows.axes() == 1 && !scan.batched() && scan.lengths().isEmpty() ->
                         RecordedScanMasks.freezeNested(scan, available, replay, rows, steps, fresh);
+                case Loop loop when rows.axes() == 1 -> freezeNested(loop, available, replay, rows, steps, fresh);
                 case Kernel kernel -> freeze(kernel, name -> definitions.get(name) == at ? available.get(name) : null,
                         replay.kernels(), rows, steps);
                 default -> null;
