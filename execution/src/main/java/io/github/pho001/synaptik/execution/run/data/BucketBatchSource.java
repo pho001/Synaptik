@@ -37,16 +37,17 @@ public final class BucketBatchSource implements BatchSource {
     private boolean poisoned;
 
     BucketBatchSource(List<? extends BatchSource> sources, boolean shuffle, long seed) {
-        if (sources.isEmpty()) throw new IllegalArgumentException("Buckets must not be empty");
+        children = List.copyOf(sources);
+        if (children.isEmpty()) throw new IllegalArgumentException("Buckets must not be empty");
         var seen = Collections.newSetFromMap(new IdentityHashMap<BatchSource, Boolean>());
         var family = new ArrayList<List<TensorDescriptor>>();
         var identities = new ArrayList<String>();
         var initialStates = new ArrayList<BatchSourceState>();
-        exampleCounts = new long[sources.size()];
-        counts = new long[sources.size()];
+        exampleCounts = new long[children.size()];
+        counts = new long[children.size()];
         long total = 0, exampleTotal = 0;
-        for (int i = 0; i < sources.size(); i++) {
-            BatchSource child = Objects.requireNonNull(sources.get(i), "child");
+        for (int i = 0; i < children.size(); i++) {
+            BatchSource child = children.get(i);
             if (!seen.add(child)) throw new IllegalArgumentException("Duplicate bucket source");
             var cursor = child.snapshot();
             initialStates.add(cursor);
@@ -81,7 +82,6 @@ public final class BucketBatchSource implements BatchSource {
             }
         }
         if (family.isEmpty() || total > Integer.MAX_VALUE - 8) throw new IllegalArgumentException("Bucket schedule exceeds array limits");
-        children = List.copyOf(sources);
         admitted = List.copyOf(initialStates);
         signatures = List.copyOf(family);
         batches = (int) total;

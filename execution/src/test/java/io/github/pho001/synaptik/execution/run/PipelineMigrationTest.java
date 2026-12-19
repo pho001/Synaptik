@@ -113,7 +113,7 @@ class PipelineMigrationTest {
         var values = new TreeMap<>(original.configuration());
         values.keySet().removeIf(key -> key.startsWith("validation."));
         var source = directory.resolve("mixed-providers.synmodel");
-        try (var buckets = BatchSources.bucketed(List.of(programmaticRows(2), programmaticRows(4))).build()) {
+        try (var buckets = BatchSources.bucketed(List.of(programmaticRows(2), programmaticRows(4)), false, 0)) {
             buckets.peek();
             buckets.advance();
             var validation = buckets.snapshot();

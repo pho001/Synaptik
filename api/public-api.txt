@@ -3962,13 +3962,9 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchFiles#write
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchFiles#writeVariable(java.nio.file.Path,long,java.lang.Iterable<io.github.pho001.synaptik.execution.run.TrainingBatch>):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchFiles#writeVariable(java.nio.file.Path,long,java.lang.Iterable<io.github.pho001.synaptik.execution.run.TrainingBatch>,io.github.pho001.synaptik.execution.run.data.BatchFileLimits):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources#batchDescriptors(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,int):java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor> public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources#bucketed(java.util.List<? extends io.github.pho001.synaptik.execution.run.BatchSource>):io.github.pho001.synaptik.execution.run.data.BatchSources.BucketBuilder public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources#bucketed(java.util.List<? extends io.github.pho001.synaptik.execution.run.BatchSource>,boolean,long):io.github.pho001.synaptik.execution.run.data.BucketBatchSource public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources#from(io.github.pho001.synaptik.data.Dataset<? extends java.util.List<io.github.pho001.synaptik.execution.HostValue>>):io.github.pho001.synaptik.execution.run.data.BatchSources.Builder public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources#lazy(io.github.pho001.synaptik.data.Dataset<? extends java.util.List<io.github.pho001.synaptik.execution.HostValue>>):io.github.pho001.synaptik.execution.run.data.BatchSources.LazyBuilder public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources.BucketBuilder#build():io.github.pho001.synaptik.execution.run.data.BucketBatchSource public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources.BucketBuilder#ordered():io.github.pho001.synaptik.execution.run.data.BatchSources.BucketBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources.BucketBuilder#seed(long):io.github.pho001.synaptik.execution.run.data.BatchSources.BucketBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources.BucketBuilder#shuffle(long):io.github.pho001.synaptik.execution.run.data.BatchSources.BucketBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources.Builder#batchSize(int):io.github.pho001.synaptik.execution.run.data.BatchSources.Builder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources.Builder#build():io.github.pho001.synaptik.execution.run.data.MemoryBatchSource public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.BatchSources.Builder#lastBatch(io.github.pho001.synaptik.data.sampling.LastBatch):io.github.pho001.synaptik.execution.run.data.BatchSources.Builder public
@@ -8606,7 +8602,6 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.run.ValidationProgress fina
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.BatchFileLimits final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.BatchFiles final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.BatchSources final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.BatchSources.BucketBuilder final public static class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.BatchSources.Builder final public static class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.BatchSources.LazyBuilder final public static class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.data.BucketBatchSource final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.run.BatchSource

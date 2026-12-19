@@ -66,7 +66,7 @@ class BucketBatchSourceTest {
         });
         var first = lazyChild(1, dataset).prefetch(1).build();
         var second = child(2, 3, 0, new AtomicInteger());
-        try (var source = BatchSources.bucketed(List.of(first, second)).ordered().build()) {
+        try (var source = BatchSources.bucketed(List.of(first, second), false, 17)) {
             for (long i = 0; i < first.batchesPerEpoch(); i++) {
                 source.peek();
                 source.advance();
@@ -77,6 +77,8 @@ class BucketBatchSourceTest {
             source.nextEpoch();
 
             var cursor = BucketCursor.decode(saved.payload(), 2);
+            assertEquals(17, cursor.seed());
+            assertFalse(cursor.shuffle());
             var later = cursor.children().getLast();
             byte[] damaged = later.payload();
             damaged[damaged.length - 1] = 2;
@@ -127,7 +129,7 @@ class BucketBatchSourceTest {
     @Test void failedChildPreparationLeavesEarlierChildrenAndCachedPeekUntouched() throws Exception {
         var first = child(1, 5, 0, new AtomicInteger());
         var second = new FailingRestore(child(2, 7, 0, new AtomicInteger()));
-        try (var source = BatchSources.bucketed(List.of(first, second)).ordered().build()) {
+        try (var source = BatchSources.bucketed(List.of(first, second), false, 17)) {
             var start = source.snapshot();
             source.peek(); source.advance();
             var current = source.peek();
@@ -142,11 +144,29 @@ class BucketBatchSourceTest {
         }
     }
 
+    @Test void validationCannotChangeWhichChildrenAreAdopted() throws Exception {
+        var children = new ArrayList<BatchSource>();
+        try (var first = child(1, 5, 0, new AtomicInteger());
+             var replacement = child(2, 6, 0, new AtomicInteger())) {
+            children.add(new FailingRestore(first) {
+                @Override public BatchSourceState snapshot() {
+                    children.set(0, replacement);
+                    return super.snapshot();
+                }
+            });
+            try (var source = BatchSources.bucketed(children, false, 0)) {
+                assertSame(first.peek(), source.peek());
+            }
+            assertThrows(IllegalStateException.class, first::peek);
+            assertNotNull(replacement.peek());
+        }
+    }
+
     @Test void failedBuildLeavesChildrenCallerOwnedAndDuplicateReferencesReject() throws Exception {
         try (var child = child(1, 5, 0, new AtomicInteger())) {
-            assertThrows(IllegalArgumentException.class, () -> BatchSources.bucketed(List.of(child, child)).build());
+            assertThrows(IllegalArgumentException.class, () -> BatchSources.bucketed(List.of(child, child), false, 0));
             assertNotNull(child.peek());
-            assertThrows(IllegalArgumentException.class, () -> BatchSources.bucketed(List.of()).build());
+            assertThrows(IllegalArgumentException.class, () -> BatchSources.bucketed(List.of(), false, 0));
         }
     }
 
@@ -162,7 +182,7 @@ class BucketBatchSourceTest {
         });
         var blocked = lazyChild(1, dataset).prefetch(1).build();
         var other = child(2, 7, 0, new AtomicInteger());
-        var source = BatchSources.bucketed(List.of(blocked, other)).ordered().build();
+        var source = BatchSources.bucketed(List.of(blocked, other), false, 0);
         try {
             source.peek(); assertTrue(entered.await(5, TimeUnit.SECONDS));
             source.advance();
@@ -174,8 +194,8 @@ class BucketBatchSourceTest {
     }
 
     private static BucketBatchSource source(long interleave, long firstSeed, long secondSeed, int ahead, AtomicInteger reads) throws IOException {
-        return BatchSources.bucketed(List.of(child(1, firstSeed, ahead, reads), child(2, secondSeed, ahead, reads)))
-                .shuffle(interleave).build();
+        return BatchSources.bucketed(List.of(child(1, firstSeed, ahead, reads), child(2, secondSeed, ahead, reads)),
+                true, interleave);
     }
     private static LazyBatchSource child(int width, long seed, int ahead, AtomicInteger reads) throws IOException {
         var dataset = Datasets.indexed(4, "width=" + width, (index, context) -> {
@@ -196,7 +216,7 @@ class BucketBatchSourceTest {
         }
         return result;
     }
-    private static final class FailingRestore implements BatchSource {
+    private static class FailingRestore implements BatchSource {
         private final BatchSource delegate;
         int failures;
         FailingRestore(BatchSource delegate) { this.delegate = delegate; }

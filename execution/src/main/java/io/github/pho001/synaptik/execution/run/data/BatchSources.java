@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.data.Dataset;
 import io.github.pho001.synaptik.data.sampling.BatchSampler;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -37,59 +38,12 @@ public final class BatchSources {
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
      * @param children nonempty distinct pristine child sources transferred to the composite, preserving each child's within-source order
-     * @return a builder transferring pristine children into one global deterministic source schedule
+     * @param shuffle whether to interleave children in a deterministic shuffled order
+     * @param seed global schedule seed retained in the cursor even for ordered epochs
+     * @return a source owning the children after successful construction
      */
-    public static BucketBuilder bucketed(List<? extends io.github.pho001.synaptik.execution.run.BatchSource> children) {
-        return new BucketBuilder(children);
-    }
-
-    /**
-     * Configures one owned global schedule over pristine children; scheduling does not reorder a child's batches.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
-     */
-    public static final class BucketBuilder {
-        private final List<? extends io.github.pho001.synaptik.execution.run.BatchSource> children;
-        private boolean shuffle;
-        private long seed;
-
-        private BucketBuilder(List<? extends io.github.pho001.synaptik.execution.run.BatchSource> children) {
-            this.children = List.copyOf(children);
-        }
-
-        /**
-         * Selects deterministic seeded permutation while preserving each bucket child's internal order.
-         *
-         * <p>Consumer example (explicit initialization and ownership):</p>
-         * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
-         * @param seed explicit deterministic source/sampler seed, independent of native graph RNG state
-         * @return this builder with deterministic shuffling enabled and the supplied seed recorded
-         */
-        public BucketBuilder shuffle(long seed) { this.shuffle = true; this.seed = seed; return this; }
-        /**
-         * Selects original sample/child order instead of shuffled membership scheduling.
-         *
-         * <p>Consumer example (explicit initialization and ownership):</p>
-         * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
-         * @return this builder with shuffling disabled
-         */
-        public BucketBuilder ordered() { this.shuffle = false; return this; }
-        /**
-         * Changes the reproducibility seed without implicitly enabling shuffling.
-         *
-         * <p>Consumer example (explicit initialization and ownership):</p>
-         * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
-         * @param seed explicit deterministic source/sampler seed, independent of native graph RNG state
-         * @return this builder with the new reproducibility seed and unchanged shuffle enablement
-         */
-        public BucketBuilder seed(long seed) { this.seed = seed; return this; }
-        /**
-         * Validates required batching declarations and publishes the configured source, with ownership as documented by the builder.
-         *
-         * <p>Consumer example (explicit initialization and ownership):</p>
-         * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="sourceAdapters"}
-         * @return an owned global bucket source, taking ownership of its pristine children
-         */
-        public BucketBatchSource build() { return new BucketBatchSource(children, shuffle, seed); }
+    public static BucketBatchSource bucketed(List<? extends BatchSource> children, boolean shuffle, long seed) {
+        return new BucketBatchSource(children, shuffle, seed);
     }
 
     /**

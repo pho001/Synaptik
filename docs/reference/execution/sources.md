@@ -10,7 +10,7 @@ Choose how to supply detached CPU batches before opening a run. These adapters d
 | --- | --- | --- |
 | A dataset whose samples you can capture up front | `BatchSources.from(dataset)` | Reads all rows at build time; retains values, not the dataset |
 | An addressed dataset to decode on demand | `BatchSources.lazy(dataset)` | Borrows the dataset; optional bounded CPU prefetch |
-| Several fixed signatures, such as sequence widths | `BatchSources.bucketed(children)` | Owns child sources and schedules them within one global epoch |
+| Several fixed signatures, such as sequence widths | `BatchSources.bucketed(children, shuffle, seed)` | Owns child sources and schedules them within one global epoch |
 | Batches already stored in a fixed-batch file | [`BatchFiles.open`](#fixed-batch-files) | The returned source owns the file channel |
 
 Use [pipeline properties](#closed-schema-pipeline-configuration) when the input is a declarative numeric, image or text recipe. See the [data guide](../../guides/data.md), [host values](host-values.md) and [runner ownership](runners.md) for how these pieces fit together.
@@ -23,7 +23,7 @@ Use [pipeline properties](#closed-schema-pipeline-configuration) when the input 
 
 `BatchSources.lazy(dataset)` instead creates a `LazyBuilder`. It requires `.sampleDescriptors(descriptors)`, `.batchSize(n)`, and `.lastBatch(policy)`. Sample descriptors must be nonempty, concrete and fixed; the dataset must have a stable nonblank identity and deterministic immutable-indexed callbacks safe to use on a CPU worker. `.seed(seed)` changes the seed without enabling shuffle, `.shuffle(seed)` does both, `.ordered()` disables shuffle, and `.prefetch(ahead)` permits a nonnegative number of future CPU batches beyond the current one. Zero uses the numerical owner thread. `build()` captures metadata without decoding a row or starting a worker, and borrows rather than owns the dataset.
 
-`BatchSources.bucketed(children)` starts a `BucketBuilder`: children must be distinct, nonempty, pristine at epoch/position zero, with concrete declared signatures and compatible input counts/dtypes. `.shuffle(seed)`, `.ordered()`, and `.seed(seed)` control deterministic **global child scheduling**, preserving within-child order. `build()` returns a `BucketBatchSource` that owns and closes every child and exposes one global epoch/cursor. Child cursors must not be mutated independently after transfer. The composite validates all restore candidates before mutation, rolls children back on a partial failure, and becomes unusable if rollback itself cannot restore its invariants. One runner/session carries shared optimizer state across bucket widths; it does not train independent models per bucket.
+`BatchSources.bucketed(children, shuffle, seed)` creates one global schedule over distinct, nonempty children at epoch and position zero. Children must declare concrete signatures with compatible input counts and dtypes. Shuffling changes the global order while preserving each child's own order. The cursor retains the seed in both modes. On success the returned `BucketBatchSource` owns and closes every child. Use the composite alone to advance or restore the shared cursor. Restoration prepares every child before committing any cursor. One runner carries optimizer state across bucket widths.
 
 ```mermaid
 flowchart LR

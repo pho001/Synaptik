@@ -672,7 +672,7 @@ public final class TrainingExamples {
                 source.validateRestore(start);
                 source.restore(start); // Back to epoch 0, position 0; no prefetch is serialized.
             }
-            try (var buckets = BatchSources.bucketed(List.of(eager, lazy)).shuffle(17).ordered().seed(17).build()) {
+            try (var buckets = BatchSources.bucketed(List.of(eager, lazy), false, 17)) {
                 // Ownership of eager/lazy transfers to buckets; their extra close calls are idempotent.
                 // Before: scalar samples 1,2 in each child; global cursor epoch=0, position=0.
                 var initial = buckets.snapshot();

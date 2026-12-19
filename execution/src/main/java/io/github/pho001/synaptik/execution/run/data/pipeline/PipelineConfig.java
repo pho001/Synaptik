@@ -813,8 +813,7 @@ public final class PipelineConfig {
                 // Map before selecting: labels and augmentation coordinates retain original indices.
                 children.add(lazy(text(files, identity, plan.length()).select(plan.indices()), plan.length(), seed ^ (0x9e3779b97f4a7c15L * plan.length())));
             }
-            var builder = BatchSources.bucketed(children).seed(seed);
-            return (shuffle ? builder.shuffle(seed) : builder.ordered()).build();
+            return BatchSources.bucketed(children, shuffle, seed);
         } catch (IOException | RuntimeException | Error failure) {
             for (BatchSource child : children) {
                 try { child.close(); } catch (Throwable cleanup) { failure.addSuppressed(cleanup); }

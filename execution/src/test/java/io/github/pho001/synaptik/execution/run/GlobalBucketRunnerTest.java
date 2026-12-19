@@ -139,8 +139,8 @@ class GlobalBucketRunnerTest {
     }
 
     private static Recording source(long seed, int ahead) throws IOException {
-        return new Recording(BatchSources.bucketed(List.of(child(2, seed + 1, ahead), child(3, seed + 2, ahead)))
-                .shuffle(seed).build());
+        return new Recording(BatchSources.bucketed(List.of(child(2, seed + 1, ahead), child(3, seed + 2, ahead)),
+                true, seed));
     }
     private static LazyBatchSource child(int batchSize, long seed, int ahead) throws IOException {
         var dataset = Datasets.indexed(6, "global-bucket=" + batchSize, (index, context) -> List.of(
