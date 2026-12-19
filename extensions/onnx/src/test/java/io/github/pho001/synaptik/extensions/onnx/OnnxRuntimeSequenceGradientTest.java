@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.extensions.onnx;
 
 import com.google.protobuf.ByteString;
 import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
@@ -508,12 +509,20 @@ class OnnxRuntimeSequenceGradientTest {
                 .addNode(node("Mul", "loss", "sum", "factor"))
                 .addNode(gradient(List.of("x"), List.of(), List.of("dx"), "replacement"))
                 .addOutput(OnnxValueTypes.port("dx", unranked));
-        eachCpu(graph, session -> {
+        var model = loadNative(graph);
+        for (var backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(model).compileInference()) {
             var x = floats(Shape.of(2), 3, 5);
             var point = floats(Shape.of(2, 3), 1, 2, 3, 4, 5, 6);
             verify(session.runValues(List.of(x, point)).getFirst(), floats(Shape.of(2, 3), 8, 8, 8, 8, 8, 8));
             verify(session.runValues(List.of(x, x)).getFirst(), floats(Shape.of(2), 3, 3));
-        });
+        }
+        // A direct ONNX tensor port must declare its rank. The native model can
+        // preserve both replacement ranks; narrowing the port would change its contract.
+        var destination = directory.resolve("exported.onnx");
+        var refusal = assertThrows(IOException.class, () -> Onnx.write(destination, model, Onnx.WeightStorage.AUTO));
+        assertTrue(refusal.getMessage().contains("input 'replacement' (FLOAT) requires a declared rank"), refusal::getMessage);
+        assertFalse(Files.exists(destination));
     }
 
     @Test void gradientRebindsOriginalReshapeAndGatherOperandsWithoutChangingForward() throws Exception {
@@ -1656,14 +1665,18 @@ class OnnxRuntimeSequenceGradientTest {
                 .addAllStrings(values.stream().map(ByteString::copyFromUtf8).toList());
     }
 
-    private void eachCpu(GraphProto.Builder graph, Consumer<InferenceSession> check) throws Exception {
+    private ModelArtifact loadNative(GraphProto.Builder graph) throws Exception {
         var source = directory.resolve("source.onnx");
         Files.write(source, ModelProto.newBuilder().setIrVersion(9).setGraph(graph)
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(19))
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setDomain(TRAINING).setVersion(1)).build().toByteArray());
         var artifact = directory.resolve("native.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var nativeModel = Artifacts.load(artifact);
+        return Artifacts.load(artifact);
+    }
+
+    private void eachCpu(GraphProto.Builder graph, Consumer<InferenceSession> check) throws Exception {
+        var nativeModel = loadNative(graph);
         var exported = directory.resolve("exported.onnx");
         Onnx.write(exported, nativeModel, Onnx.WeightStorage.AUTO);
         var imported = Onnx.read(exported);
