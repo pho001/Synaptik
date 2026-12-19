@@ -596,12 +596,14 @@ public final class TrainingExamples {
                 source.restore(initialCursor);
                 if (source.peek().inputs().getFirst().toDoubleArray()[0] != 1) throw new AssertionError("Pipeline cursor");
             }
+            var ordered = io.github.pho001.synaptik.data.sampling.SplitOrder.ORDERED;
+            var selected = ordered.select(rows.size(), 2, 17);
+            if (!selected.stream().boxed().toList().equals(List.of(2, 3))) throw new AssertionError("Validation indices");
             var request = new io.github.pho001.synaptik.execution.run.data.DataSplits.Request(properties, true,
-                    directory.resolve("partitions"), .5, 17,
-                    io.github.pho001.synaptik.execution.run.data.DataSplits.Order.ORDERED, List.of());
+                    directory.resolve("partitions"), .5, 17, ordered, List.of());
             var randomRequest = new io.github.pho001.synaptik.execution.run.data.DataSplits.Request(properties, true,
                     directory.resolve("random-partitions"), .5, 17,
-                    io.github.pho001.synaptik.execution.run.data.DataSplits.Order.RANDOM, List.of());
+                    io.github.pho001.synaptik.data.sampling.SplitOrder.RANDOM, List.of());
             var randomPlan = io.github.pho001.synaptik.execution.run.data.DataSplits.plan(randomRequest);
             // RANDOM uses seed 17 for membership; planning alone creates no destination or moves no cursor.
             if (randomPlan.validationSamples() != 2 || Files.exists(randomRequest.destination()))

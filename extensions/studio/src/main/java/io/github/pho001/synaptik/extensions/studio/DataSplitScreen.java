@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.extensions.studio;
 
+import io.github.pho001.synaptik.data.sampling.SplitOrder;
 import io.github.pho001.synaptik.execution.run.data.DataSplits;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -66,7 +67,7 @@ final class DataSplitScreen {
                 try {
                     var axes = fields.get(3).value().isBlank() ? List.<Integer>of() : java.util.Arrays.stream(fields.get(3).value().split(",")).map(String::trim).map(Integer::parseInt).toList();
                     var request = new DataSplits.Request(input, pipeline, Path.of(fields.get(2).value()), Double.parseDouble(fields.getFirst().value()) / 100,
-                            Long.parseLong(fields.get(1).value()), random ? DataSplits.Order.RANDOM : DataSplits.Order.ORDERED, axes);
+                            Long.parseLong(fields.get(1).value()), random ? SplitOrder.RANDOM : SplitOrder.ORDERED, axes);
                     var plan = TuiScreens.load(console, "Inspect split source and count samples", () -> DataSplits.plan(request));
                     if (plan == null) continue;
                     var review = new ArrayList<String>();

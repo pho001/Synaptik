@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.execution.run.data;
 
 import io.github.pho001.synaptik.data.ManifestRow;
 import io.github.pho001.synaptik.data.sampling.BatchSampler;
+import io.github.pho001.synaptik.data.sampling.SplitOrder;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
@@ -20,8 +21,8 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.Properties;
-import java.util.Random;
 import java.util.TreeMap;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
@@ -43,22 +44,6 @@ import java.util.function.Consumer;
 public final class DataSplits {
     private DataSplits() {}
     /**
-     * Sample-membership selection, independent of subsequent per-epoch source shuffling.
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
-     */
-    public enum Order {
-        /**
-         * Select the reviewed validation count with the request's seeded random membership.
-         * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
-         */
-        RANDOM,
-        /**
-         * Select trailing samples as validation while preserving original within-partition order.
-         * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pipelineAndSplit"}
-         */
-        ORDERED
-    }
-    /**
      * Immutable sample-level physical split request; source/destination paths are normalized, not opened by construction.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
@@ -72,7 +57,7 @@ public final class DataSplits {
      * @param sampleAxes one explicit example-axis index per fixed-batch input, or empty to require unambiguous inference
      */
     public record Request(Path source, boolean pipeline, Path destination, double validationFraction,
-                          long seed, Order order, List<Integer> sampleAxes) {
+                          long seed, SplitOrder order, List<Integer> sampleAxes) {
         /**
          * Validates and snapshots the immutable Request components described by this record.
          *
@@ -85,7 +70,12 @@ public final class DataSplits {
          * @param order RANDOM seeded sample membership or ORDERED trailing validation membership
          * @param sampleAxes one explicit example-axis index per fixed-batch input, or empty to require unambiguous inference
          */
-        public Request { source = source.toAbsolutePath().normalize(); destination = destination.toAbsolutePath().normalize(); sampleAxes = List.copyOf(sampleAxes); }
+        public Request {
+            source = source.toAbsolutePath().normalize();
+            destination = destination.toAbsolutePath().normalize();
+            Objects.requireNonNull(order, "order");
+            sampleAxes = List.copyOf(sampleAxes);
+        }
     }
     /**
      * Reviewed source identity/geometry and actual rounded membership counts checked again before split publication.
@@ -210,7 +200,7 @@ public final class DataSplits {
             var pipeline = PipelineConfig.load(request.source());
             int samples = pipeline.sampleRows().size();
             int valid = validationCount(request, samples, pipeline.batchSize());
-            var selected = membership(samples, valid, request.seed(), request.order());
+            var selected = request.order().select(samples, valid, request.seed());
             var inspection = pipeline.inspectForSplit(() -> false);
             verifyBatchCoverage(pipeline, inspection, selected);
             var reviewed = new ReviewedPipeline(pipeline.configuration(), pipeline.sampleRows(), inspection);
@@ -250,7 +240,7 @@ public final class DataSplits {
         }
         int valid = validationCount(request, samples, batchSize);
         return new Plan(request, samples, batchSize, valid, axes, descriptors, identity, bytes,
-                membership(samples, valid, request.seed(), request.order()), null);
+                request.order().select(samples, valid, request.seed()), null);
     }
 
     private static int validationCount(Request request, int samples, int batchSize) throws IOException {
@@ -331,14 +321,6 @@ public final class DataSplits {
         }
     }
 
-    static BitSet membership(int total, int valid, long seed, Order order) {
-        BitSet selected = new BitSet(total);
-        if (order == Order.ORDERED) { selected.set(total - valid, total); return selected; }
-        // Random selection is bounded to one bit per example; keep that selection until publication.
-        Random random = new Random(seed); int needed = valid;
-        for (int i = 0; i < total; i++) if (random.nextInt(total - i) < needed) { selected.set(i); needed--; }
-        return selected;
-    }
     private static void copyPipeline(Plan plan, Path staging, BooleanSupplier cancelled, Consumer<Progress> progress) throws IOException {
         Path training = staging.resolve("train");
         Path validation = staging.resolve("validation");

@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.execution.run.data;
 
 import io.github.pho001.synaptik.data.ManifestRow;
+import io.github.pho001.synaptik.data.sampling.SplitOrder;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
@@ -30,7 +31,8 @@ class DataSplitsTest {
         assertEquals(6, plan.trainingSamples()); assertEquals(4, plan.validationSamples());
         var result = DataSplits.create(plan, () -> false, ignored -> {});
         var train = values(result.training()); var valid = values(result.validation());
-        assertEquals(6, train.size()); assertEquals(4, valid.size());
+        assertEquals(6, train.size());
+        assertEquals(List.of(1L, 2L, 8L, 9L), valid);
         assertTrue(java.util.Collections.disjoint(train, valid));
         var all = new HashSet<>(train); all.addAll(valid); assertEquals(10, all.size());
         assertArrayEquals(original, Files.readAllBytes(source));
@@ -45,7 +47,7 @@ class DataSplitsTest {
     }
     @Test void nonLeadingSampleAxesAndOrderedSplitsPreserveTensorLayout() throws Exception {
         Path source = batches("sequence", true);
-        var request = new DataSplits.Request(source, false, directory.resolve("ordered"), .4, 7, DataSplits.Order.ORDERED, List.of(1, 0));
+        var request = new DataSplits.Request(source, false, directory.resolve("ordered"), .4, 7, SplitOrder.ORDERED, List.of(1, 0));
         var result = DataSplits.create(DataSplits.plan(request), () -> false, ignored -> {});
         try (var valid = BatchFiles.open(result.validation())) {
             assertArrayEquals(new long[]{6,7,106,107,206,207}, valid.peek().inputs().getFirst().toLongArray());
@@ -85,7 +87,7 @@ class DataSplitsTest {
         assertEquals(reviewed.length, changed.length);
 
         var request = new DataSplits.Request(source, false, directory.resolve("native-split"), .4, 0,
-                DataSplits.Order.ORDERED, List.of(0, 0));
+                SplitOrder.ORDERED, List.of(0, 0));
         var plan = DataSplits.plan(request);
         var replaced = new AtomicBoolean();
         var failure = assertThrows(IOException.class, () -> DataSplits.create(plan, () -> false, progress -> {
@@ -105,7 +107,7 @@ class DataSplitsTest {
     @Test void splitReviewAcceptsEquivalentSettingsButRejectsDifferentBatchGeometry() throws Exception {
         Path source = pipeline();
         var request = new DataSplits.Request(source, true, directory.resolve("normalized-split"), .4, 41,
-                DataSplits.Order.ORDERED, List.of());
+                SplitOrder.ORDERED, List.of());
         var plan = DataSplits.plan(request);
         String equivalent = Files.readString(source).replace("batch.size=1", "batch.size=01")
                 .replace("target.shape=1", "target.shape=01").replace("seed=17", "seed=29\nprefetch=2");
@@ -127,7 +129,7 @@ class DataSplitsTest {
     @Test void physicalSplitIdentityDistinguishesVocabularyBytesWithTheSameTokenIds() throws Exception {
         Path source = bucketedText("REQUIRE_FULL", 1, 2, 1, 2, 1, 2, 1, 2);
         var request = new DataSplits.Request(source, true, directory.resolve("vocabulary-newlines"), .5, 0,
-                DataSplits.Order.ORDERED, List.of());
+                SplitOrder.ORDERED, List.of());
         var review = DataSplits.plan(request);
         var vocabulary = directory.resolve("vocabulary.txt");
         try (var before = PipelineConfig.load(source).open()) {
@@ -147,6 +149,7 @@ class DataSplitsTest {
         Path source = pipeline();
         var result = DataSplits.create(DataSplits.plan(request(source, true, "pipeline-split", .4, List.of())), () -> false, ignored -> {});
         assertEquals(14, result.files());
+        assertEquals(List.of("1", "2", "8", "9"), manifestTargets(result.validation()));
         var config = PipelineConfig.load(result.training());
         assertEquals("true", config.configuration().get("shuffle"));
         assertEquals("false", PipelineConfig.load(result.validation()).configuration().get("shuffle"));
@@ -286,7 +289,7 @@ class DataSplitsTest {
         Path config = bucketedText("REQUIRE_FULL", 1, 2, 3, 1);
         Files.writeString(config, Files.readString(config).replace("text.buckets=1,2", "text.length=2"));
         var request = new DataSplits.Request(config, true, directory.resolve("invalid-fixed-sample"),
-                .5, 41, DataSplits.Order.ORDERED, List.of());
+                .5, 41, SplitOrder.ORDERED, List.of());
         var preview = assertThrows(IOException.class, () -> DataSplits.plan(request));
         assertTrue(preview.getMessage().contains("sample[2]"), preview::getMessage);
         assertTrue(preview.getMessage().contains("Text sample exceeds text.length: 2"), preview::getMessage);
@@ -324,7 +327,7 @@ class DataSplitsTest {
         for (String policy : List.of("REQUIRE_FULL", "DROP")) {
             Path config = bucketedText(policy, 1, 2, 1, 2);
             var request = new DataSplits.Request(config, true, directory.resolve("bucket-tails-" + policy),
-                    .5, 41, DataSplits.Order.ORDERED, List.of());
+                    .5, 41, SplitOrder.ORDERED, List.of());
             assertThrows(IOException.class, () -> DataSplits.plan(request), policy);
             assertFalse(Files.exists(request.destination()));
         }
@@ -376,7 +379,7 @@ class DataSplitsTest {
                     text.truncate=%s
                     """.formatted(bucketed ? "text.buckets=2,3" : "text.length=3", side, side));
             var request = new DataSplits.Request(config, true, directory.resolve("split-" + side),
-                    .5, 41, DataSplits.Order.ORDERED, List.of());
+                    .5, 41, SplitOrder.ORDERED, List.of());
             var plan = DataSplits.plan(request);
             assertEquals(2, plan.batchSize());
             assertEquals(4, plan.trainingSamples());
@@ -493,7 +496,7 @@ class DataSplitsTest {
     }
 
     private DataSplits.Request request(Path source, boolean pipeline, String output, double fraction, List<Integer> axes) {
-        return new DataSplits.Request(source, pipeline, directory.resolve(output), fraction, 41, DataSplits.Order.RANDOM, axes);
+        return new DataSplits.Request(source, pipeline, directory.resolve(output), fraction, 41, SplitOrder.RANDOM, axes);
     }
     private Path batches(String name, boolean sequence) throws Exception {
         Path path = directory.resolve(name); var batches = new ArrayList<TrainingBatch>();

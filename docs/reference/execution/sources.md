@@ -78,7 +78,7 @@ For text the ABI is I64 token IDs, optional BOOL mask, optional I64 lengths, the
 
 ## Physical train/validation splits
 
-`DataSplits.Request(source,pipeline,destination,validationFraction,seed,order,sampleAxes)` is an immutable reviewed request: `pipeline` chooses properties versus fixed-batch input; fraction is finite in `(0,1)`; `Order.RANDOM` uses seeded membership, `ORDERED` takes the trailing validation samples. `sampleAxes` is empty for unambiguous fixed-file inference or specifies one example axis per input tensor. Ambiguous equal-sized axes require explicit choices. This operates at **sample level**, not by assigning whole existing batches.
+`DataSplits.Request(source,pipeline,destination,validationFraction,seed,order,sampleAxes)` is an immutable reviewed request: `pipeline` chooses properties versus fixed-batch input; fraction is finite in `(0,1)`; `SplitOrder.RANDOM` uses seeded membership, `SplitOrder.ORDERED` takes the trailing validation samples. `sampleAxes` is empty for unambiguous fixed-file inference or specifies one example axis per input tensor. Ambiguous equal-sized axes require explicit choices. This operates at **sample level**, not by assigning whole existing batches.
 
 `plan(request)` selects and records the sample membership. Actual validation counts are rounded and fixed-batch splits preserve full batch geometry. `trainingSamples()`, `training()`, and `validation()` expose actual counts and entry points. For a raw pipeline, every nonempty length bucket in each partition must retain all its selected samples in full batches. The preview rejects an incompatible split under either `REQUIRE_FULL` or `DROP`, even if ordinary sampling could drop a tail.
 
