@@ -178,10 +178,10 @@ final class RecordedLoopMasks {
         return null;
     }
 
-    private static If record(If branch, Port predicate, boolean batched, Function<String, ValueType> visible,
-                             Supplier<String> fresh) {
-        var yes = recordBody(branch.whenTrue(), batched, visible, fresh);
-        var no = recordBody(branch.whenFalse(), batched, visible, fresh);
+    private static If record(If branch, Port predicate, DirectMasks masks, boolean batched,
+                             Function<String, ValueType> visible, Supplier<String> fresh) {
+        var yes = recordBody(branch.whenTrue(), masks, batched, visible, fresh);
+        var no = recordBody(branch.whenFalse(), masks, batched, visible, fresh);
         if (yes == null || no == null) return null;
         int originals = branch.outputs().size();
         if (yes.outputs().size() == originals && no.outputs().size() == originals) return null;
@@ -231,7 +231,7 @@ final class RecordedLoopMasks {
                 switch (unannotated(step)) {
                     case If branch -> {
                         var predicate = bind(new Port(branch.condition(), PREDICATE), steps, fresh);
-                        recorded = record(branch, predicate, batched, visible, fresh);
+                        recorded = record(branch, predicate, directMasks, batched, visible, fresh);
                         observations.add(predicate);
                     }
                     case Scan scan when !batched -> recorded = RecordedScanMasks.recordNested(scan, visible, fresh);
@@ -420,8 +420,13 @@ final class RecordedLoopMasks {
 
     private static Port placeholder(Port observation, List<Step> steps, Supplier<String> fresh) {
         var descriptor = ((ValueType.Tensor) observation.type()).descriptor();
+        var shape = descriptor.shape();
+        // Keep the rank and fixed axes, but store no payload for a variable mask
+        // in an inactive arm. Only the recorded predicate determines which row is read.
+        var placeholder = shape.isFullyStatic() ? shape : Shape.of(shape.dimensions().stream()
+                .mapToLong(axis -> axis instanceof StaticDimension fixed ? fixed.size() : 0L).toArray());
         var zero = StructuredOps.kernel(List.of(), List.of(fresh.get()),
-                ignored -> List.of(Tensor.full(descriptor.shape(), ScalarValue.zero(descriptor.dataType()))));
+                ignored -> List.of(Tensor.full(placeholder, ScalarValue.zero(descriptor.dataType()))));
         steps.add(zero);
         return zero.outputs().getFirst();
     }

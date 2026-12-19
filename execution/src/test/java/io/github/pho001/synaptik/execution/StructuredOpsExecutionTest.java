@@ -67,6 +67,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -1658,11 +1659,11 @@ class StructuredOpsExecutionTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"xla", "iree"})
-    void recordedLoopKeepsExactVariableMaskRowsThroughAnEarlyExit(String backend) {
-        var matrix = type(DataType.FLOAT32, Shape.ofDimensions(DimensionExpressions.unknown(0, Optional.empty()),
-                DimensionExpressions.unknown(0, Optional.empty())));
-        var rows = new Port("rows", new ValueType.Sequence(matrix));
+    @CsvSource({"xla, false", "iree, false", "xla, true", "iree, true"})
+    void recordedLoopKeepsExactVariableMaskRowsThroughAnEarlyExit(String backend, boolean conditional) {
+        var rowType = type(DataType.FLOAT32, Shape.ofDimensions(new StaticDimension(1),
+                DimensionExpressions.unknown(0, Optional.empty()), DimensionExpressions.unknown(0, Optional.empty())));
+        var rows = new Port("rows", new ValueType.Sequence(rowType));
         var scale = new Port("scale", FLOAT);
         var limit = new Port("limit", INDEX);
         var stop = new Port("stop", INDEX);
@@ -1673,7 +1674,7 @@ class StructuredOpsExecutionTest {
         var schema = new StateSchema(List.of(stream));
 
         var row = StructuredOps.sequenceAt("row", rows, index);
-        var data = Tensor.input(matrix.descriptor());
+        var data = Tensor.input(rowType.descriptor());
         var multiplier = Tensor.input(FLOAT.descriptor());
         var state = Tensor.input(stream.descriptor());
         var ratio = Tensor.scalar(ScalarValue.float32(.5f));
@@ -1687,14 +1688,33 @@ class StructuredOpsExecutionTest {
                         schema, Map.of(stream.name(), state), Map.of(stream.name(), draw.nextState().tensor())),
                 Map.of(), Map.of(stream.name(), stream.name()));
         var rowSum = StructuredOps.kernel(List.of(sampled), List.of("row_sum"), args -> List.of(args.getFirst().sum()));
-        var total = StructuredOps.kernel(List.of(carry, rowSum.outputs().getFirst()), List.of("total"),
+        var stepsInBody = new java.util.ArrayList<StructuredGraph.Step>(List.of(row));
+        var sum = rowSum.outputs().getFirst();
+        if (conditional) {
+            var choose = StructuredOps.kernel(List.of(index), List.of("choose"),
+                    args -> List.of(args.getFirst().equalTo(Tensor.scalar(ScalarValue.int64(1))).logicalNot()));
+            var withoutDraw = StructuredOps.kernel(List.of(row.outputs().getFirst(), scale), List.of("plain"),
+                    args -> List.of(args.getFirst().mul(args.getLast()).sum()));
+            var branch = StructuredOps.conditional(choose.outputs().getFirst(),
+                    new Block(List.of(), List.of(kernel, rowSum), rowSum.outputs()),
+                    new Block(List.of(), List.of(withoutDraw), withoutDraw.outputs()), List.of("conditional_sum"));
+            stepsInBody.add(choose);
+            stepsInBody.add(branch);
+            sum = branch.outputs().getFirst();
+        } else {
+            stepsInBody.add(kernel);
+            stepsInBody.add(rowSum);
+        }
+        var total = StructuredOps.kernel(List.of(carry, sum), List.of("total"),
                 args -> List.of(args.getFirst().add(args.getLast())));
         var again = StructuredOps.kernel(List.of(index, stop), List.of("again"),
                 args -> List.of(args.getFirst().lessThan(args.getLast())));
         var initial = StructuredOps.kernel(List.of(), List.of("zero", "enter"),
                 _ -> List.of(Tensor.scalar(ScalarValue.float32(0)), Tensor.scalar(ScalarValue.bool(true))));
-        var body = new Block(List.of(index, condition, carry), List.of(row, kernel, rowSum, total, again),
-                List.of(again.outputs().getFirst(), total.outputs().getFirst(), rowSum.outputs().getFirst()));
+        stepsInBody.add(total);
+        stepsInBody.add(again);
+        var body = new Block(List.of(index, condition, carry), stepsInBody,
+                List.of(again.outputs().getFirst(), total.outputs().getFirst(), sum));
         var loop = StructuredOps.loop(Optional.of(limit), Optional.of(initial.outputs().getLast()),
                 List.of(initial.outputs().getFirst()), body, List.of("loss", "sums"));
         var names = new AtomicInteger();
@@ -1721,13 +1741,13 @@ class StructuredOpsExecutionTest {
         var root = new Block(points, steps, List.of(loss, loop.outputs().getLast(), mask, gradient.outputs().getFirst()));
         var artifact = new ModelArtifact(ModelProgram.structured(new StructuredGraph(root, schema)),
                 StateSnapshot.of(schema, Map.of(stream.name(), HostValue.longs(Shape.of(2), 19, 0).toByteArray())));
-        var members = List.of(HostValue.floats(Shape.of(1, 4), 1, 2, 3, 5), HostValue.floats(Shape.of(2, 2), 7, 11, 13, 17),
-                HostValue.floats(Shape.of(0, 2)), HostValue.floats(Shape.of(3, 1), 19, 23, 29));
+        var members = List.of(HostValue.floats(Shape.of(1, 1, 4), 1, 2, 3, 5), HostValue.floats(Shape.of(1, 2, 2), 7, 11, 13, 17),
+                HostValue.floats(Shape.of(1, 0, 2)), HostValue.floats(Shape.of(1, 3, 1), 19, 23, 29));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
              var session = Execution.on(runtime).load(artifact).compileInference()) {
             for (long stepsLimit : new long[]{0, 9}) {
                 int executed = stepsLimit == 0 ? 0 : members.size();
-                var result = session.runValues(List.of(SequenceValue.of(matrix, members), scalar(3),
+                var result = session.runValues(List.of(SequenceValue.of(rowType, members), scalar(3),
                         HostValue.longs(SCALAR, stepsLimit), HostValue.longs(SCALAR, 3)));
                 var masks = ((SequenceValue) result.get(2)).elements();
                 assertEquals(executed, masks.size());
@@ -1737,13 +1757,15 @@ class StructuredOpsExecutionTest {
                 for (int i = 0; i < executed; i++) {
                     var member = members.get(i);
                     var kept = (HostValue) masks.get(i);
-                    assertEquals(member.descriptor().shape(), kept.descriptor().shape());
+                    boolean drew = !conditional || i != 1;
+                    assertEquals(drew ? member.descriptor().shape() : Shape.of(1, 0, 0), kept.descriptor().shape());
                     var weights = member.toFloatArray();
                     var bits = kept.toByteArray();
-                    elements += 3L * weights.length; // Both original draws run; only the second mask is published.
-                    for (int j = 0; j < weights.length; j++) if (bits[j] != 0) {
-                        dx += 2 * weights[j];
-                        sums[i] += 6 * weights[j];
+                    if (drew) elements += 3L * weights.length; // Only the second draw's mask is retained.
+                    for (int j = 0; j < weights.length; j++) {
+                        float factor = drew ? (bits[j] != 0 ? 2 : 0) : 1;
+                        dx += factor * weights[j];
+                        sums[i] += 3 * factor * weights[j];
                     }
                 }
                 assertArrayEquals(sums, ((HostValue) result.get(1)).toFloatArray());

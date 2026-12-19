@@ -36,6 +36,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -149,9 +150,9 @@ class OnnxDropoutLoopGradientTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"xla", "iree"})
-    void variableLoopMaskRowsUseTheForwardDrawButReplacementUsesItsEntry(String backend) throws IOException {
-        var source = writeVariableSource();
+    @CsvSource({"xla, false", "iree, false", "xla, true", "iree, true"})
+    void variableLoopMaskRowsUseTheForwardDrawButReplacementUsesItsEntry(String backend, boolean conditional) throws IOException {
+        var source = writeVariableSource(conditional);
         OnnxConformance.checkPortableRoundTrip(source, source);
         var model = loadNative(source);
         var forwardRows = List.of(HostValue.floats(Shape.of(1, 4), 1, 2, 3, 5),
@@ -166,12 +167,15 @@ class OnnxDropoutLoopGradientTest {
             for (long[] limits : new long[][]{{0, 0}, {0, 3}, {9, 0}, {9, 3}}) {
                 var before = rng(session.snapshot(), backend);
                 var result = session.run(variableInputs(forwardPoint, replacementPoint, limits[0], limits[1]));
-                float forward = weightedKeeps(forwardRows, limits[0] == 0 ? 0 : 4, before[1]);
-                float replacement = weightedKeeps(replacementRows, (int) limits[1], before[1]);
+                int executed = limits[0] == 0 ? 0 : 4;
+                float forward = weightedKeeps(forwardRows, executed, before[1], conditional);
+                float replacement = weightedKeeps(replacementRows, (int) limits[1], before[1], conditional);
                 assertArrayEquals(new float[]{9 * forward}, result.get(0).toFloatArray(), backend);
                 assertArrayEquals(new float[]{6 * forward}, result.get(1).toFloatArray(), backend);
                 assertArrayEquals(new float[]{14 * replacement}, result.get(2).toFloatArray(), backend);
-                assertArrayEquals(new long[]{before[0], before[1] + (limits[0] == 0 ? 0 : 11)}, rng(session.snapshot(), backend));
+                long draws = forwardRows.subList(0, executed).stream().filter(row -> drawsMask(row, conditional))
+                        .mapToLong(row -> row.descriptor().shape().elementCount()).sum();
+                assertArrayEquals(new long[]{before[0], before[1] + draws}, rng(session.snapshot(), backend));
             }
             var before = rng(session.snapshot(), backend);
             assertThrows(IllegalArgumentException.class,
@@ -212,14 +216,24 @@ class OnnxDropoutLoopGradientTest {
                 HostValue.floats(SCALAR, 7), HostValue.longs(SCALAR, pointSteps), replacement.payload(), replacement.shapes());
     }
 
-    private static float weightedKeeps(List<HostValue> rows, int steps, long cursor) {
+    private static boolean drawsMask(HostValue row, boolean conditional) {
+        return !conditional || row.descriptor().shape().toLongArray()[1] > 1;
+    }
+
+    private static float weightedKeeps(List<HostValue> rows, int steps, long cursor, boolean conditional) {
         float total = 0;
-        for (int i = 0; i < steps; i++) for (float value : rows.get(i).toFloatArray())
-            if (splitmix(SEED, cursor++) < 0) total += 2 * value;
+        for (int i = 0; i < steps; i++) {
+            var row = rows.get(i);
+            boolean draws = drawsMask(row, conditional);
+            for (float value : row.toFloatArray()) {
+                if (!draws) total += value;
+                else if (splitmix(SEED, cursor++) < 0) total += 2 * value;
+            }
+        }
         return total;
     }
 
-    private Path writeVariableSource() throws IOException {
+    private Path writeVariableSource(boolean conditional) throws IOException {
         var scalar = FLOAT.descriptor(SCALAR);
         var index = INT.descriptor(SCALAR);
         var condition = BOOL.descriptor(SCALAR);
@@ -233,10 +247,24 @@ class OnnxDropoutLoopGradientTest {
                 .addNode(node("ReduceProd", "row_size", "row_shape"))
                 .addNode(node("Slice", "row_flat", "row_payload", "start", "row_size"))
                 .addNode(node("Reshape", "row", "row_flat", "row_shape").addAttribute(integer("allowzero", 1)))
-                .addNode(node("Mul", "weighted", "row", "scale"))
-                .addNode(node("Dropout", "drawn", "weighted", "", "enter").addAttribute(integer("seed", SEED)))
-                .addNode(node("ReduceSum", "sum", "drawn").addAttribute(integer("keepdims", 0)))
-                .addNode(node("SequenceInsert", "next", "history", "sum"))
+                .addNode(node("Mul", "weighted", "row", "scale"));
+        var draw = node("Dropout", "drawn", "weighted", "", "enter").addAttribute(integer("seed", SEED));
+        if (conditional) {
+            var active = GraphProto.newBuilder().setName("active_mask").addNode(draw)
+                    .addNode(node("ReduceSum", "drawn_sum", "drawn").addAttribute(integer("keepdims", 0)))
+                    .addOutput(valueInfo("drawn_sum", scalar));
+            var inactive = GraphProto.newBuilder().setName("inactive_mask")
+                    .addNode(node("ReduceSum", "plain_sum", "weighted").addAttribute(integer("keepdims", 0)))
+                    .addOutput(valueInfo("plain_sum", scalar));
+            body.addInitializer(tensor("width_axis", INT, SCALAR).addInt64Data(1))
+                    .addNode(node("Gather", "width", "row_shape", "width_axis"))
+                    .addNode(node("Greater", "take_draw", "width", "width_axis"))
+                    .addNode(node("If", "sum", "take_draw").addAttribute(branch("then_branch", active))
+                            .addAttribute(branch("else_branch", inactive)));
+        } else {
+            body.addNode(draw).addNode(node("ReduceSum", "sum", "drawn").addAttribute(integer("keepdims", 0)));
+        }
+        body.addNode(node("SequenceInsert", "next", "history", "sum"))
                 .addNode(node("Less", "again", "i", "last"))
                 .addOutput(valueInfo("again", condition)).addOutput(OnnxValueTypes.port("next", sums));
         var graph = GraphProto.newBuilder().setName("ragged_dropout_gradient")
