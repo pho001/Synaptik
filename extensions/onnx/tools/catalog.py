@@ -36,8 +36,10 @@ NATIVE_API_PATH = Path(__file__).resolve().parents[3] / "api" / "public-api.txt"
 BACKENDS = ("xla", "iree")
 EXPORT_PROFILES = ("standard", "custom-domain", "standard-inference-only",
                    "custom-domain-inference-only")
+# These entry points produce constituent expressions or host results, not a wire form.
+AUTHORING_ONLY_EXPORT_KINDS = {"authoring-composition", "host-construction"}
 EXPORT_KINDS = {"direct", "standard-decomposition", "missing-writer", "custom-domain-only",
-                "not-expressible"}
+                "not-expressible", *AUTHORING_ONLY_EXPORT_KINDS}
 
 
 def sha256(path):
@@ -346,6 +348,8 @@ def join_ownership(catalog, ownership, native_declarations=None):
             raise ValueError(f"unknown or duplicate {entry['symbol']} schema keys: {entry['schemas']}")
         if entry["export_kind"] not in EXPORT_KINDS:
             raise ValueError(f"unknown export kind for {entry['symbol']}: {entry['export_kind']}")
+        if entry["export_kind"] in AUTHORING_ONLY_EXPORT_KINDS and (entry["schemas"] or not entry.get("scope")):
+            raise ValueError(f"standalone schemas or missing scope for {entry['symbol']}")
         if entry["export_kind"] in {"custom-domain-only", "not-expressible"} and not entry.get("observable"):
             raise ValueError(f"missing observable restriction for {entry['symbol']}")
         outgoing.append({**entry, "status": "open", "native_construction": "open",

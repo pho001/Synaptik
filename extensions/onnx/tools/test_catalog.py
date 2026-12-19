@@ -187,8 +187,9 @@ class CatalogTests(unittest.TestCase):
     def test_native_operations_and_authoring_are_inventoried_without_inferred_writer_results(self):
         inventory = catalog.make_catalog()["ownership"]
         outgoing = {entry["symbol"]: entry for entry in inventory["outgoing"]}
-        self.assertEqual([], sorted(symbol for symbol, entry in outgoing.items()
-                                    if entry["export_kind"] == "unclassified"))
+        unclassified = sorted(symbol for symbol, entry in outgoing.items()
+                              if entry["export_kind"] == "unclassified")
+        self.assertEqual([], unclassified, f"Missing export classifications: {', '.join(unclassified)}")
         for key, module, surface in [
             ("SpatialOperation.DescriptorPool", "tensor", "operation"),
             ("GraphOperation.RuntimeLoop", "graph", "operation"),
@@ -225,6 +226,56 @@ class CatalogTests(unittest.TestCase):
         square = next(entry for entry in unassigned if entry["symbol"] == "Tensor.square")
         self.assertEqual("unclassified", square["export_kind"])
         self.assertEqual("open", square["export_profiles"]["standard"])
+
+    def test_outgoing_entries_distinguish_authoring_from_wire_forms(self):
+        outgoing = {row["symbol"]: row for row in catalog.make_catalog()["ownership"]["outgoing"]}
+        for symbol, kind in (
+                ("ChirpZ.plan", "host-construction"),
+                ("ChirpZ.transform", "authoring-composition"),
+                ("GraphOperation.Alias", "missing-writer"),
+                ("StateCapture.captureUpdatesWithValues", "not-expressible")):
+            with self.subTest(symbol=symbol):
+                row = outgoing[symbol]
+                self.assertEqual(kind, row["export_kind"])
+                self.assertEqual([], row["schemas"])
+                self.assertEqual("open", row["export_profiles"]["standard"])
+                self.assertNotIn("witness", row)
+
+        alias = outgoing["Fourier.hfft"]
+        self.assertEqual("Fourier.hfftn", alias["same_export_form_as"])
+        self.assertEqual([], alias["schemas"])
+        self.assertNotIn("witness", alias)
+
+        ownership = add_ownership()
+        ownership["outgoing"][0]["export_kind"] = "authoring-composition"
+        ownership["outgoing"][0]["scope"] = "Builds a tensor graph; only its constituent operations can be written."
+        with self.assertRaisesRegex(ValueError, "standalone schemas"):
+            catalog.join_ownership(inventory_catalog(), ownership)
+
+    def test_single_opset_decomposition_histories_share_a_wire_opset(self):
+        inventory = catalog.make_catalog()
+        outgoing = {row["symbol"]: row for row in inventory["ownership"]["outgoing"]}
+        schemas = {row["id"]: row for row in inventory["schemas"]}
+        for symbol, opset, essential in (
+                ("AttentionOps.weightedValuesSkippingZeros", 17, {"Cast", "Where", "Mul", "ReduceSum"}),
+                ("ChannelNormalizationOps.groupNormRawMoments", 18, {"Reshape", "ReduceMean", "Mul", "Sub"}),
+                ("Filters.applyFir", 17, {"Pad", "Slice", "Reshape", "Conv"}),
+                ("FourierOps.decompose", 17, {"Reshape", "Mod", "MatMul"}),
+                ("Kalman.filter", 17, {"Scan", "Slice", "Concat"}),
+                ("Kalman.smooth", 17, {"Scan", "Slice", "Concat", "Where"}),
+                ("Signal.istft", 20, {"DFT", "Reshape", "ScatterND", "Where"}),
+                ("TensorBlocks.scaleShift", 17, {"Mul", "Add"}),
+                ("TransformerOps.rotary", 17, {"Exp", "Cos", "Sin", "Mul", "Sub", "Add"}),
+                ("TransformerOps.rotatePairs", 17, {"Reshape", "Mul", "Sub", "Add", "Concat"}),
+                ("Waveforms.maxLengthSequence", 17, {"Scan", "Where", "Concat"})):
+            with self.subTest(symbol=symbol, opset=opset):
+                row = outgoing[symbol]
+                self.assertEqual("standard-decomposition", row["export_kind"])
+                histories = [schemas[key] for key in row["schemas"]]
+                self.assertTrue(essential <= {history["name"] for history in histories})
+                incompatible = [history["id"] for history in histories
+                                if not history["since"] <= opset <= history["until"]]
+                self.assertEqual([], incompatible, f"Not active at opset {opset}: {', '.join(incompatible)}")
 
     def test_model_builder_owns_migrated_layer_export_forms(self):
         outgoing = {row["symbol"]: row for row in catalog.make_catalog()["ownership"]["outgoing"]}
