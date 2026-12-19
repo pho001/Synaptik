@@ -521,8 +521,8 @@ public final class StructuredAdjoints {
     }
 
     /**
-     * Plans private Boolean mask and branch streams for an unbatched scan with supported
-     * dropout, including within nested conditional arms.
+     * Plans private mask and branch streams for supported dropout, including within nested
+     * conditional arms. Batched scans also support fixed-shape samples.
      * @param scan forward scan to observe
      * @param temporary supplies fresh names in the enclosing scope
      * @return the candidate observations, with stable names for repeated derivative requests
@@ -531,7 +531,7 @@ public final class StructuredAdjoints {
         return new ScanMasks(scan, RecordedScanMasks.record(scan, temporary));
     }
 
-    /** Candidate observations of an unbatched scan, in actual traversal order. */
+    /** Candidate observations of a scan, in traversal order within each row. */
     public static final class ScanMasks {
         private final Scan original;
         private final Scan observed;
@@ -557,8 +557,8 @@ public final class StructuredAdjoints {
     }
 
     /**
-     * Builds a same-point Jacobian using dropout masks and branch selections already published
-     * by the executed loops or unbatched scans. The fragment reads their stacked Boolean histories
+     * Builds a same-point Jacobian using dropout masks, branch selections or samples already
+     * published by the executed loops or scans. The fragment reads their stacked histories
      * in the enclosing scope.
      * It never reads or advances the private stream. Unsupported effects or unavailable
      * observations produce an empty result.

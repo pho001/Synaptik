@@ -37,6 +37,7 @@ import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpression;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.ExpressionDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.io.UncheckedIOException;
@@ -210,11 +211,11 @@ final class OnnxStructuredImport {
     }
 
     private Block region(GraphProto graph, Region parent, boolean loopBody) {
-        return region(graph, parent, loopBody, null, null);
+        return region(graph, parent, loopBody, null, null, List.of());
     }
 
     private Block region(GraphProto graph, Region parent, boolean loopBody, Port phaseInput,
-                         OnnxFlexAttention.PhasePorts phasePorts) {
+                         OnnxFlexAttention.PhasePorts phasePorts, List<ValueType> inferredFormals) {
         require(graph.getUnknownFields().asMap().isEmpty(),
                 "Unsupported structured ONNX graph fields: " + graph.getName());
         var quantization = OnnxGraphAnnotations.readQuantization(graph);
@@ -223,7 +224,7 @@ final class OnnxStructuredImport {
                 "ONNX graph exceeds the 10,000-entry limit");
         var modifierDimensions = phaseInput == null ? null : new HashMap<String, Dimension>();
         if (phaseInput != null) phasePorts.input().check(phaseInput.type(), modifierDimensions);
-        var region = new Region(graph, parent, loopBody, phaseInput);
+        var region = new Region(graph, parent, loopBody, phaseInput, inferredFormals);
         if (region.modifierScope) {
             // A local initializer named by metadata must not be separately folded into a
             // kernel and then emitted again under the quantization/placement reference.
@@ -508,7 +509,7 @@ final class OnnxStructuredImport {
             return annotation(name);
         }
 
-        Region(GraphProto graph, Region parent, boolean loopBody, Port phaseInput) {
+        Region(GraphProto graph, Region parent, boolean loopBody, Port phaseInput, List<ValueType> inferredFormals) {
             this.graph = graph;
             this.loopBody = loopBody;
             this.parent = parent;
@@ -518,6 +519,7 @@ final class OnnxStructuredImport {
             require(ir >= 6 || graph.getSparseInitializerCount() == 0, "Sparse initializers require IR 6");
             for (var tensor : graph.getSparseInitializerList()) initializer(tensor.getValues().getName(), tensor);
             var inputNames = new HashSet<String>();
+            Map<DynamicDimension, Dimension> scanDimensions = inferredFormals.isEmpty() ? Map.of() : new HashMap<>();
             for (int index = 0; index < graph.getInputCount(); index++) {
                 var info = graph.getInput(index);
                 String name = info.getName();
@@ -537,10 +539,25 @@ final class OnnxStructuredImport {
                     }
                     continue;
                 }
-                var type = OnnxValueTypes.read(info.getType());
+                ValueType type;
+                if (inferredFormals.isEmpty()) type = OnnxValueTypes.read(info.getType());
+                else {
+                    require(inputs.size() < inferredFormals.size(), "Scan body signature differs from the node");
+                    type = scan8Formal(info, inferredFormals.get(inputs.size()), scanDimensions);
+                }
                 if (loopBody && !(type instanceof ValueType.Tensor)) type = OnnxValueTypes.unranked(type);
                 values.put(name, type);
                 inputs.add(new Port(name, type));
+            }
+            if (!inferredFormals.isEmpty())
+                require(inputs.size() == inferredFormals.size(), "Scan body signature differs from the node");
+            if (!scanDimensions.isEmpty()) for (int i = 0; i < inputs.size(); i++) {
+                var port = inputs.get(i);
+                var type = bindScan8Dimensions(port.type(), scanDimensions);
+                if (type != port.type()) {
+                    inputs.set(i, new Port(port.name(), type));
+                    values.put(port.name(), type);
+                }
             }
             for (var info : graph.getValueInfoList()) annotations.put(info.getName(), info);
             for (var info : graph.getOutputList()) annotations.put(info.getName(), info);
@@ -604,6 +621,10 @@ final class OnnxStructuredImport {
                 }
                 pending.addAll(references(producer));
             }
+            // A direct sample has no data cotangent. Keep the executed value separate
+            // from its pure consumers so a Scan adjoint can bind it as a fixed input.
+            if (randomTapes.keySet().stream().anyMatch(OnnxStructuredImport.this::scan8))
+                for (var node : randomTapes.keySet()) if (numericSample(node)) gradientBoundaries.add(node);
             if (!replacement || (randomTapes.isEmpty() && mapTargets.isEmpty())) return;
             // Off-target draws only need an entry token for replay of a later target draw.
             boolean earlierThanTarget = false;
@@ -624,12 +645,10 @@ final class OnnxStructuredImport {
         }
 
         boolean denseGradientControl(NodeProto node) {
+            // Keep a Scan-8 objective's recurrence and its observations at the
+            // executed batch-major forward site instead of fusing a local primal.
+            if (scan8(node) && (controlTargets.contains(node) || !randomTapes.containsKey(node))) return false;
             if (controlTargets.contains(node)) return tensorControl(node, this);
-            // A deterministic Scan-8 already has a native batch-major region.
-            // Keep its recurrence and separate publications visible to the
-            // native adjoint rather than fusing both into a tensor fragment.
-            if (node.getOpType().equals("Scan") && node.getDomain().isEmpty()
-                    && semantics.get(node).opset() == 8 && !randomTapes.containsKey(node)) return false;
             // Pure targets and off-target predecessors need the same reusable body,
             // but neither needs the residual publications of an active stochastic target.
             return (gradientCone.contains(node) || randomTapes.containsKey(node)) && controlNode(node)
@@ -781,7 +800,7 @@ final class OnnxStructuredImport {
                     this::freshFlexValue, this::add, (phase, input) -> {
                 var graph = (phase.equals("score_mod") ? definition.score() : definition.probability()).getG();
                 var contract = OnnxFlexAttention.PhasePorts.read(graph);
-                var body = region(graph, this, false, input, contract);
+                var body = region(graph, this, false, input, contract, List.of());
                 require(body.outputs().getFirst().type().equals(input.type()),
                         "FlexAttention modifier must preserve the phase tensor's element type and extents");
                 var passthrough = new Block(List.of(), List.of(), List.of(input));
@@ -1580,22 +1599,17 @@ final class OnnxStructuredImport {
             var producer = isCut(target.name()) ? null : originalSource(target.name());
             if (producer != null && unshadowed(producer.owner(), names)) owner = producer.owner();
             var forward = typedPrefix(owner, target.name());
-            Step firstEffect = null;
-            boolean cutsRandomResult = false;
-            if (rng != null) {
-                for (var step : forward) if (StructuredOps.hasRandomUpdates(step)) {
-                    cutsRandomResult |= step.outputs().stream().anyMatch(port -> evaluation.containsKey(port.name()));
-                    if (firstEffect == null) firstEffect = step;
-                }
-            }
+            var firstEffect = rng == null ? null : forward.stream().filter(StructuredOps::hasRandomUpdates).findFirst().orElse(null);
             // The native data slice can discard a preceding draw that does not reach the objective.
             // Avoid publishing a private RNG entry unless the objective actually needs its state.
             if (pureTypedJacobian(forward, target, cuts, actuals, targets, publications)) return true;
-            if (firstEffect == null || cutsRandomResult) return false;
+            if (firstEffect == null) return false;
             if (changed.isEmpty() && owner == region) {
                 if (publishMaskJacobian(forward, target, cuts, targets, publications)) return true;
                 if (hasPackedMapReplay(target.name())) return false;
             }
+            var replayForward = privateSamplePublications(owner, forward);
+            if (replayForward == null) return false;
             var observed = new ArrayList<Port>();
             if (changed.isEmpty()) {
                 var saved = new HashSet<String>();
@@ -1620,7 +1634,7 @@ final class OnnxStructuredImport {
             var roots = new ArrayList<Port>(observed.size() + 1);
             roots.add(target);
             roots.addAll(observed);
-            var replay = StructuredRandom.thread(new Block(List.copyOf(visible.values()), forward, roots),
+            var replay = StructuredRandom.thread(new Block(List.copyOf(visible.values()), replayForward, roots),
                     rng, entry, region::freshGradientValue);
             // Publish only the derivative. The local successor is discarded;
             // only the forward program advances session state.
@@ -1638,6 +1652,37 @@ final class OnnxStructuredImport {
             var prefix = new Block(cuts, replay.steps(), List.of(target));
             return publishAdjoint(StructuredAdjoints.jacobianAt(prefix, actuals, targets, publications,
                     region::freshGradientValue), owner, firstEffect, entry);
+        }
+
+        private List<Step> privateSamplePublications(Region owner, List<Step> forward) {
+            List<Step> replay = forward;
+            for (int i = 0; i < forward.size(); i++) {
+                var step = forward.get(i);
+                if (!StructuredOps.hasRandomUpdates(step)) continue;
+                var operation = MaskObservation.operation(step);
+                // The native recurrence slicer already privatizes cut Scan outputs
+                // without ever substituting them for its internal carried values.
+                if (operation instanceof Scan scan && scan.batched()) continue;
+                List<Port> outputs = null;
+                for (int j = 0; j < step.outputs().size(); j++) {
+                    var port = step.outputs().get(j);
+                    if (!evaluation.containsKey(port.name())) continue;
+                    var producer = owner.producers.get(port.name());
+                    if (!(operation instanceof Kernel) || producer == null || !numericSample(producer)
+                            || !owner.gradientBoundaries.contains(producer)) return null;
+                    if (outputs == null) outputs = new ArrayList<>(step.outputs());
+                    // Consumers use the supplied numerical coordinate. The private
+                    // draw remains available to advance the local successor if a
+                    // later effect needs it, and can otherwise be sliced away.
+                    outputs.set(j, new Port(region.freshGradientValue(), port.type()));
+                }
+                if (outputs != null) {
+                    var kernel = (Kernel) operation;
+                    if (replay == forward) replay = new ArrayList<>(forward);
+                    replay.set(i, new Kernel(kernel.inputs(), outputs, kernel.graph(), kernel.dimensions(), kernel.stateNames()));
+                }
+            }
+            return replay;
         }
 
         /**
@@ -1865,6 +1910,7 @@ final class OnnxStructuredImport {
             var pending = new ArrayDeque<String>();
             var visited = Collections.newSetFromMap(new IdentityHashMap<NodeProto, Boolean>());
             var candidates = new IdentityHashMap<Step, MaskObservation>();
+            var sampleCuts = new ArrayList<Port>();
             for (var previous : region.observedRegions.values()) candidates.put(previous.published(), previous);
             pending.add(target.name());
             while (!pending.isEmpty()) {
@@ -1872,6 +1918,10 @@ final class OnnxStructuredImport {
                 if (isCut(name)) continue;
                 var producer = region.producers.get(name);
                 if (producer == null || !visited.add(producer)) continue;
+                if (numericSample(producer) && region.gradientBoundaries.contains(producer)) {
+                    sampleCuts.add(region.port(name));
+                    continue;
+                }
                 var site = region.controlStages.get(producer);
                 var operation = MaskObservation.operation(site);
                 if ((operation instanceof Loop || operation instanceof Scan)
@@ -1890,6 +1940,10 @@ final class OnnxStructuredImport {
                 if (observed == forward) observed = new ArrayList<>(forward);
                 observed.set(i, candidate.atSite(masks.forward()));
                 additions.put(i, new MaskObservation(candidate.original(), masks, candidate.published()));
+            }
+            if (!sampleCuts.isEmpty()) {
+                cuts = new ArrayList<>(cuts);
+                cuts.addAll(sampleCuts);
             }
             var adjoint = StructuredAdjoints.jacobianFromLoopMasks(new Block(cuts, observed, List.of(target)),
                     targets, results, region::freshGradientValue);
@@ -3199,6 +3253,75 @@ final class OnnxStructuredImport {
         return value.getType().hasTensorType() && value.getType().getTensorType().hasShape();
     }
 
+    private boolean scan8(NodeProto node) {
+        return node.getOpType().equals("Scan") && node.getDomain().isEmpty() && semantics.get(node).opset() == 8;
+    }
+
+    private static boolean numericSample(NodeProto node) {
+        return directRandom(node) && !node.getOpType().equals("Dropout");
+    }
+
+    private static List<ValueType> scan8Formals(NodeProto node, AttributeProto scanCount, Region region) {
+        int operands = node.getInputCount() - 1;
+        require(scanCount != null && scanCount.getType() == AttributeType.INT && scanCount.hasI()
+                        && scanCount.getI() >= 1 && scanCount.getI() <= operands,
+                "Scan-8 needs a positive INT num_scan_inputs within its operand count");
+        int carries = operands - (int) scanCount.getI();
+        var types = new ArrayList<ValueType>(operands);
+        for (int i = 0; i < operands; i++) {
+            var name = node.getInput(i + 1);
+            require(!name.isEmpty(), "Scan-8 requires named state/stream inputs");
+            var type = region.type(name);
+            var shape = OnnxValueTypes.shape(type);
+            int axes = i < carries ? 1 : 2;
+            if (shape.isRanked()) {
+                require(shape.rank() >= axes, "Scan-8 operand has too few axes: " + name);
+                var member = Shape.ofDimensions(shape.dimensions().subList(axes, shape.rank()).toArray(Dimension[]::new));
+                type = OnnxValueTypes.withShape(type, member);
+            }
+            types.add(type);
+        }
+        return types;
+    }
+
+    private static ValueType scan8Formal(ValueInfoProto info, ValueType inferred, Map<DynamicDimension, Dimension> bindings) {
+        if (!info.hasType()) return inferred;
+        var declared = OnnxValueTypes.read(info.getType());
+        require(declared.accepts(inferred), "Scan-8 body input annotation differs for " + info.getName());
+        var annotation = OnnxValueTypes.shape(declared);
+        var operand = OnnxValueTypes.shape(inferred);
+        if (!annotation.isRanked()) return inferred;
+        if (!operand.isRanked()) return declared;
+        Dimension[] members = null;
+        for (int axis = 0; axis < annotation.rank(); axis++) {
+            var given = annotation.dimension(axis);
+            var known = operand.dimension(axis);
+            if (given instanceof DynamicDimension symbol && known.isStatic()) {
+                var previous = bindings.putIfAbsent(symbol, known);
+                require(previous == null || previous.equals(known), "Scan-8 body input annotation differs for " + info.getName());
+            }
+            if (!given.isStatic() && (known.isStatic() || given instanceof ExpressionDimension && known instanceof DynamicDimension)) {
+                if (members == null) members = annotation.dimensions().toArray(Dimension[]::new);
+                members[axis] = known;
+            }
+        }
+        return members == null ? declared : OnnxValueTypes.withShape(declared, Shape.ofDimensions(members));
+    }
+
+    private static ValueType bindScan8Dimensions(ValueType type, Map<DynamicDimension, Dimension> bindings) {
+        var shape = OnnxValueTypes.shape(type);
+        if (!shape.isRanked()) return type;
+        Dimension[] members = null;
+        for (int axis = 0; axis < shape.rank(); axis++) {
+            if (!(shape.dimension(axis) instanceof DynamicDimension symbol)) continue;
+            var known = bindings.get(symbol);
+            if (known == null) continue;
+            if (members == null) members = shape.dimensions().toArray(Dimension[]::new);
+            members[axis] = known;
+        }
+        return members == null ? type : OnnxValueTypes.withShape(type, Shape.ofDimensions(members));
+    }
+
     private static boolean directRandom(NodeProto node) {
         return node.getDomain().isEmpty() && switch (node.getOpType()) {
             case "Dropout", "RandomUniform", "RandomUniformLike", "RandomNormal", "RandomNormalLike",
@@ -3352,7 +3475,9 @@ final class OnnxStructuredImport {
                 yield new Loop(loop.tripCount(), loop.condition(), loop.initial(), body, outputs);
             }
             case "Scan" -> {
-                var body = region(attrs.graph("body"), region, false);
+                var graph = attrs.graph("body");
+                var formals = opset == 8 ? scan8Formals(node, attrs.values.get("num_scan_inputs"), region) : List.<ValueType>of();
+                var body = region(graph, region, false, null, null, formals);
                 var annotations = new HashMap<String, ValueType>();
                 for (var name : node.getOutputList()) {
                     var annotation = region.annotation(name);

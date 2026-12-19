@@ -1236,6 +1236,66 @@ class StructuredOpsExecutionTest {
         }
     }
 
+    @Test void recordedBatchedScanUsesReversedPrefixesEvenWithoutPublicEmissions() {
+        var lengths = new Port("lengths", type(DataType.INT64, Shape.of(3)));
+        var initial = new Port("initial", type(DataType.FLOAT32, Shape.of(3)));
+        var data = new Port("data", type(DataType.FLOAT32, Shape.of(3, 3)));
+        var carry = new Port("carry", FLOAT);
+        var item = new Port("item", FLOAT);
+        var next = new Port("next", FLOAT);
+        var stream = new StateEntry("stream", StateRole.RNG, new TensorDescriptor(DataType.INT64, Shape.of(2)));
+        var schema = new StateSchema(List.of(stream));
+        var state = Tensor.input(stream.descriptor());
+        var c = Tensor.input(FLOAT.descriptor());
+        var x = Tensor.input(FLOAT.descriptor());
+        var draw = RandomOps.dropoutWithMode(x, Tensor.scalar(ScalarValue.float32(.5f)),
+                Tensor.scalar(ScalarValue.bool(true)), GraphRngState.fromTensor(state), Optional.empty());
+        var kernel = new Kernel(List.of(carry.name(), item.name()), List.of(next),
+                StateCapture.capture(CaptureRequest.forward(List.of(c.add(draw.output()))).withInputs(List.of(c, x, state)),
+                        schema, Map.of(stream.name(), state), Map.of(stream.name(), draw.nextState().tensor())),
+                Map.of(), Map.of(stream.name(), stream.name()));
+        var scan = StructuredOps.scan(Optional.of(lengths), true, List.of(initial, data), List.of(1), List.of(true),
+                List.of(), List.of(), new Block(List.of(carry, item), List.of(kernel), List.of(next)), List.of("final"));
+        var names = new AtomicInteger();
+        java.util.function.Supplier<String> fresh = () -> "batch_mask_" + names.getAndIncrement();
+        var tape = StructuredAdjoints.recordScanMasks(scan, fresh);
+        var sum = StructuredOps.kernel(scan.outputs(), List.of("sum"), args -> List.of(args.getFirst().sum()));
+        var inputs = List.of(lengths, initial, data);
+        var gradient = StructuredAdjoints.jacobianFromLoopMasks(
+                new Block(inputs, List.of(tape.forward(), sum), sum.outputs()), List.of(2), List.of("dx"), fresh).orElseThrow();
+        var observed = tape.retaining(gradient.inputs().stream().map(Port::name).collect(java.util.stream.Collectors.toSet()));
+        var masks = observed.outputs().get(1);
+        var steps = new java.util.ArrayList<StructuredGraph.Step>(List.of(observed, sum));
+        steps.addAll(gradient.steps());
+        var outputs = List.of(scan.outputs().getFirst(), masks, gradient.outputs().getFirst());
+        var artifact = new ModelArtifact(ModelProgram.structured(new StructuredGraph(new Block(inputs, steps, outputs), schema)),
+                StateSnapshot.of(schema, Map.of(stream.name(), HostValue.longs(Shape.of(2), 19, 0).toByteArray())));
+        var prefix = new long[]{0, 2, 3};
+        var init = new float[]{7, 11, 13};
+        var values = new float[]{1, 2, 3, 5, 6, 9, 10, 11, 12};
+        for (String backend : List.of("xla", "iree")) try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                var session = Execution.on(runtime).load(artifact).compileInference()) {
+            var result = session.run(List.of(HostValue.longs(Shape.of(3), prefix), HostValue.floats(Shape.of(3), init),
+                    HostValue.floats(Shape.of(3, 3), values)));
+            var mask = result.get(1);
+            assertEquals(Shape.of(3, 3), mask.descriptor().shape(), backend);
+            var expected = init.clone();
+            var derivative = new float[values.length];
+            var bytes = mask.toByteArray();
+            for (int row = 0; row < prefix.length; row++) for (int at = 0; at < 3; at++) {
+                if (at >= prefix[row]) assertEquals(0, bytes[3 * row + at], backend);
+                else if (bytes[3 * row + at] != 0) {
+                    int source = 3 * row + (int) prefix[row] - 1 - at;
+                    derivative[source] = 2;
+                    expected[row] += 2 * values[source];
+                }
+            }
+            assertArrayEquals(expected, result.getFirst().toFloatArray(), backend);
+            assertArrayEquals(derivative, result.getLast().toFloatArray(), backend);
+            assertArrayEquals(new long[]{19, 5}, session.snapshot().data(stream.name()).toArray(ValueLayout.JAVA_LONG_UNALIGNED), backend);
+        }
+    }
+
     @Test void recordedConditionalLoopAdjointUsesTheExecutedPrefix() {
         var input = new Port("input", FLOAT);
         var limit = new Port("limit", INDEX);

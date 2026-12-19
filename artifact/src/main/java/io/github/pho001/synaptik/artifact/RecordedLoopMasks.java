@@ -44,10 +44,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
-import java.util.function.BiFunction;
 import java.util.function.Supplier;
 
-/** Fixed-shape dropout observations shared by loop and scan bodies and their conditional arms. */
+/** Fixed-shape random observations shared by loop and scan bodies and their conditional arms. */
 final class RecordedLoopMasks {
     private static final ValueType.Tensor PREDICATE = new ValueType.Tensor(new TensorDescriptor(DataType.BOOL, Shape.scalar()));
     private static final int MAX_REGION_DEPTH = 64;
@@ -59,7 +58,7 @@ final class RecordedLoopMasks {
         var body = loop.body();
         if (!withinExpansionBudget(body)) return loop;
         var fresh = freshNames(localNames(body), names);
-        var recorded = recordBody(body, false, fresh);
+        var recorded = recordBody(body, false, false, fresh);
         if (recorded == null || recorded.outputs().size() == body.outputs().size()) return loop;
         var publications = new ArrayList<>(loop.outputs());
         for (var tape : recorded.outputs().subList(body.outputs().size(), recorded.outputs().size()))
@@ -67,9 +66,9 @@ final class RecordedLoopMasks {
         return new Loop(loop.tripCount(), loop.condition(), loop.initial(), recorded, publications);
     }
 
-    private static If record(If branch, Port predicate, Supplier<String> fresh) {
-        var yes = recordBody(branch.whenTrue(), true, fresh);
-        var no = recordBody(branch.whenFalse(), true, fresh);
+    private static If record(If branch, Port predicate, boolean samples, Supplier<String> fresh) {
+        var yes = recordBody(branch.whenTrue(), true, samples, fresh);
+        var no = recordBody(branch.whenFalse(), true, samples, fresh);
         if (yes == null || no == null) return null;
         int originals = branch.outputs().size();
         if (yes.outputs().size() == originals && no.outputs().size() == originals) return null;
@@ -94,7 +93,7 @@ final class RecordedLoopMasks {
                 withOutputs(no, noSteps, noOutputs), publications);
     }
 
-    static Block recordBody(Block body, boolean directMasks, Supplier<String> fresh) {
+    static Block recordBody(Block body, boolean direct, boolean samples, Supplier<String> fresh) {
         var steps = new ArrayList<Step>(body.steps().size());
         var observations = new ArrayList<>(body.outputs());
         for (var step : body.steps()) {
@@ -106,14 +105,14 @@ final class RecordedLoopMasks {
             switch (unannotated(step)) {
                 case If branch -> {
                     var predicate = bind(new Port(branch.condition(), PREDICATE), steps, fresh);
-                    var recorded = record(branch, predicate, fresh);
+                    var recorded = record(branch, predicate, samples, fresh);
                     if (recorded == null) return null;
                     steps.add(replace(step, recorded));
                     observations.add(predicate);
                     observations.addAll(recorded.outputs().subList(branch.outputs().size(), recorded.outputs().size()));
                 }
-                case Kernel kernel when directMasks -> {
-                    var recorded = record(kernel, observations, fresh);
+                case Kernel kernel when direct -> {
+                    var recorded = record(kernel, observations, samples, fresh);
                     if (recorded == null) return null;
                     steps.add(replace(step, recorded));
                 }
@@ -123,7 +122,7 @@ final class RecordedLoopMasks {
         return withOutputs(body, steps, observations);
     }
 
-    private static Kernel record(Kernel kernel, List<Port> masks, Supplier<String> fresh) {
+    private static Kernel record(Kernel kernel, List<Port> observations, boolean samples, Supplier<String> fresh) {
         var stateful = kernel.graph();
         var captured = stateful.graph();
         var graph = captured.graph();
@@ -145,36 +144,45 @@ final class RecordedLoopMasks {
         cursors.add(graph.inputs().get(stateful.bindings().get(update).inputIndex()));
         for (var node : graph.nodes()) {
             if (!(node.operation() instanceof GraphOperation.Primitive primitive)) return null;
-            if (primitive.operation() instanceof StructuredOperation.DropoutWithMode) {
+            int slot = observationSlot(primitive);
+            if (slot >= 0) {
+                if (slot == 0 && !samples) return null;
                 var operands = node.inputs();
-                if (!cursors.contains(operands.getLast()) || operands.subList(0, 3).stream().anyMatch(cursors::contains)) return null;
-                var mask = node.outputs().get(1);
-                var descriptor = graph.value(mask).descriptor();
+                if (!cursors.contains(operands.getLast()) || operands.subList(0, operands.size() - 1).stream().anyMatch(cursors::contains))
+                    return null;
+                var value = node.outputs().get(slot);
+                var descriptor = graph.value(value).descriptor();
                 if (!descriptor.shape().isFullyStatic() || descriptor.shape().rank() >= 32) return null;
                 var port = new Port(fresh.get(), new ValueType.Tensor(descriptor));
                 ports.add(port);
-                values.add(mask);
-                masks.add(port);
+                values.add(value);
+                observations.add(port);
                 cursors.add(node.outputs().getLast());
-            } else if (node.inputs().stream().anyMatch(cursors::contains) || primitive.operation() instanceof StructuredOperation.Dropout
-                    || primitive.operation() instanceof StructuredOperation.RandomDraw
-                    || primitive.operation() instanceof StructuredOperation.RandomUniform
-                    || primitive.operation() instanceof StructuredOperation.RandomNormal) return null;
+            } else if (node.inputs().stream().anyMatch(cursors::contains)
+                    || primitive.operation() instanceof StructuredOperation.Dropout) return null;
         }
         var successor = captured.forwardOutputs().getLast();
         if (ports.isEmpty() || !cursors.contains(successor)
                 || captured.forwardOutputs().subList(0, originals).stream().anyMatch(cursors::contains)) return null;
-        return publishMasks(kernel, update, ports, values);
+        return publishObservations(kernel, update, ports, values);
     }
 
-    private static Kernel publishMasks(Kernel kernel, int update, List<Port> masks, List<ValueId> observations) {
+    private static int observationSlot(GraphOperation.Primitive primitive) {
+        return switch (primitive.operation()) {
+            case StructuredOperation.DropoutWithMode ignored -> 1;
+            case StructuredOperation.RandomDraw _, StructuredOperation.RandomUniform _, StructuredOperation.RandomNormal _ -> 0;
+            default -> -1;
+        };
+    }
+
+    private static Kernel publishObservations(Kernel kernel, int update, List<Port> observations, List<ValueId> observed) {
         var stateful = kernel.graph();
         var captured = stateful.graph();
         int originals = kernel.outputs().size();
         var ports = new ArrayList<>(kernel.outputs());
-        ports.addAll(masks);
+        ports.addAll(observations);
         var values = new ArrayList<>(captured.forwardOutputs().subList(0, originals));
-        values.addAll(observations);
+        values.addAll(observed);
         values.add(captured.forwardOutputs().getLast());
         var graph = captured.graph();
         var outputGraph = new Graph(graph.values(), graph.nodes(), graph.inputs(), values.stream().distinct().toList());
@@ -247,20 +255,20 @@ final class RecordedLoopMasks {
     }
 
     private static Kernel retain(Kernel original, Kernel observed, Set<String> live) {
-        var masks = new ArrayList<Port>();
+        var observations = new ArrayList<Port>();
         var values = new ArrayList<ValueId>();
         for (int i = original.outputs().size(); i < observed.outputs().size(); i++) {
             var port = observed.outputs().get(i);
             if (!live.contains(port.name())) continue;
-            masks.add(port);
+            observations.add(port);
             values.add(observed.graph().graph().forwardOutputs().get(i));
         }
-        if (masks.isEmpty()) return original;
-        if (masks.size() == observed.outputs().size() - original.outputs().size()) return observed;
+        if (observations.isEmpty()) return original;
+        if (observations.size() == observed.outputs().size() - original.outputs().size()) return observed;
         var bindings = original.graph().bindings();
         for (int i = 0; i < bindings.size(); i++)
-            if (bindings.get(i).updateIndex().isPresent()) return publishMasks(original, i, masks, values);
-        throw new IllegalStateException("Recorded mask producer has no RNG update");
+            if (bindings.get(i).updateIndex().isPresent()) return publishObservations(original, i, observations, values);
+        throw new IllegalStateException("Recorded observation producer has no RNG update");
     }
 
     private static Port bind(Port value, List<Step> steps, Supplier<String> fresh) {
@@ -269,10 +277,10 @@ final class RecordedLoopMasks {
         return binding.outputs().getFirst();
     }
 
-    private static Port placeholder(Port mask, List<Step> steps, Supplier<String> fresh) {
-        var descriptor = ((ValueType.Tensor) mask.type()).descriptor();
+    private static Port placeholder(Port observation, List<Step> steps, Supplier<String> fresh) {
+        var descriptor = ((ValueType.Tensor) observation.type()).descriptor();
         var zero = StructuredOps.kernel(List.of(), List.of(fresh.get()),
-                ignored -> List.of(Tensor.full(descriptor.shape(), ScalarValue.bool(false))));
+                ignored -> List.of(Tensor.full(descriptor.shape(), ScalarValue.zero(descriptor.dataType()))));
         steps.add(zero);
         return zero.outputs().getFirst();
     }
@@ -430,8 +438,8 @@ final class RecordedLoopMasks {
         // Nested arms can have local names matching the loop's iteration formal.
         var index = body.steps().stream().anyMatch(step -> unannotated(step) instanceof If && StructuredOps.hasRandomUpdates(step))
                 ? bind(iteration, steps, fresh) : iteration;
-        if (!freezeBody(body, available, replayed, steps,
-                (history, _, at) -> gather(histories.read(history), index, at, fresh))) return null;
+        if (!freezeBody(body, available, replayed, steps, new Rows(1,
+                (history, _, at) -> gather(histories.read(history), index, at, fresh)))) return null;
         var consumed = histories.consumed;
         if (consumed.isEmpty()) return null;
         var history = loop.outputs().stream().filter(port -> consumed.contains(port.name())).findFirst().orElseThrow();
@@ -461,8 +469,13 @@ final class RecordedLoopMasks {
         Port read(Port history, TensorDescriptor descriptor, List<Step> at);
     }
 
-    private static If freeze(If branch, Map<String, Port> available, Set<Kernel> replayed, List<Step> steps,
-                             ObservationRow rows) {
+    record Rows(int axes, ObservationRow read) {
+        Port read(Port history, TensorDescriptor descriptor, List<Step> at) {
+            return read.read(history, descriptor, at);
+        }
+    }
+
+    private static If freeze(If branch, Map<String, Port> available, Set<Kernel> replayed, List<Step> steps, Rows rows) {
         var predicate = available.get(branch.condition());
         if (predicate == null) return null;
         var selected = rows.read(predicate, PREDICATE.descriptor(), steps);
@@ -476,7 +489,7 @@ final class RecordedLoopMasks {
     }
 
     private static Block freezeArm(Block arm, List<Port> publications, Map<String, Port> available, Set<Kernel> replayed,
-                                   ObservationRow rows) {
+                                   Rows rows) {
         var observations = new HashMap<String, Port>();
         for (int i = 0; i < publications.size(); i++) {
             var history = available.get(publications.get(i).name());
@@ -487,7 +500,7 @@ final class RecordedLoopMasks {
     }
 
     static boolean freezeBody(Block body, Map<String, Port> available, Set<Kernel> replayed, List<Step> steps,
-                              ObservationRow rows) {
+                              Rows rows) {
         var definitions = new HashMap<String, Integer>();
         for (int i = 0; i < body.steps().size(); i++)
             for (var port : body.steps().get(i).outputs()) definitions.put(port.name(), i);
@@ -502,7 +515,7 @@ final class RecordedLoopMasks {
                 // Observations are resolved at body exit, not at this branch's entry.
                 case If branch -> definitions.getOrDefault(branch.condition(), -1) < i
                         ? freeze(branch, available, replayed, steps, rows) : null;
-                case Kernel kernel -> freeze(kernel, available, replayed, (history, mask) -> rows.read(history, mask, steps));
+                case Kernel kernel -> freeze(kernel, available, replayed, rows, steps);
                 default -> null;
             };
             if (replay == null) return false;
@@ -517,14 +530,14 @@ final class RecordedLoopMasks {
         return first;
     }
 
-    static boolean exactRows(Port history, TensorDescriptor mask) {
+    static boolean exactRows(Port history, TensorDescriptor member, int axes) {
         if (!(history.type() instanceof ValueType.Tensor tensor)) return false;
         var descriptor = tensor.descriptor();
         var shape = descriptor.shape();
-        var row = mask.shape();
-        return shape.isRanked() && row.isRanked() && shape.rank() == row.rank() + 1
-                && descriptor.hasSameElementType(mask)
-                && shape.dimensions().subList(1, shape.rank()).equals(row.dimensions());
+        var row = member.shape();
+        return shape.isRanked() && row.isRanked() && shape.rank() == row.rank() + axes
+                && descriptor.hasSameElementType(member)
+                && shape.dimensions().subList(axes, shape.rank()).equals(row.dimensions());
     }
 
     private static Port gather(Port history, Port iteration, List<Step> steps, Supplier<String> fresh) {
@@ -534,8 +547,8 @@ final class RecordedLoopMasks {
         return row.outputs().getFirst();
     }
 
-    private static Kernel freeze(Kernel kernel, Map<String, Port> available, Set<Kernel> replayed,
-                                 BiFunction<Port, TensorDescriptor, Port> rowMask) {
+    private static Kernel freeze(Kernel kernel, Map<String, Port> available, Set<Kernel> replayed, Rows rows,
+                                 List<Step> steps) {
         var stateful = kernel.graph();
         var captured = stateful.graph();
         var graph = captured.graph();
@@ -570,7 +583,7 @@ final class RecordedLoopMasks {
             }
         }
         if (successor == null) return null;
-        // A named publication can be the mask itself or a contiguous alias of it.
+        // A named publication can be the observation itself or a contiguous alias of it.
         var aliases = new HashMap<ValueId, ValueId>();
         var histories = new HashMap<ValueId, Port>();
         for (var node : graph.nodes()) if (node.operation() instanceof GraphOperation.Primitive primitive
@@ -582,43 +595,44 @@ final class RecordedLoopMasks {
             var history = available.get(kernel.outputs().get(i).name());
             if (history == null) continue;
             var value = captured.forwardOutputs().get(i);
-            var mask = aliases.getOrDefault(value, value);
-            var descriptor = graph.value(mask).descriptor();
-            histories.merge(mask, history, (first, second) ->
-                    !exactRows(first, descriptor) && exactRows(second, descriptor) ? second : first);
+            var observation = aliases.getOrDefault(value, value);
+            var descriptor = graph.value(observation).descriptor();
+            histories.merge(observation, history, (first, second) ->
+                    !exactRows(first, descriptor, rows.axes()) && exactRows(second, descriptor, rows.axes()) ? second : first);
         }
-        var masks = new HashMap<ValueId, Tensor>();
+        var saved = new HashMap<ValueId, Tensor>();
         var names = new ArrayList<>(kernel.inputs());
         for (var node : graph.nodes()) {
             if (!(node.operation() instanceof GraphOperation.Primitive primitive)) return null;
             var operands = node.inputs();
-            if (primitive.operation() instanceof StructuredOperation.DropoutWithMode) {
-                if (!cursor.contains(operands.getLast()) || operands.subList(0, 3).stream().anyMatch(cursor::contains)) return null;
-                var mask = node.outputs().get(1);
-                var history = histories.get(mask);
+            int slot = observationSlot(primitive);
+            if (slot >= 0) {
+                if (!cursor.contains(operands.getLast()) || operands.subList(0, operands.size() - 1).stream().anyMatch(cursor::contains))
+                    return null;
+                var value = node.outputs().get(slot);
+                var history = histories.get(value);
                 if (history == null) return null;
-                var row = rowMask.apply(history, graph.value(mask).descriptor());
+                var row = rows.read(history, graph.value(value).descriptor(), steps);
                 if (row == null) return null;
                 var observation = Tensor.input(((ValueType.Tensor) row.type()).descriptor());
                 formals.add(observation);
                 names.add(row.name());
-                masks.put(mask, observation);
+                saved.put(value, observation);
                 cursor.add(node.outputs().getLast());
-            } else if (operands.stream().anyMatch(cursor::contains)
-                    || primitive.operation() instanceof StructuredOperation.Dropout
-                    || primitive.operation() instanceof StructuredOperation.RandomDraw
-                    || primitive.operation() instanceof StructuredOperation.RandomUniform
-                    || primitive.operation() instanceof StructuredOperation.RandomNormal) return null;
+            } else if (operands.stream().anyMatch(cursor::contains) || primitive.operation() instanceof StructuredOperation.Dropout) return null;
         }
         var publications = captured.forwardOutputs().subList(0, kernel.outputs().size());
-        if (masks.isEmpty() || !cursor.contains(successor) || publications.stream().anyMatch(cursor::contains)) return null;
+        if (saved.isEmpty() || !cursor.contains(successor) || publications.stream().anyMatch(cursor::contains)) return null;
         var values = DenseRowReplay.evaluate(graph, arguments, (node, args) -> {
-            if (!(node.operation() instanceof GraphOperation.Primitive primitive)
-                    || !(primitive.operation() instanceof StructuredOperation.DropoutWithMode)) return null;
-            var mask = masks.get(node.outputs().get(1));
+            if (!(node.operation() instanceof GraphOperation.Primitive primitive)) return null;
+            int slot = observationSlot(primitive);
+            if (slot < 0) return null;
+            var observation = saved.get(node.outputs().get(slot));
+            if (slot == 0) return List.of(observation, args.getLast());
             // With its mask fixed, dropout is a diagonal linear map; the same
             // native scaling applies to its primal data and to its cotangent.
-            return List.of(RandomOps.dropoutPullback(args.getFirst(), mask, fixedRatio(args.get(1)), args.get(2)), mask, args.getLast());
+            return List.of(RandomOps.dropoutPullback(args.getFirst(), observation, fixedRatio(args.get(1)), args.get(2)),
+                    observation, args.getLast());
         });
         var outputs = publications.stream().map(id -> values[id.value()]).toList();
         var replay = StateCapture.capture(CaptureRequest.forward(outputs).withInputs(formals),
