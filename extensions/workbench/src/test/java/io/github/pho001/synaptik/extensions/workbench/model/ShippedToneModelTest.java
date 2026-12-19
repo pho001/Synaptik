@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ShippedToneModelTest {
     private static final Path SHIPPED = Path.of("examples/audio-classification/tone-classifier.synmodel");
-    private static final Path GOLDEN = Path.of("../../artifact/src/test/resources/legacy/tone-classifier-v22.synmodel");
+    private static final Path GOLDEN = Path.of("src/test/resources/legacy/tone-classifier-v22.synmodel");
 
     @Test
     void shipsNativeSourceWithFrozenPhasesAndStateAfterAnEdit(@TempDir Path temp) throws IOException {

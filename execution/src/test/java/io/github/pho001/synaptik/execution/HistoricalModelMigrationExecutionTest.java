@@ -33,15 +33,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HistoricalModelMigrationExecutionTest {
-    // Workbench kept the original distributed binaries here.
-    private static final Path WORKBENCH = Path.of("../extensions/workbench/src/test/resources/legacy");
     private static final Path GOLDEN = Path.of("../artifact/src/test/resources/legacy");
 
     @TempDir Path temp;
 
     @Test
     void migratesToneClassifierWithNamedDynamicPortsAndAnEditableActivation() throws IOException {
-        var migrated = migrate(WORKBENCH.resolve("tone-classifier-v6.synmodel"), 6);
+        var migrated = migrate(GOLDEN.resolve("tone-classifier-v6.synmodel"), 6);
         var first = Artifacts.load(migrated);
         assertPorts(first.program(), List.of("features"), List.of(tensor(DataType.FLOAT32, dynamic("batch", 12))),
                 List.of("prediction"), List.of(tensor(DataType.FLOAT32, dynamic("batch", 2))));
@@ -71,7 +69,7 @@ class HistoricalModelMigrationExecutionTest {
 
     @Test
     void migratesGustyWithOrderedWiredBranchesAndExactState() throws IOException {
-        var migrated = migrate(WORKBENCH.resolve("gusty-forecast-v5.synmodel"), 5);
+        var migrated = migrate(GOLDEN.resolve("gusty-forecast-v5.synmodel"), 5);
         var first = Artifacts.load(migrated);
         var station = Shape.of(4, 96, 56);
         var history = Shape.of(4, 96, 53);
@@ -106,7 +104,7 @@ class HistoricalModelMigrationExecutionTest {
 
     @Test
     void promotesGustysWiredSourceAndKeepsTheFrozenForecast() throws IOException {
-        var path = WORKBENCH.resolve("gusty-forecast-v5.synmodel");
+        var path = GOLDEN.resolve("gusty-forecast-v5.synmodel");
         var archive = ArtifactMigration.load(path);
         var saved = archive.model();
         var promoted = ArtifactMigration.promoteDefinition(archive);

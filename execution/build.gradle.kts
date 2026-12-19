@@ -27,7 +27,7 @@ tasks.named<Test>("test") {
         "artifact/src/test/resources/legacy/model-v1.synmodel",
         "artifact/src/test/resources/legacy/nn-symbolic-full.synmodel",
         "artifact/src/test/resources/legacy/projected-zero-repeat-v22.synmodel",
-        "extensions/workbench/src/test/resources/legacy/gusty-forecast-v5.synmodel",
-        "extensions/workbench/src/test/resources/legacy/tone-classifier-v6.synmodel",
+        "artifact/src/test/resources/legacy/gusty-forecast-v5.synmodel",
+        "artifact/src/test/resources/legacy/tone-classifier-v6.synmodel",
     )).withPathSensitivity(PathSensitivity.RELATIVE)
 }

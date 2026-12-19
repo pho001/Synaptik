@@ -35,11 +35,15 @@ A clean checkout does not require `../Synaptik`, a particular home directory, ol
 
 ## Build Studio and Workbench
 
-Build the ZIP distributions for the current host:
+Workbench has its own Gradle project and wrapper. Build Studio and stage the SDK plus the shared editor palette for the current host. Then run the Workbench tests and create its ZIP from the application directory.
 
 ```bash
-./gradlew :extensions:studio:distZip :extensions:workbench:distZip
+repo="$PWD/build/app-dependencies"
+./gradlew -PsdkRepository="$repo" :extensions:studio:distZip stageSdkLibraries stageSdkBackends :extensions:model-catalog:publish
+(cd extensions/workbench && ./gradlew -PsdkRepository="$repo" check distZip)
 ```
+
+The root `check` covers the framework and its Gradle subprojects. Run the separate Workbench check above for application changes. A copy of `extensions/workbench` can use the same staged repository outside the checkout.
 
 Look in `extensions/studio/build/distributions/` and `extensions/workbench/build/distributions/`. Follow the [application installation guide](../start/install-apps.md) to run the extracted launchers, or the [release guide](./releases.md#package-studio-and-workbench) to build and verify release ZIPs.
 
