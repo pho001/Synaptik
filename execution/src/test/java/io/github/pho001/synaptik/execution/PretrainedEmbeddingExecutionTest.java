@@ -8,7 +8,7 @@ import io.github.pho001.synaptik.data.Dataset;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
 import io.github.pho001.synaptik.execution.embedding.EmbeddingRow;
-import io.github.pho001.synaptik.execution.embedding.EmbeddingSources;
+import io.github.pho001.synaptik.execution.embedding.GloveSource;
 import io.github.pho001.synaptik.execution.embedding.MissingTokens;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
@@ -49,7 +49,7 @@ class PretrainedEmbeddingExecutionTest {
     @Test void reorderedReservedAndOovLookupsExecuteInEveryCanonicalPrecisionAndIntegerType() throws Exception {
         Path source = directory.resolve("precision.txt");
         Files.writeString(source, "a 1.0003 2.1251\nunused 100 200\nb 3.0627 4.0007\n<unk> 7.0313 9.0003\n");
-        EmbeddingWeights weights = EmbeddingSources.glove(source)
+        EmbeddingWeights weights = new GloveSource(source)
                 .alignTo(WhitespaceTokenizer.of(List.of("b", "a", "missing")))
                 .unknown(EmbeddingRow.fromToken("<unk>")).missingTokens(MissingTokens.USE_UNKNOWN).load();
         float[] expectedTable = {0, 0, 7.0313f, 9.0003f, 3.0627f, 4.0007f, 1.0003f, 2.1251f, 7.0313f, 9.0003f};
@@ -215,7 +215,7 @@ class PretrainedEmbeddingExecutionTest {
     private EmbeddingWeights weights() throws IOException {
         Path path = directory.resolve("vectors.txt");
         Files.writeString(path, "a 1 2\nunused 100 200\nb 3 4\n<unk> 7 9\n");
-        return EmbeddingSources.glove(path).alignTo(WhitespaceTokenizer.of(List.of("b", "a", "missing")))
+        return new GloveSource(path).alignTo(WhitespaceTokenizer.of(List.of("b", "a", "missing")))
                 .unknown(EmbeddingRow.fromToken("<unk>")).missingTokens(MissingTokens.USE_UNKNOWN).load();
     }
 

@@ -5,6 +5,6 @@
  *
  * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="embeddingRows"}
  *
- * @see io.github.pho001.synaptik.execution.embedding.EmbeddingSources
+ * @see io.github.pho001.synaptik.execution.embedding.GloveSource
  */
 package io.github.pho001.synaptik.execution.embedding;

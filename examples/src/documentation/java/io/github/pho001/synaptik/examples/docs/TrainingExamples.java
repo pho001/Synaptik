@@ -301,7 +301,7 @@ public final class TrainingExamples {
         try {
             Files.writeString(glove, "cat 1 3\ndog 3 5\n");
             var vocabulary = io.github.pho001.synaptik.data.text.WhitespaceTokenizer.of(List.of("cat", "dog"));
-            var table = io.github.pho001.synaptik.execution.embedding.EmbeddingSources.glove(glove)
+            var table = new io.github.pho001.synaptik.execution.embedding.GloveSource(glove)
                     .alignTo(vocabulary)
                     .padding(io.github.pho001.synaptik.execution.embedding.EmbeddingRow.zero())
                     .unknown(io.github.pho001.synaptik.execution.embedding.EmbeddingRow.mean())
@@ -319,7 +319,7 @@ public final class TrainingExamples {
         try {
             Files.writeString(glove, "cat 1 3\nfallback 9 11\n");
             var vocabulary = io.github.pho001.synaptik.data.text.WhitespaceTokenizer.of(List.of("cat", "dog"));
-            var source = io.github.pho001.synaptik.execution.embedding.EmbeddingSources.glove(glove)
+            var source = new io.github.pho001.synaptik.execution.embedding.GloveSource(glove)
                     .alignTo(vocabulary)
                     .padding(io.github.pho001.synaptik.execution.embedding.EmbeddingRow.zero())
                     .unknown(io.github.pho001.synaptik.execution.embedding.EmbeddingRow.fromToken("fallback"));

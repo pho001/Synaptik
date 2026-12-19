@@ -30,7 +30,12 @@ public final class GloveSource {
     private EmbeddingRow unknown = EmbeddingRow.zero();
     private MissingTokens missingTokens = MissingTokens.ERROR;
 
-    GloveSource(Path path) { this.path = Objects.requireNonNull(path, "path"); }
+    /**
+     * Configures a GloVe text source without reading the file.
+     *
+     * @param path GloVe text file to read when {@link #load()} is called
+     */
+    public GloveSource(Path path) { this.path = Objects.requireNonNull(path, "path"); }
 
     /**
      * Uses exact ordinary token IDs starting at 2, with PAD=0 and UNK=1.
