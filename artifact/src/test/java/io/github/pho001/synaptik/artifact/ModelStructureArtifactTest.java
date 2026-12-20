@@ -176,10 +176,10 @@ class ModelStructureArtifactTest {
         var declarations = new ArrayList<>(List.of(new ModelProgram.InputDefault(1, "input_0", "defaults/a"),
                 new ModelProgram.InputDefault(3, "café", "defaults/z")));
         var expectedDefaults = List.copyOf(declarations);
-        var defaulted = named.withInputDefaults(declarations);
+        var description = new ModelMetadata("defaulted", "", "", "", 0, "", Map.of("locale", "cs"), "", Map.of());
+        var defaulted = named.withMetadata(description).withInputDefaults(declarations);
         declarations.clear();
-        var description = new ModelMetadata("defaulted", "", "", "", 0, "", Map.of(), "", Map.of());
-        var revised = defaulted.withPortNames(List.of("x", "y"), List.of("result")).withMetadata(description);
+        var revised = defaulted.withPortNames(List.of("x", "y"), List.of("result"));
         var state = StateSnapshot.of(raw.schema(), Map.of("defaults/a", new byte[Float.BYTES],
                 "defaults/z", new byte[2 * Float.BYTES]));
 
@@ -187,6 +187,7 @@ class ModelStructureArtifactTest {
             byte[] bytes = artifactBytes(new ModelArtifact(program, state));
             var restored = read(bytes).program();
             assertEquals(program, restored);
+            assertEquals(description, restored.metadata().orElseThrow());
             assertEquals(expectedDefaults, restored.inputDefaults());
             assertEquals(program.inputNames(), restored.inputNames());
             assertEquals(List.of(new ValueType.Tensor(SCALAR), new ValueType.Tensor(PUBLIC)), restored.inputTypes());

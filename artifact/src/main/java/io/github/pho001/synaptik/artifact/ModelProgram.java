@@ -1,7 +1,6 @@
 package io.github.pho001.synaptik.artifact;
 
 import io.github.pho001.synaptik.artifact.internal.CapturedPrecision;
-import io.github.pho001.synaptik.artifact.internal.PackagedSource;
 import io.github.pho001.synaptik.artifact.internal.ProgramCodec;
 import io.github.pho001.synaptik.artifact.internal.ProgramValidation;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
@@ -376,8 +375,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
     }
 
     private ModelProgram selectInferenceAbi(Map<Dimension, Long> bindings, List<InputDefault> defaults) {
-        var selected = CapturedPrecision.copy(this, ProgramCodec.selectInferenceAbi(this, bindings, defaults));
-        return PackagedSource.without(selected);
+        return CapturedPrecision.copy(this, ProgramCodec.selectInferenceAbi(this, bindings, defaults));
     }
 
     /**
@@ -389,7 +387,7 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
     public ModelProgram withStatefulTraining(StatefulTraining definition) {
         var selected = Optional.of(definition);
         return statefulTraining.equals(selected) ? this : CapturedPrecision.copy(this, new ModelProgram(
-                tensorInference, training, dimensions, evaluation, portNames, PackagedSource.without(metadata),
+                tensorInference, training, dimensions, evaluation, portNames, metadata,
                 inputDefaults, annotations, structuredInference, selected, source, phaseOrigins));
     }
 
@@ -403,10 +401,8 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
     public ModelProgram withPortNames(List<String> inputs, List<String> outputs) {
         var names = Optional.of(new PortNames(inputs, outputs));
         if (portNames.equals(names)) return this;
-        var description = PackagedSource.present(metadata) && !(inputs.equals(inputNames()) && outputs.equals(outputNames()))
-                ? PackagedSource.without(metadata) : metadata;
         return CapturedPrecision.copy(this, new ModelProgram(tensorInference, training,
-                dimensions, evaluation, names, description, inputDefaults, annotations, structuredInference,
+                dimensions, evaluation, names, metadata, inputDefaults, annotations, structuredInference,
                 statefulTraining, source, phaseOrigins));
     }
 
@@ -587,14 +583,13 @@ public record ModelProgram(Optional<StatefulGraph> tensorInference, Optional<Tra
 
     /**
      * Removes training/evaluation while retaining inference, bindings and descriptive information.
-     * An embedded ONNX source describing the original phases is not carried into the projection.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="frozenModelPrograms"}
      * @return inference-only logical program, or this instance when already inference-only
      */
     public ModelProgram inferenceOnly() {
         if (training.isEmpty() && statefulTraining.isEmpty() && evaluation.isEmpty()) return this;
         var projected = new ModelProgram(tensorInference, Optional.empty(), dimensions, Optional.empty(),
-                portNames, PackagedSource.without(metadata), inputDefaults, annotations, structuredInference, Optional.empty(),
+                portNames, metadata, inputDefaults, annotations, structuredInference, Optional.empty(),
                 source, phaseOrigins.map(origins -> new PhaseOrigins(origins.inference(), Optional.empty(), Optional.empty())));
         if (source.isPresent()) ProgramCodec.retainInferenceOrigins(this, projected);
         return CapturedPrecision.copy(this, projected);

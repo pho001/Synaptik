@@ -104,12 +104,15 @@ class StructuredArtifactTest {
                 List.of(argument)), GLOBAL), 1, Map.of(), Map.of("weights/model", 0));
         var training = new StatefulTraining(GLOBAL, Map.of(), List.of(new StatefulTraining.Algorithm(
                 "structured", Optional.of(init), Optional.of(update))));
-        var program = optionalProgram(List.of(), OptionalInt.empty()).withStatefulTraining(training);
+        var metadata = new ModelMetadata("structured", "", "", "", 0, "", Map.of("owner", "team"), "", Map.of());
+        var inference = optionalProgram(List.of(), OptionalInt.empty()).withMetadata(metadata);
+        var program = inference.withStatefulTraining(training);
         var snapshot = StateSnapshot.of(GLOBAL, Map.of("weights/model", new byte[Float.BYTES]));
         var file = directory.resolve("structured-training.synmodel");
         Artifacts.save(file, new ModelArtifact(program, snapshot));
         var restored = Artifacts.load(file).program();
         assertEquals(program, restored);
+        assertEquals(inference, restored.inferenceOnly());
         assertEquals(Artifacts.programFingerprint(program), Artifacts.programFingerprint(restored));
         assertEquals(List.of("required"), update.inputs());
         assertEquals(List.of("override"), update.outputs());

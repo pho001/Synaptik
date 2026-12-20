@@ -563,7 +563,10 @@ class ModelRevisionTest {
         var retained = new Graph(expanded.values(), expanded.nodes(), expanded.inputs(), inference.graph().graph().outputs());
         var descriptions = Map.of(expanded.nodes().getLast().id().value(),
                 new GraphAnnotations.Node("retained", "Annotation-only expression", Map.of(), List.of()));
-        var program = new ModelProgram(inference, Optional.empty(), Map.of()).withPortNames(List.of("x"), List.of("a", "b"))
+        var metadata = new ModelMetadata("aliases", "", "", "", 0, "source", Map.of("license", "MIT"),
+                "graph", Map.of("layout", "NC"));
+        var program = new ModelProgram(inference, Optional.empty(), Map.of()).withMetadata(metadata)
+                .withPortNames(List.of("x"), List.of("a", "b"))
                 .withAnnotations(new GraphAnnotations(descriptions, List.of(), Optional.of(retained)));
         var original = directory.resolve("annotated.synmodel");
         Artifacts.save(original, new ModelArtifact(program, StateSnapshot.of(schema, Map.of())));
@@ -576,6 +579,7 @@ class ModelRevisionTest {
         Artifacts.save(destination, edited);
         var reopened = Artifacts.load(destination).program();
         assertEquals(List.of("a", "b"), reopened.outputNames());
+        assertEquals(metadata, reopened.metadata().orElseThrow());
         var physical = inference.graph().forwardOutputs().getFirst();
         assertEquals(List.of(physical, physical), reopened.inference().graph().forwardOutputs());
         var annotations = reopened.annotations().orElseThrow();
