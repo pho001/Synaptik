@@ -404,6 +404,142 @@ class OnnxAuthoredImportTest {
         assertEquals(Shape.of(1, 2, 1, 1), use(result, "insert").layer().outputs().getFirst().shape());
     }
 
+    @Test void changingTheFirstOfTwoOperandsInOneNodeLeavesItsOtherUseAlone() throws IOException {
+        var scalar = OnnxTensor.FLOAT32.descriptor(Shape.scalar());
+        var graph = GraphProto.newBuilder().addInput(valueInfo("x", scalar))
+                .addInitializer(OnnxQuantizedTest.tensor("c", OnnxTensor.FLOAT32, Shape.scalar()).addFloatData(1))
+                .addNode(node("Sub", "y", "c", "c").setName("subtract")).addOutput(valueInfo("y", scalar));
+        var revision = ModelRevision.open(read(graph));
+        var id = use(revision, "subtract").useId().orElseThrow();
+        var changed = reopen(revision.withScalarOperand(id, "left", 3).build(true).artifact(), "twice");
+        var roles = use(ModelRevision.open(changed), "subtract").stateUses();
+        assertNotEquals(roles.getFirst().slot(), roles.getLast().slot());
+        assertEquals(1f, changed.state().data(roles.getLast().slot()).get(java.lang.foreign.ValueLayout.JAVA_FLOAT_UNALIGNED, 0));
+        assertEquals(2, changed.state().schema().entries().size());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(changed).compileInference()) {
+            assertArrayEquals(new float[]{2}, session.run(List.of(HostValue.floats(Shape.scalar(), 7)))
+                    .getFirst().toFloatArray());
+        }
+    }
+
+    @Test void cannotEditTwoDeclarationsOnTheSameScalarConsumer() throws IOException {
+        var scalar = OnnxTensor.FLOAT32.descriptor(Shape.scalar());
+        var original = read(GraphProto.newBuilder().addInput(valueInfo("x", scalar))
+                .addInitializer(OnnxQuantizedTest.tensor("c", OnnxTensor.FLOAT32, Shape.scalar()).addFloatData(1))
+                .addNode(node("Sub", "y", "x", "c").setName("subtract")).addOutput(valueInfo("y", scalar)));
+        var source = original.program().source().orElseThrow();
+        var root = source.structure();
+        var use = root.children().getFirst();
+        var children = new ArrayList<>(root.children());
+        children.add(new ModelStructure(use.layer(), List.of(), use.attributes(), Optional.of(java.util.UUID.randomUUID()),
+                use.stateUses(), use.anchor()));
+        var tree = new ModelStructure(root.layer(), children, root.attributes(), root.useId(), root.stateUses(), root.anchor());
+        var ambiguous = new Model.Source(source.computation(), tree, source.precision(), source.inputs(), source.outputNames(),
+                source.modeInputIndex(), source.stateSlots());
+        var model = Model.fromSource(ambiguous, original.state());
+        var revision = ModelRevision.open(ModelPreparation.inference(model, original.state()));
+        var id = use.useId().orElseThrow();
+        assertFalse(revision.canChangeScalarOperand(id, "right"));
+        assertThrows(IllegalArgumentException.class, () -> revision.withScalarOperand(id, "right", 3));
+    }
+
+    @Test void clipCanSplitTwoIdenticalBounds() throws IOException {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(2));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("x", type))
+                .addInitializer(OnnxQuantizedTest.tensor("c", OnnxTensor.FLOAT32, Shape.scalar()).addFloatData(1))
+                .addNode(node("Clip", "y", "x", "c", "c").setName("bounds")).addOutput(valueInfo("y", type));
+        var revision = ModelRevision.open(read(graph));
+        var id = use(revision, "bounds").useId().orElseThrow();
+        var changed = reopen(revision.withScalarOperand(id, "upper", 3).build(true).artifact(), "limits");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(changed).compileInference()) {
+            assertArrayEquals(new float[]{1, 3}, session.run(List.of(HostValue.floats(type.shape(), -7, 8)))
+                    .getFirst().toFloatArray());
+        }
+    }
+
+    @Test void mixedPrecisionPowerRetainsTheExponentDtype() throws IOException {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(2));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("x", type))
+                .addInitializer(OnnxQuantizedTest.tensor("p", OnnxTensor.FLOAT64, Shape.scalar()).addDoubleData(1))
+                .addNode(node("Pow", "y", "x", "p").setName("power")).addOutput(valueInfo("y", type));
+        var revision = ModelRevision.open(read(graph));
+        var id = use(revision, "power").useId().orElseThrow();
+        assertTrue(revision.canChangeScalarOperand(id, "right"));
+        var changed = reopen(revision.withScalarOperand(id, "right", 2).build(true).artifact(), "power");
+        assertEquals(DataType.FLOAT64, changed.state().schema().entries().getFirst().descriptor().dataType());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(changed).compileInference()) {
+            assertArrayEquals(new float[]{4, 9}, session.run(List.of(HostValue.floats(type.shape(), 2, 3)))
+                    .getFirst().toFloatArray());
+        }
+    }
+
+    @Test void changingOneScalarSplitsOnlyItsOwnUseAndPreservesTheOtherBytes() throws IOException {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(2));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("x", type))
+                .addInitializer(OnnxQuantizedTest.tensor("offset", OnnxTensor.FLOAT32, Shape.scalar()).addFloatData(1))
+                .addNode(node("Add", "a", "x", "offset").setName("first"))
+                .addNode(node("Add", "b", "x", "offset").setName("second"))
+                .addOutput(valueInfo("a", type)).addOutput(valueInfo("b", type));
+        var original = read(graph);
+        var revision = ModelRevision.open(original);
+        var id = use(revision, "first").useId().orElseThrow();
+        var shared = use(revision, "second").stateUses().getFirst().slot();
+        assertEquals(1, original.state().schema().entries().size());
+        assertTrue(revision.canChangeScalarOperand(id, "right"));
+        assertFalse(revision.canChangeScalarOperand(id, "left"));
+        assertThrows(IllegalArgumentException.class, () -> revision.withScalarOperand(id, "right", Double.NaN));
+        var changed = reopen(revision.withScalarOperand(id, "right", 3.5).build(true).artifact(), "split");
+        assertEquals(2, changed.state().schema().entries().size());
+        assertEquals(-1L, original.state().data(shared).mismatch(changed.state().data(shared)));
+        var edited = ModelRevision.open(changed);
+        assertNotEquals(shared, use(edited, "first").stateUses().getFirst().slot());
+        assertEquals(shared, use(edited, "second").stateUses().getFirst().slot());
+        var next = reopen(edited.withScalarOperand(id, "right", 4).build(true).artifact(), "scalar");
+        assertEquals(2, next.state().schema().entries().size());
+        assertEquals(-1L, original.state().data(shared).mismatch(next.state().data(shared)));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            for (var artifact : List.of(original, changed, next)) {
+                try (var session = Execution.on(runtime).load(artifact).compileInference()) {
+                    var out = session.run(List.of(HostValue.floats(Shape.of(2), -1, 1)));
+                    float value = artifact == original ? 1 : artifact == changed ? 3.5f : 4;
+                    assertArrayEquals(new float[]{value - 1, value + 1}, out.getFirst().toFloatArray());
+                    assertArrayEquals(new float[]{0, 2}, out.getLast().toFloatArray());
+                }
+            }
+        }
+        var publicInput = read(graph.addInput(valueInfo("offset", OnnxTensor.FLOAT32.descriptor(Shape.scalar()))));
+        var defaults = ModelRevision.open(publicInput);
+        var other = use(defaults, "first").useId().orElseThrow();
+        assertFalse(defaults.canChangeScalarOperand(other, "right"));
+        assertThrows(IllegalArgumentException.class, () -> defaults.withScalarOperand(other, "right", 1));
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void clipRetainsTheUpperOperandEvenWithTheLowerSlotOmitted(boolean lower) throws IOException {
+        var type = OnnxTensor.FLOAT64.descriptor(Shape.of(3));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("x", type))
+                .addInitializer(OnnxQuantizedTest.tensor("max", OnnxTensor.FLOAT64, Shape.scalar()).addDoubleData(5))
+                .addNode(node("Clip", "y", "x", lower ? "min" : "", "max").setName("bounds"))
+                .addOutput(valueInfo("y", type));
+        if (lower) graph.addInitializer(OnnxQuantizedTest.tensor("min", OnnxTensor.FLOAT64, Shape.scalar()).addDoubleData(-4));
+        var original = ModelRevision.open(read(graph));
+        var id = use(original, "bounds").useId().orElseThrow();
+        assertEquals(lower, original.canChangeScalarOperand(id, "lower"));
+        assertTrue(original.canChangeScalarOperand(id, "upper"));
+        double end = 2.00000000001;
+        var edited = original.withScalarOperand(id, "upper", end);
+        if (lower) edited = edited.withScalarOperand(id, "lower", -1.5);
+        var changed = reopen(edited.build(true).artifact(), "clipped");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(changed).compileInference()) {
+            var out = session.run(List.of(HostValue.doubles(type.shape(), -7, 0, 10)));
+            assertArrayEquals(new double[]{lower ? -1.5 : -7, 0, end}, out.getFirst().toDoubleArray());
+        }
+    }
+
     @Test void distinguishesAndEditsBothGeluFormsAndExplicitCast() throws IOException {
         var type = OnnxTensor.FLOAT32.descriptor(Shape.of(1));
         var original = read(GraphProto.newBuilder().addInput(valueInfo("x", type))
@@ -612,6 +748,9 @@ class OnnxAuthoredImportTest {
         var linear = use(revision, "linear");
         var activation = use(revision, "activation");
         assertEquals("Gemm", linear.layer().kind());
+        assertFalse(revision.canChangeScalarOperand(linear.useId().orElseThrow(), "alpha"));
+        assertThrows(IllegalArgumentException.class, () ->
+                revision.withScalarOperand(linear.useId().orElseThrow(), "alpha", 1));
         assertEquals("2.0", linear.attributes().get("alpha"));
         assertEquals("0.5", linear.attributes().get("beta"));
         assertEquals("true", linear.attributes().get("transB"));

@@ -2738,6 +2738,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PortNames#toS
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#authoredSource():java.util.Optional<io.github.pho001.synaptik.nn.model.Model.Source> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#build(boolean):io.github.pho001.synaptik.artifact.ModelRevision.Built public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canChangeDropoutProbability(java.util.UUID):boolean public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canChangeScalarOperand(java.util.UUID,java.lang.String):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canInsertBeforeUse(java.util.UUID,int):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canRemoveUse(java.util.UUID):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canReplaceWithTrainingDropout(java.util.UUID):boolean public
@@ -2789,6 +2790,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withReductio
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withRepeatSettings(java.util.UUID,io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withRepeatedUses(java.util.List<java.util.UUID>,java.lang.String,io.github.pho001.synaptik.artifact.ModelRevision.RepeatSettings):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withRotaryBase(java.util.UUID,double):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withScalarOperand(java.util.UUID,java.lang.String,double):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withSingletonInsertion(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withSliceRange(java.util.UUID,int,long,long,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withTileRepeats(java.util.UUID,long[]):io.github.pho001.synaptik.artifact.ModelRevision public varargs

@@ -43,7 +43,6 @@ import java.lang.foreign.ValueLayout;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -314,10 +313,8 @@ class OnnxTest {
         assertEquals(bias, model.state().data("onnx/initializer_0").get(ValueLayout.JAVA_DOUBLE_UNALIGNED, 0));
 
         var revision = ModelRevision.open(model);
-        var root = revision.definition();
-        var attributes = new LinkedHashMap<>(root.attributes());
-        attributes.put("output/0", "value:" + captured.inputs().getFirst().value());
-        var edited = revision.withDefinition(new ModelStructure(root.layer(), root.children(), attributes)).build(true).artifact();
+        var input = revision.authoredSource().orElseThrow().graph().inputs().getFirst();
+        var edited = revision.withPublication(0, new ModelStructure.Anchor(List.of(), input)).build(true).artifact();
         var destination = directory.resolve("edited.onnx");
         Onnx.write(destination, edited);
         var result = ModelProto.parseFrom(Files.readAllBytes(destination)).getGraph();

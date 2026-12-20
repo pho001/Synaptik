@@ -17,8 +17,12 @@ import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.nn.model.ModelStructure.Anchor;
 import io.github.pho001.synaptik.state.StateEntry;
+import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -277,6 +281,105 @@ final class AuthoredDraft {
         }
         children.add(at, use);
         return children;
+    }
+
+    record ScalarOperand(ModelStructure use, ModelStructure.StateUse role, GraphNode consumer, int operand) {}
+
+    static ScalarOperand scalarOperand(Model.Source source, UUID id, String role) {
+        var use = wired(source).children().stream().filter(child -> child.useId().filter(id::equals).isPresent())
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("Expected a root layer"));
+        if (use.anchor().isEmpty() || !use.anchor().get().region().isEmpty())
+            throw new IllegalArgumentException("Expected an anchored root operation");
+        AuthoredModelEdit.requireUniqueAnchor(source.structure(), use);
+        var slot = use.stateUses().stream().filter(state -> role.equals(state.role())).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("No stored operand " + role));
+        var state = source.computation();
+        var entry = state.schema().entry(slot.slot());
+        var binding = state.bindings().get(state.schema().indexOf(slot.slot()));
+        var type = entry.descriptor();
+        if (entry.role() != StateRole.BUFFER || binding.updateIndex().isPresent() || type.hasLogicalFormat()
+                || !type.dataType().isFloating() || type.shape().rank() != 0)
+            throw new IllegalArgumentException("Expected a read-only floating-point scalar");
+        var ports = new AuthoredPorts(source.graph());
+        var node = AuthoredModelEdit.find(source, id).node();
+        int operand = role.equals("left") ? 0 : 1;
+        if (use.layer().kind().equals("Clip") && primitive(node) instanceof IndexOperation.Contiguous) {
+            var result = use.anchor().orElseThrow().result();
+            var path = new ArrayList<ValueId>();
+            path.add(result);
+            path.add(node.inputs().getFirst());
+            node = ports.producer(path.getLast());
+            if (role.equals("lower") && primitive(node) instanceof ElementwiseOperation.Minimum) {
+                path.add(node.inputs().getFirst());
+                node = ports.producer(path.getLast());
+            }
+            UnaryFragmentPrivacy.require(source, source.graph(), List.of(), path.toArray(ValueId[]::new), null, result, ports, null);
+        }
+        boolean valid = switch (primitive(node)) {
+            case Operation.Add _, Operation.Sub _, Operation.Mul _, Operation.Div _, ElementwiseOperation.Pow _ ->
+                    role.equals("left") || role.equals("right");
+            case ElementwiseOperation.NumericBinary.POWER -> role.equals("left") || role.equals("right");
+            case ElementwiseOperation.Minimum _ -> role.equals("upper");
+            case ElementwiseOperation.Maximum _ -> role.equals("lower");
+            case null, default -> false;
+        };
+        if (!valid || !node.inputs().get(operand).equals(source.graph().inputs().get(binding.inputIndex())))
+            throw new IllegalArgumentException("Cannot verify scalar operand " + role);
+        return new ScalarOperand(use, slot, node, operand);
+    }
+
+    private static Operation primitive(GraphNode node) {
+        return node != null && node.operation() instanceof GraphOperation.Primitive primitive ? primitive.operation() : null;
+    }
+
+    static Model.Source detachScalar(Model.Source host, ScalarOperand target) {
+        var old = target.role().slot();
+        var role = target.role().role();
+        var input = target.consumer().inputs().get(target.operand());
+        var slots = new HashMap<>(host.stateSlots());
+        var fresh = new Model.StateSlot(UUID.randomUUID(), role, false, Optional.empty());
+        var graph = new Assembly(host);
+        boolean shared = graph.published.contains(input) || graph.nodes.stream().anyMatch(node -> {
+            if (!node.id().equals(target.consumer().id())) return node.inputs().contains(input);
+            return node.inputs().indexOf(input) != node.inputs().lastIndexOf(input);
+        });
+        if (!shared) {
+            slots.put(old, fresh);
+            return new Model.Source(host.computation(), host.structure(), host.precision(), host.inputs(),
+                    host.outputNames(), host.modeInputIndex(), slots);
+        }
+        String base = old + "/copy";
+        String name = base;
+        for (int i = 2; slots.containsKey(name); i++) name = base + i;
+        slots.put(name, fresh);
+        var byName = bindings(host);
+        byName.put(name, new StateBinding(graph.inputs.size(), OptionalInt.empty()));
+        var entries = new ArrayList<>(host.computation().schema().entries());
+        var descriptor = graph.descriptor(input);
+        entries.add(new StateEntry(name, StateRole.BUFFER, descriptor));
+        var node = target.consumer();
+        var operands = new ArrayList<>(node.inputs());
+        operands.set(target.operand(), graph.input(descriptor));
+        graph.nodes.set(node.id().value(), new GraphNode(node.id(), node.operation(), operands, node.outputs()));
+
+        var root = host.structure();
+        var replacement = new ModelStructure.StateUse(role, name);
+        var edited = AuthoredModelEdit.editUse(root, target.use().useId().orElseThrow(), use -> {
+            var states = use.stateUses().stream().map(s -> s.equals(target.role()) ? replacement : s).toList();
+            var layer = use.layer();
+            var info = new LayerInfo(layer.name(), layer.kind(), layer.inputs(), layer.outputs(),
+                    states.stream().map(ModelStructure.StateUse::slot).toList());
+            var attributes = new HashMap<>(use.attributes());
+            attributes.remove("stateName/" + role);
+            return new ModelStructure(info, use.children(), attributes, use.useId(), states, use.anchor());
+        });
+        var schema = new StateSchema(entries);
+        var ports = schema.entries().stream().map(entry -> byName.get(entry.name())).toList();
+        var layer = root.layer();
+        var info = new LayerInfo(layer.name(), layer.kind(), layer.inputs(), layer.outputs(),
+                schema.entries().stream().map(StateEntry::name).toList());
+        return new Model.Source(graph.capture(schema, ports, host.outputNames().size()), withLayer(root, info, edited.children()),
+                host.precision(), host.inputs(), host.outputNames(), host.modeInputIndex(), slots);
     }
 
     private static Map<String, StateBinding> bindings(Model.Source source) {

@@ -700,6 +700,49 @@ public final class ModelRevision {
     }
 
     /**
+     * Checks a named operand of a root arithmetic or clipping layer against its actual state binding.
+     * @param useId stable layer identity
+     * @param role local operand role from the declaration
+     * @return whether the stored scalar can be changed independently for this use
+     */
+    public boolean canChangeScalarOperand(UUID useId, String role) {
+        if (authored == null) return false;
+        try {
+            scalarOperand(useId, role);
+            return true;
+        } catch (IllegalArgumentException unsupported) {
+            return false;
+        }
+    }
+
+    private AuthoredDraft.ScalarOperand scalarOperand(UUID id, String role) {
+        var operand = AuthoredDraft.scalarOperand(requireAuthored(), id, role);
+        if (source != null && source.program().inputDefaults().stream()
+                .anyMatch(input -> input.stateName().equals(operand.role().slot())))
+            throw new IllegalArgumentException("Public input defaults are not private constants");
+        return operand;
+    }
+
+    /**
+     * Replaces a stored floating scalar for one use, splitting a shared buffer only if necessary.
+     * @param useId stable root layer identity
+     * @param role left or right for arithmetic, lower or upper for clipping
+     * @param value finite replacement, rounded to the declared floating dtype
+     * @return a new revision with all other consumers unchanged
+     * @throws IllegalArgumentException for unsupported operands, public input defaults or nonfinite values
+     */
+    public ModelRevision withScalarOperand(UUID useId, String role, double value) {
+        var operand = scalarOperand(useId, role);
+        var initializer = Initializers.constant(value);
+        var next = AuthoredDraft.detachScalar(requireAuthored(), operand);
+        var slot = AuthoredDraft.scalarOperand(next, useId, role).role().slot();
+        var entry = next.computation().schema().entry(slot);
+        var initializers = new HashMap<>(reviseAuthored(next).draftInitializers);
+        initializers.put(identity(next.stateSlots().get(slot)), new DraftInitializer(entry, new Model.Initialization(initializer, 0)));
+        return authoredRevision(source, next, Map.copyOf(initializers));
+    }
+
+    /**
      * Replaces the signed axis of an anchored Gather or GatherElements, retaining both data sources.
      * @param useId stable UUID of the Gather use
      * @param axis signed axis in the Gather data rank

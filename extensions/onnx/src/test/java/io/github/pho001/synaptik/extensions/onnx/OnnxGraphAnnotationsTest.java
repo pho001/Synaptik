@@ -166,8 +166,18 @@ class OnnxGraphAnnotationsTest {
         assertEquals(originalAdd.getMetadataPropsList(), add.getMetadataPropsList());
         var declared = originalAdd.getDeviceConfigurations(0);
         var actual = add.getDeviceConfigurations(0);
-        assertNotEquals("weights", add.getInput(1));
-        assertEquals(declared.toBuilder().setShardingSpec(0, declared.getShardingSpec(0).toBuilder().setTensorName(add.getInput(1))).build(), actual);
+        assertEquals("weights", add.getInput(1));
+        assertEquals(declared, actual);
+        var revision = ModelRevision.open(restored);
+        var first = revision.definition().children().getFirst();
+        var colliding = revision.withOutput("weights", first.anchor().orElseThrow()).build(true).artifact();
+        var renamed = directory.resolve("renamed.onnx");
+        Onnx.write(renamed, colliding);
+        var moved = ModelProto.parseFrom(Files.readAllBytes(renamed)).getGraph().getNodeList().stream()
+                .filter(n -> n.getOpType().equals("Add")).findFirst().orElseThrow();
+        assertNotEquals("weights", moved.getInput(1));
+        assertEquals(declared.toBuilder().setShardingSpec(0, declared.getShardingSpec(0).toBuilder()
+                .setTensorName(moved.getInput(1))).build(), moved.getDeviceConfigurations(0));
         var plain = source.clone().clearConfiguration();
         plain.getGraphBuilder().getNodeBuilder(0).clearDeviceConfigurations().clearMetadataProps().clearName().clearDocString();
         var unannotated = directory.resolve("plain.onnx");

@@ -40,6 +40,7 @@ import java.util.UUID;
 
 /** Adds logical block boundaries to the completed public graph. The inference graph has no aliases. */
 final class OnnxAuthoring {
+    private static final Set<String> ARITHMETIC = Set.of("Add", "Sub", "Mul", "Div", "Pow");
     private static final Set<String> TRANSFORMS = Set.of("Reshape", "Slice", "Squeeze", "Unsqueeze");
     private final Graph graph;
     private final AuthoredPorts ports;
@@ -65,8 +66,8 @@ final class OnnxAuthoring {
                 (node.getDomain().isEmpty() || node.getDomain().equals("ai.onnx"))
                         && switch (node.getOpType()) {
                             case "Gemm", "Relu", "Sigmoid", "Tanh", "Gelu", "Elu", "LeakyRelu", "Softplus",
-                                    "Softmax", "LogSoftmax", "Cast", "Identity", "Dropout", "Concat", "Gather", "TopK" -> true;
-                            default -> TRANSFORMS.contains(node.getOpType());
+                                    "Softmax", "LogSoftmax", "Cast", "Identity", "Dropout", "Concat", "Gather", "TopK", "Clip" -> true;
+                            default -> TRANSFORMS.contains(node.getOpType()) || ARITHMETIC.contains(node.getOpType());
                         });
     }
 
@@ -102,6 +103,13 @@ final class OnnxAuthoring {
             if (output == null || inputs.stream().anyMatch(Objects::isNull)
                     || author.descriptor(output).hasLogicalFormat() || author.descriptor(inputs.getFirst()).hasLogicalFormat())
                 return imported;
+            if (ARITHMETIC.contains(node.getOpType()) || node.getOpType().equals("Clip")) {
+                var data = inputs.stream().filter(id -> !author.state.containsKey(id)).toList();
+                if (data.stream().distinct().count() != data.size()) return imported;
+                var roles = node.getOpType().equals("Clip") ? List.of("data", "lower", "upper") : List.of("left", "right");
+                author.block(node, name, node.getOpType(), inputs, roles, List.of(output), List.of("output"), Map.of());
+                continue;
+            }
             if (node.getOpType().equals("Gather")) {
                 var gather = (OnnxIndexing.Gather) plan.operation();
                 if (gather.foldedIndices() || inputs.getFirst().equals(inputs.getLast())) return imported;
