@@ -297,23 +297,14 @@ APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#minDelta:double position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#minRate:double position=5
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#patience:long position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#bestDestinationVersion:java.util.Optional<java.lang.String> position=11
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#configuration:java.util.Map<java.lang.String,java.lang.String> position=6
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#directory:java.util.Optional<java.nio.file.Path> position=7
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#metrics:io.github.pho001.synaptik.execution.run.RunMetrics position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#model:io.github.pho001.synaptik.artifact.ModelArtifact position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#opening:java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument> position=9
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#options:io.github.pho001.synaptik.execution.run.RunOptions position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#pendingBestSave:java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave> position=8
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#progress:io.github.pho001.synaptik.execution.run.RunProgress position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#publishedBest:boolean position=10
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#requiresDirectory:boolean position=12
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#publication:io.github.pho001.synaptik.execution.run.RunPublication position=7
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#source:io.github.pho001.synaptik.execution.run.BatchSourceState position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint#validationSource:java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState> position=5
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#bestAlias:java.util.Optional<java.nio.file.Path> position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#path:java.nio.file.Path position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#version:java.lang.String position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave#expectedVersion:java.util.Optional<java.lang.String> position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpointLimits#artifactLimits:io.github.pho001.synaptik.artifact.ArtifactLimits position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpointLimits#maxFileBytes:long position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunCheckpointLimits#maxSourceStateBytes:int position=2
@@ -337,6 +328,16 @@ APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunProgress#comple
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunProgress#epochLossCount:long position=5
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunProgress#epochLossSum:double position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunProgress#lastLoss:java.util.OptionalDouble position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunPublication#bestDestinationVersion:java.util.Optional<java.lang.String> position=5
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunPublication#directory:java.util.Optional<java.nio.file.Path> position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunPublication#opening:java.util.Optional<io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument> position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunPublication#pendingBestSave:java.util.Optional<io.github.pho001.synaptik.execution.run.RunPublication.PendingBestSave> position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunPublication#publishedBest:boolean position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunPublication#requiresDirectory:boolean position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument#bestAlias:java.util.Optional<java.nio.file.Path> position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument#path:java.nio.file.Path position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument#version:java.lang.String position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunPublication.PendingBestSave#expectedVersion:java.util.Optional<java.lang.String> position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunSnapshot#batchesPerEpoch:long position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunSnapshot#epoch:long position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunSnapshot#examplesPerEpoch:long position=5
@@ -1519,14 +1520,7 @@ APPLICATION CTOR io.github.pho001.synaptik.execution.run.PlateauState#<init>(io.
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.PlateauState.Decision#<init>(io.github.pho001.synaptik.execution.run.PlateauState,double):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#<init>(java.lang.String,io.github.pho001.synaptik.execution.run.MetricDirection,double,long,double,double):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,io.github.pho001.synaptik.execution.run.RunMetrics,java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState>):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,io.github.pho001.synaptik.execution.run.RunMetrics,java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState>,java.util.Map<java.lang.String,java.lang.String>):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,io.github.pho001.synaptik.execution.run.RunMetrics,java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState>,java.util.Map<java.lang.String,java.lang.String>,java.util.Optional<java.nio.file.Path>):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,io.github.pho001.synaptik.execution.run.RunMetrics,java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState>,java.util.Map<java.lang.String,java.lang.String>,java.util.Optional<java.nio.file.Path>,java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave>):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,io.github.pho001.synaptik.execution.run.RunMetrics,java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState>,java.util.Map<java.lang.String,java.lang.String>,java.util.Optional<java.nio.file.Path>,java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave>,java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument>,boolean,java.util.Optional<java.lang.String>):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,io.github.pho001.synaptik.execution.run.RunMetrics,java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState>,java.util.Map<java.lang.String,java.lang.String>,java.util.Optional<java.nio.file.Path>,java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave>,java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument>,boolean,java.util.Optional<java.lang.String>,boolean):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#<init>(java.nio.file.Path,java.lang.String,java.util.Optional<java.nio.file.Path>):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave#<init>(java.util.Optional<java.lang.String>):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpoint#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,io.github.pho001.synaptik.execution.run.RunMetrics,java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState>,java.util.Map<java.lang.String,java.lang.String>,io.github.pho001.synaptik.execution.run.RunPublication):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunCheckpointLimits#<init>(long,int,int,io.github.pho001.synaptik.artifact.ArtifactLimits):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunMetrics#<init>(io.github.pho001.synaptik.execution.run.RunStage,io.github.pho001.synaptik.execution.run.MetricProgress,java.util.Optional<io.github.pho001.synaptik.execution.run.ValidationProgress>,java.util.Optional<io.github.pho001.synaptik.execution.run.EpochMetrics>,java.util.Optional<io.github.pho001.synaptik.execution.run.MonitorState>,java.util.Optional<io.github.pho001.synaptik.training.schedule.LearningRateState>,java.util.Optional<io.github.pho001.synaptik.execution.run.PlateauState>,java.util.Optional<io.github.pho001.synaptik.training.AccumulationState>,java.util.List<io.github.pho001.synaptik.execution.run.LossPoint>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunOptions#<init>(long):void public
@@ -1534,6 +1528,9 @@ APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunOptions#<init>(long,
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunOptions#<init>(long,java.util.Optional<io.github.pho001.synaptik.execution.run.ValidationMonitor>,java.util.Optional<io.github.pho001.synaptik.execution.run.ReduceLROnPlateau>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunOptions#<init>(long,java.util.Optional<io.github.pho001.synaptik.execution.run.ValidationMonitor>,java.util.Optional<io.github.pho001.synaptik.execution.run.ReduceLROnPlateau>,int):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunProgress#<init>(long,long,long,java.util.OptionalDouble,double,long):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunPublication#<init>(java.util.Optional<java.nio.file.Path>,boolean,java.util.Optional<io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument>,java.util.Optional<io.github.pho001.synaptik.execution.run.RunPublication.PendingBestSave>,boolean,java.util.Optional<java.lang.String>):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument#<init>(java.nio.file.Path,java.lang.String,java.util.Optional<java.nio.file.Path>):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunPublication.PendingBestSave#<init>(java.util.Optional<java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunSnapshot#<init>(io.github.pho001.synaptik.execution.run.RunPhase,io.github.pho001.synaptik.execution.run.RunOptions,long,long,long,long,io.github.pho001.synaptik.execution.run.RunProgress,java.util.Optional<java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunSnapshot#<init>(io.github.pho001.synaptik.execution.run.RunPhase,io.github.pho001.synaptik.execution.run.RunOptions,long,long,long,long,io.github.pho001.synaptik.execution.run.RunProgress,java.util.Optional<java.lang.String>,io.github.pho001.synaptik.execution.run.RunMetrics):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.TrainingBatch#<init>(java.util.List<io.github.pho001.synaptik.execution.HostValue>,long):void public
@@ -3780,19 +3777,14 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#min
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#patience():long public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#patience(long):io.github.pho001.synaptik.execution.run.ReduceLROnPlateau public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.ReduceLROnPlateau#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#bestDestinationVersion():java.util.Optional<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#configuration():java.util.Map<java.lang.String,java.lang.String> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#directory():java.util.Optional<java.nio.file.Path> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#metrics():io.github.pho001.synaptik.execution.run.RunMetrics public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#model():io.github.pho001.synaptik.artifact.ModelArtifact public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#opening():java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#options():io.github.pho001.synaptik.execution.run.RunOptions public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#pendingBestSave():java.util.Optional<io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#progress():io.github.pho001.synaptik.execution.run.RunProgress public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#publishedBest():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#requiresDirectory():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#publication():io.github.pho001.synaptik.execution.run.RunPublication public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#source():io.github.pho001.synaptik.execution.run.BatchSourceState public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#validationSource():java.util.Optional<io.github.pho001.synaptik.execution.run.BatchSourceState> public
@@ -3800,16 +3792,6 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#withCon
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#withModelMetadata(io.github.pho001.synaptik.artifact.ModelMetadata):io.github.pho001.synaptik.execution.run.RunCheckpoint public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#withOpeningVersion(java.lang.String):io.github.pho001.synaptik.execution.run.RunCheckpoint public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint#withOptions(io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.RunCheckpoint public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#bestAlias():java.util.Optional<java.nio.file.Path> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#path():java.nio.file.Path public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument#version():java.lang.String public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave#expectedVersion():java.util.Optional<java.lang.String> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpointLimits#artifactLimits():io.github.pho001.synaptik.artifact.ArtifactLimits public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpointLimits#defaults():io.github.pho001.synaptik.execution.run.RunCheckpointLimits public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunCheckpointLimits#equals(java.lang.Object):boolean final public
@@ -3862,6 +3844,27 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunProgress#equals(ja
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunProgress#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunProgress#lastLoss():java.util.OptionalDouble public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunProgress#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication#bestDestinationVersion():java.util.Optional<java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication#directory():java.util.Optional<java.nio.file.Path> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication#empty():io.github.pho001.synaptik.execution.run.RunPublication public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication#expectedBestVersion():java.util.Optional<java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication#opening():java.util.Optional<io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication#pendingBestSave():java.util.Optional<io.github.pho001.synaptik.execution.run.RunPublication.PendingBestSave> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication#publishedBest():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication#requiresDirectory():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument#bestAlias():java.util.Optional<java.nio.file.Path> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument#path():java.nio.file.Path public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument#version():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication.PendingBestSave#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication.PendingBestSave#expectedVersion():java.util.Optional<java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication.PendingBestSave#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunPublication.PendingBestSave#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunSnapshot#batchesPerEpoch():long public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunSnapshot#epoch():long public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunSnapshot#equals(java.lang.Object):boolean final public
@@ -8586,14 +8589,15 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.run.PlateauState final publ
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.PlateauState.Decision final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.ReduceLROnPlateau final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunCheckpoint final public record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunCheckpoint.OpenedDocument final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBestSave final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunCheckpointLimits final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunFiles final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunMetrics final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunOptions final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunPhase final public enum extends java.lang.Enum<io.github.pho001.synaptik.execution.run.RunPhase>
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunProgress final public record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunPublication final public record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunPublication.OpenedDocument final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunPublication.PendingBestSave final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunSnapshot final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunStage final public enum extends java.lang.Enum<io.github.pho001.synaptik.execution.run.RunStage>
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunValidation final public class extends java.lang.Object

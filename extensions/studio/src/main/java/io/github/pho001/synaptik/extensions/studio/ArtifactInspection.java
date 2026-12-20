@@ -78,8 +78,7 @@ final class ArtifactInspection {
     private static ModelArtifact prepareRun(ModelArtifact revision, RunCheckpoint run, Path source,
                                             Path destination, boolean current) throws IOException {
         var best = run.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).orElse(null);
-        boolean guarded = run.bestDestinationVersion().isPresent()
-                || run.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion).isPresent();
+        boolean guarded = run.publication().expectedBestVersion().isPresent();
         if (best != null && (!current || guarded)) {
             Files.createDirectories(destination.getParent());
             if (ArtifactPaths.followsPublication(best, destination))

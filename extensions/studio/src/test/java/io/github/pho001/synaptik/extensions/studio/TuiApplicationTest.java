@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.RunPhase;
+import io.github.pho001.synaptik.execution.run.RunPublication;
 import io.github.pho001.synaptik.execution.run.RunSnapshot;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
@@ -659,7 +660,7 @@ class TuiApplicationTest {
                     start.lastEpoch(), start.monitor(), start.learningRate(), start.plateau(), start.accumulation(), start.lossHistory());
             io.github.pho001.synaptik.execution.run.RunFiles.save(loaded, new io.github.pho001.synaptik.execution.run.RunCheckpoint(
                     prepared.model(), prepared.runOptions(), prepared.source().snapshot(), progress, metrics,
-                    java.util.Optional.of(prepared.validation().snapshot()), prepared.configuration()));
+                    java.util.Optional.of(prepared.validation().snapshot()), prepared.configuration(), RunPublication.empty()));
         }
         return loaded;
     }

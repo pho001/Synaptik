@@ -154,8 +154,8 @@ class MonitorRunnerTest {
             assertEquals(pending.metrics(), best.metrics());
             assertEquals(pending.progress(), best.progress());
             assertEquals(1.5, weight(best.model().state()));
-            assertTrue(best.pendingBestSave().isEmpty());
-            assertTrue(runner.checkpoint().pendingBestSave().isEmpty());
+            assertTrue(best.publication().pendingBestSave().isEmpty());
+            assertTrue(runner.checkpoint().publication().pendingBestSave().isEmpty());
         }
     }
 
@@ -172,7 +172,7 @@ class MonitorRunnerTest {
                 assertThrows(IOException.class, runner::run);
                 pending = runner.checkpoint();
             }
-            assertTrue(pending.pendingBestSave().orElseThrow().expectedVersion().isEmpty());
+            assertTrue(pending.publication().pendingBestSave().orElseThrow().expectedVersion().isEmpty());
             Files.delete(best);
             RunFiles.save(best, pending);
             var opening = RunFiles.load(best);
@@ -180,7 +180,7 @@ class MonitorRunnerTest {
             var sibling = directory.resolve("pending-copy.synmodel");
             RunFiles.save(sibling, opening);
             var copy = RunFiles.load(sibling);
-            assertEquals(expected, copy.pendingBestSave().orElseThrow().expectedVersion().orElseThrow());
+            assertEquals(expected, copy.publication().pendingBestSave().orElseThrow().expectedVersion().orElseThrow());
 
             try (var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
                  var runner = TrainingRunner.resume(Execution.on(runtime), opening, train, val)) {
@@ -216,7 +216,7 @@ class MonitorRunnerTest {
             runner.run();
             // The second improvement must use the token issued for the first improvement.
             assertEquals(2, RunFiles.load(bestPath).metrics().monitor().orElseThrow().bestEpoch().orElseThrow());
-            assertTrue(runner.checkpoint().pendingBestSave().isEmpty());
+            assertTrue(runner.checkpoint().publication().pendingBestSave().isEmpty());
         }
 
         String winner = Artifacts.versionToken(bestPath);
@@ -239,10 +239,10 @@ class MonitorRunnerTest {
             assertTrue(failure.getMessage().contains("changed on disk"), failure::getMessage);
             var pending = runner.checkpoint();
             assertEquals(2, pending.progress().completedBatches());
-            assertEquals(initialVersion, pending.pendingBestSave().orElseThrow().expectedVersion().orElseThrow());
+            assertEquals(initialVersion, pending.publication().pendingBestSave().orElseThrow().expectedVersion().orElseThrow());
             var monitor = pending.options().monitor().orElseThrow();
             var moved = pending.withOptions(pending.options().monitor(monitor.saveBest(directory.resolve("other.synmodel"))));
-            assertTrue(moved.pendingBestSave().orElseThrow().expectedVersion().isEmpty());
+            assertTrue(moved.publication().pendingBestSave().orElseThrow().expectedVersion().isEmpty());
         }
         assertEquals(winner, Artifacts.versionToken(bestPath));
     }
@@ -260,15 +260,15 @@ class MonitorRunnerTest {
             runner.configuration(Map.of("policy.best-checkpoint", "@/best.synmodel"), bestPath);
             runner.run();
             firstVersion = Artifacts.versionToken(bestPath);
-            assertTrue(RunFiles.load(bestPath).bestDestinationVersion().isEmpty());
+            assertTrue(RunFiles.load(bestPath).publication().bestDestinationVersion().isEmpty());
             RunFiles.save(latestPath, runner.checkpoint());
         }
 
         var extended = RunOptions.epochs(2).monitor(policy);
         var latest = RunFiles.load(latestPath).withOptions(extended);
-        assertFalse(latest.publishedBest());
-        assertTrue(latest.pendingBestSave().isEmpty());
-        assertEquals(firstVersion, latest.bestDestinationVersion().orElseThrow());
+        assertFalse(latest.publication().publishedBest());
+        assertTrue(latest.publication().pendingBestSave().isEmpty());
+        assertEquals(firstVersion, latest.publication().bestDestinationVersion().orElseThrow());
 
         var contender = RunFiles.load(bestPath).withOptions(extended);
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
@@ -284,7 +284,7 @@ class MonitorRunnerTest {
              var runner = TrainingRunner.resume(Execution.on(runtime), latest, train, val)) {
             var failure = assertThrows(IOException.class, runner::run);
             assertTrue(failure.getMessage().contains("changed on disk"), failure::getMessage);
-            assertEquals(firstVersion, runner.checkpoint().pendingBestSave().orElseThrow().expectedVersion().orElseThrow());
+            assertEquals(firstVersion, runner.checkpoint().publication().pendingBestSave().orElseThrow().expectedVersion().orElseThrow());
         }
         assertEquals(winner, Artifacts.versionToken(bestPath));
     }
@@ -305,7 +305,7 @@ class MonitorRunnerTest {
         RunFiles.save(copyPath, RunFiles.load(bestPath));
         var copy = RunFiles.load(copyPath);
         assertNotEquals(original, Artifacts.versionToken(copyPath));
-        assertEquals(original, copy.bestDestinationVersion().orElseThrow());
+        assertEquals(original, copy.publication().bestDestinationVersion().orElseThrow());
         assertEquals("@/../../" + data.train().getFileName(), copy.configuration().get("training.data"));
         assertTrue(Files.isSameFile(data.train(), RunFiles.resolvePath(copy.configuration(), "training.data", copyPath)));
 
@@ -388,7 +388,7 @@ class MonitorRunnerTest {
             pending = runner.checkpoint();
             assertEquals(2, pending.progress().completedBatches());
             assertEquals(1, pending.metrics().monitor().orElseThrow().bestEpoch().orElseThrow());
-            assertEquals(stale.version(), pending.pendingBestSave().orElseThrow().expectedVersion().orElseThrow());
+            assertEquals(stale.version(), pending.publication().pendingBestSave().orElseThrow().expectedVersion().orElseThrow());
             RunFiles.save(latest, pending);
         }
         assertEquals(current, Artifacts.open(bestPath).version());
@@ -412,7 +412,7 @@ class MonitorRunnerTest {
             assertEquals(3, best.progress().completedBatches());
             assertEquals(.84375, weight(best.model().state()));
             assertEquals("newer editor", best.configuration().get("owner"));
-            assertTrue(best.pendingBestSave().isEmpty());
+            assertTrue(best.publication().pendingBestSave().isEmpty());
         }
     }
 

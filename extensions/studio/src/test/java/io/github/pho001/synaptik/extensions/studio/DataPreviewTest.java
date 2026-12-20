@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.MetricProgress;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.execution.run.RunPublication;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunMetrics;
 import io.github.pho001.synaptik.execution.run.RunOptions;
@@ -133,7 +134,7 @@ class DataPreviewTest {
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
                 java.util.List.of());
         RunFiles.save(checkpoint, new RunCheckpoint(model(), RunOptions.epochs(2), training,
-                new RunProgress(2, 2, 0, OptionalDouble.empty(), 0, 0), metrics, Optional.of(validation)));
+                new RunProgress(2, 2, 0, OptionalDouble.empty(), 0, 0), metrics, Optional.of(validation), Map.of(), RunPublication.empty()));
         byte[] savedBytes = Files.readAllBytes(checkpoint);
         String train = String.join("\n", DataPreview.load(data, null, null, checkpoint, false, 999, true, 1).lines());
         String valid = String.join("\n", DataPreview.load(data, null, null, checkpoint, true, 999, true, 1).lines());

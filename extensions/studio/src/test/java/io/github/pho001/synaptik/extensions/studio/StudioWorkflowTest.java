@@ -1784,7 +1784,7 @@ class StudioWorkflowTest {
                         "projection").build(true).artifact();
                 EditableModelFile.verify(path, document, revision).save(renamed);
                 var reopened = RunFiles.load(path);
-                assertEquals(token, reopened.bestDestinationVersion().orElseThrow());
+                assertEquals(token, reopened.publication().bestDestinationVersion().orElseThrow());
                 try (var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
                      var runner = TrainingRunner.resume(Execution.on(runtime), reopened, train, valid)) {
                     runner.run();

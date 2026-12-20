@@ -399,7 +399,7 @@ class TrainingRunnerTest {
             // The competing edit changes only the continuation, not the model or any of its state.
             RunFiles.save(path, opened.withConfiguration(Map.of("owner", "competing editor")));
             String winner = Artifacts.versionToken(path);
-            assertNotEquals(opened.opening().orElseThrow().version(), winner);
+            assertNotEquals(opened.publication().opening().orElseThrow().version(), winner);
 
             try (var runner = TrainingRunner.resume(Execution.on(runtime), opened, source, null)) {
                 var run = runner.saveRun(path);
@@ -423,7 +423,7 @@ class TrainingRunnerTest {
                 assertEquals(path, run.join());
                 assertEquals(path, model.join());
                 assertEquals(path, inference.join());
-                assertEquals(Artifacts.versionToken(path), runner.checkpoint().opening().orElseThrow().version());
+                assertEquals(Artifacts.versionToken(path), runner.checkpoint().publication().opening().orElseThrow().version());
                 assertTrue(Artifacts.load(path).program().training().isEmpty());
             }
         }

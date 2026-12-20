@@ -93,8 +93,8 @@ final class RunPreparation implements AutoCloseable {
                 new IllegalArgumentException("Training requires a captured training program"));
         ValidationMonitor monitor = plan.monitor().orElse(null);
         Path best = plan.monitor().flatMap(ValidationMonitor::bestCheckpoint).orElse(null);
-        Artifacts.Opened openedBest = saved != null && best != null && saved.bestDestinationVersion().isEmpty()
-                && (saved.publishedBest() || ArtifactPaths.sameTarget(best, location)) ? input : null;
+        Artifacts.Opened openedBest = saved != null && best != null && saved.publication().bestDestinationVersion().isEmpty()
+                && (saved.publication().publishedBest() || ArtifactPaths.sameTarget(best, location)) ? input : null;
         var experiment = Experiment.find(options.modelOrRun());
         if (saved == null) {
             model = experiment != null && experiment.preservesOptimizer(options.model())

@@ -896,7 +896,7 @@ class WorkflowDataLearningTest {
         assertArrayEquals(new float[]{1.5625f}, parameter(resumed, "/bias"));
         var output = new WorkflowValue.Checkpoint(resumed);
         output.save(run);
-        assertEquals(Artifacts.versionToken(run), output.run().opening().orElseThrow().version());
+        assertEquals(Artifacts.versionToken(run), output.run().publication().opening().orElseThrow().version());
         output.save(run);
         var next = trainDirect(output, sample, null,
                 Map.of("epoch", "3", WorkflowLearning.RUN_MODE, WorkflowLearning.RESUME_RUN));
@@ -968,8 +968,8 @@ class WorkflowDataLearningTest {
             var sibling = directory.resolve("unmarked-best-copy.synmodel");
             write(sibling, ordinary);
             var copy = RunFiles.load(sibling);
-            assertFalse(copy.publishedBest());
-            assertEquals(Artifacts.versionToken(best), copy.bestDestinationVersion().orElseThrow());
+            assertFalse(copy.publication().publishedBest());
+            assertEquals(Artifacts.versionToken(best), copy.publication().bestDestinationVersion().orElseThrow());
             runner.run();
         }
         var originalVersion = Artifacts.versionToken(best);
@@ -992,7 +992,7 @@ class WorkflowDataLearningTest {
         assertEquals(originalVersion, Artifacts.versionToken(sameDirectoryCopy));
         for (var copy : List.of(workflowCopy, editorCopy)) {
             var run = WorkflowModels.read(copy).checkpoint();
-            assertEquals(Optional.of(originalVersion), run.bestDestinationVersion());
+            assertEquals(Optional.of(originalVersion), run.publication().bestDestinationVersion());
             assertEquals(batches, RunFiles.resolvePath(run.configuration(), "training.data", copy));
         }
 

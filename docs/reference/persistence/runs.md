@@ -9,7 +9,7 @@ Use a run checkpoint to continue a data-driven training run from its last acknow
 
 ## RunCheckpoint fields and construction
 
-Alongside its optional publication provenance, `RunCheckpoint` exposes:
+The checkpoint contains eight immutable components.
 
 | Argument | Required meaning |
 |---|---|
@@ -20,8 +20,11 @@ Alongside its optional publication provenance, `RunCheckpoint` exposes:
 | `metrics` | Current training/validation stage, partial totals/counts, completed epoch/controller/schedule/accumulation state and history |
 | `validationSource` | Optional source cursor present exactly with validation progress and supported evaluation metadata |
 | `configuration` | Copied launch/reopen recipe string map; at most 4096 entries and nonblank keys; not arbitrary callback serialization |
+| `publication` | `RunPublication` with document origin, opening version, best destination and pending or published best status |
 
-Record accessors expose these immutable values. The six-argument overload omits configuration and uses an empty map, supporting externally supplied providers without a reopen recipe. The four-argument overload takes model/options/source/progress and derives initial metrics; it is not a way to discard genuine mid-validation/controller progress. `withConfiguration(values)` constructs a new checkpoint with the same model/progress but a copied replacement map and the same constructor validation.
+The four-argument constructor takes model, options, source and progress. It derives initial training metrics and starts with an empty configuration and `RunPublication.empty()`. For an existing run, keep its metrics, validation cursor and publication when changing metadata. `withConfiguration(values)` copies and validates the replacement map.
+
+An empty `publication.pendingBestSave()` means there is no outstanding write. A pending save can exist without a known version. `publication.expectedBestVersion()` returns the explicit version guard for either a pending write or the monitored destination.
 
 Construction rejects inference-only models, mismatched schedule/accumulation progress, inconsistent metric names, validation source/progress mismatch and incoherent controller histories. Authoritative schedule/accumulation values come from exact raw model state, not merely human-readable counters. Use a runner export from a safe boundary instead of constructing mutually inconsistent records by hand.
 

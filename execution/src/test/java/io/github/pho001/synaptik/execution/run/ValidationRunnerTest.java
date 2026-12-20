@@ -116,7 +116,7 @@ class ValidationRunnerTest {
             assertThrows(IllegalArgumentException.class, () -> RunValidation.validateMetrics(
                     names, List.of(), saved.source(), null, train, null, reversed));
             assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(saved.model(), saved.options(),
-                    saved.source(), saved.progress(), reversed, saved.validationSource()));
+                    saved.source(), saved.progress(), reversed, saved.validationSource(), Map.of(), RunPublication.empty()));
             assertEquals(saved.source(), train.snapshot());
         }
     }
@@ -224,7 +224,7 @@ class ValidationRunnerTest {
         RunFiles.save(saved, completed);
         var loaded = RunFiles.load(saved);
         var extended = new RunCheckpoint(loaded.model(), RunOptions.epochs(4), loaded.source(), loaded.progress(),
-                loaded.metrics(), loaded.validationSource(), loaded.configuration());
+                loaded.metrics(), loaded.validationSource(), loaded.configuration(), RunPublication.empty());
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
              var runner = TrainingRunner.resume(Execution.on(runtime), extended, train, validation)) {
             runner.run();

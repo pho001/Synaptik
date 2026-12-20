@@ -17,6 +17,7 @@ import io.github.pho001.synaptik.execution.run.MonitorState;
 import io.github.pho001.synaptik.execution.run.PlateauState;
 import io.github.pho001.synaptik.execution.run.ReduceLROnPlateau;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.execution.run.RunPublication;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunMetrics;
 import io.github.pho001.synaptik.execution.run.RunOptions;
@@ -90,7 +91,7 @@ class ArtifactInspectionTest {
             var path = directory.resolve("model.synmodel");
             Artifacts.save(path, model);
             var checkpoint = new RunCheckpoint(model, original.options(), original.source(), original.progress(),
-                    original.metrics(), original.validationSource(), original.configuration());
+                    original.metrics(), original.validationSource(), original.configuration(), RunPublication.empty());
             var snapshot = directory.resolve("model-run.synmodel");
             RunFiles.save(snapshot, checkpoint);
             for (var file : List.of(path, snapshot)) {
@@ -428,7 +429,7 @@ class ArtifactInspectionTest {
                 .reduceOnPlateau(ReduceLROnPlateau.minimize("loss").factor(.7).minRate(.001)),
                 new BatchSourceState("training-v1", "training-content-sha", 1, 3, new byte[]{1, 2, 3}),
                 new RunProgress(13, 71, 999, OptionalDouble.of(1.25), 4.25, 3), metrics,
-                Optional.of(new BatchSourceState("validation-v1", "validation-content-sha", 0, 2, new byte[]{9, 8, 7})));
+                Optional.of(new BatchSourceState("validation-v1", "validation-content-sha", 0, 2, new byte[]{9, 8, 7})), Map.of(), RunPublication.empty());
     }
 
     private static StatefulGraph stateful(Graph graph, StateSchema schema, List<StateBinding> bindings) {

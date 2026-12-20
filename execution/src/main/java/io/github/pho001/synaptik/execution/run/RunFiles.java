@@ -44,7 +44,7 @@ public final class RunFiles {
 
     /** Returns the updated opening version after an in-place save. Saving a copy leaves the opening unchanged. */
     public static RunCheckpoint save(Path path, RunCheckpoint checkpoint, RunCheckpointLimits limits) throws IOException {
-        var opened = checkpoint.opening().orElse(null);
+        var opened = checkpoint.publication().opening().orElse(null);
         boolean replace = isOpenedTarget(path, opened);
         boolean inPlace = replace && ArtifactPaths.followsPublication(opened.path(), path);
         var best = checkpoint.options().monitor().flatMap(ValidationMonitor::bestCheckpoint);
@@ -52,9 +52,8 @@ public final class RunFiles {
         var prepared = atDestination(checkpoint, path);
         var expected = replace ? Optional.of(opened.version()) : Optional.<String>empty();
         if (writesBest) {
-            var guard = checkpoint.bestDestinationVersion()
-                    .or(() -> checkpoint.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion));
-            if (guard.isEmpty() && opened != null && (checkpoint.publishedBest() || opened.bestAlias().equals(best)))
+            var guard = checkpoint.publication().expectedBestVersion();
+            if (guard.isEmpty() && opened != null && (checkpoint.publication().publishedBest() || opened.bestAlias().equals(best)))
                 guard = Optional.of(opened.version());
             if (guard.isPresent()) {
                 if (expected.isPresent() && !expected.equals(guard))
@@ -65,26 +64,28 @@ public final class RunFiles {
             }
         }
         var artifact = encode(prepared, limits,
-                writesBest && !prepared.publishedBest() ? SELF_GUARDED_BEST : BINDING_VERSION);
+                writesBest && !prepared.publication().publishedBest() ? SELF_GUARDED_BEST : BINDING_VERSION);
         var version = Artifacts.save(path, expected, artifact, artifactLimits(limits));
         if (!inPlace) return writesBest ? checkpoint.withBestPublicationVersion(Optional.of(version)) : checkpoint;
-        var alias = writesBest && !prepared.publishedBest() ? best : Optional.<Path>empty();
-        return prepared.atOrigin(prepared.directory(), Optional.of(new RunCheckpoint.OpenedDocument(opened.path(), version, alias)));
+        var alias = writesBest && !prepared.publication().publishedBest() ? best : Optional.<Path>empty();
+        var updated = new RunPublication.OpenedDocument(opened.path(), version, alias);
+        return prepared.withPublication(prepared.publication().atOrigin(prepared.publication().directory(), Optional.of(updated)));
     }
 
-    static boolean isOpenedTarget(Path path, RunCheckpoint.OpenedDocument opened) throws IOException {
+    static boolean isOpenedTarget(Path path, RunPublication.OpenedDocument opened) throws IOException {
         return opened != null && ArtifactPaths.sameTarget(opened.path(), path);
     }
 
     static String publishBest(Path path, String expectedVersion, RunCheckpoint checkpoint) throws IOException {
-        var artifact = encode(atDestination(checkpoint, path).asPublishedBest());
+        var prepared = atDestination(checkpoint, path);
+        var artifact = encode(prepared.withPublication(prepared.publication().asPublishedBest()));
         return Artifacts.save(path, Optional.ofNullable(expectedVersion), artifact);
     }
 
     private static RunCheckpoint atDestination(RunCheckpoint checkpoint, Path path) throws IOException {
-        if (checkpoint.directory().isEmpty()) return checkpoint;
+        if (checkpoint.publication().directory().isEmpty()) return checkpoint;
         Path destination = documentDirectory(path);
-        Path origin = checkpoint.directory().orElseThrow();
+        Path origin = checkpoint.publication().directory().orElseThrow();
         return rebaseDirectories(protectBestCopy(checkpoint, path), origin, destination);
     }
 
@@ -106,12 +107,12 @@ public final class RunFiles {
 
     /** Encodes a detached continuation with its existing best guard. Use {@link #save} for in-place saves. */
     public static ModelArtifact encode(RunCheckpoint checkpoint) throws IOException {
-        if (!checkpoint.publishedBest()) checkpoint = protectBestCopy(checkpoint, null);
+        if (!checkpoint.publication().publishedBest()) checkpoint = protectBestCopy(checkpoint, null);
         return encode(checkpoint, RunCheckpointLimits.defaults(), BINDING_VERSION);
     }
 
     private static ModelArtifact encode(RunCheckpoint checkpoint, RunCheckpointLimits limits, int bindingVersion) throws IOException {
-        if (checkpoint.requiresDirectory())
+        if (checkpoint.publication().requiresDirectory())
             throw new IOException("The streamed run has no known document directory; explicitly rebase it before encoding or saving");
         boolean validation = checkpoint.validationSource().isPresent();
         byte[] receipt = binding(checkpoint.model(), validation, limits, bindingVersion);
@@ -123,7 +124,7 @@ public final class RunFiles {
         output.write(receipt);
         RunSectionCodec.writeTo(output, checkpoint, limits);
         var section = new RunSection(bytes.toByteArray());
-        if (checkpoint.directory().isPresent()) section = section.atDirectory(checkpoint.directory().orElseThrow());
+        if (checkpoint.publication().directory().isPresent()) section = section.atDirectory(checkpoint.publication().directory().orElseThrow());
         return checkpoint.model().withoutRunSection().withRunSection(section);
     }
 
@@ -160,7 +161,7 @@ public final class RunFiles {
         if (result.validationSource().isPresent() != validation) {
             throw new IOException("Run continuation validation phase differs from cursor metadata");
         }
-        var opening = Optional.<RunCheckpoint.OpenedDocument>empty();
+        var opening = Optional.<RunPublication.OpenedDocument>empty();
         if (path != null) {
             Path best = result.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).orElse(null);
             if (result.options().monitor().isPresent()) {
@@ -171,16 +172,15 @@ public final class RunFiles {
                 }
             }
             // Published best snapshots already carry the durable role; only unmarked documents need an alias probe.
-            boolean self = best != null && !result.publishedBest()
+            boolean self = best != null && !result.publication().publishedBest()
                     && (path.equals(best) || Files.exists(path) && Files.exists(best) && Files.isSameFile(path, best));
-            opening = Optional.of(new RunCheckpoint.OpenedDocument(path, version, self ? Optional.of(best) : Optional.empty()));
+            opening = Optional.of(new RunPublication.OpenedDocument(path, version, self ? Optional.of(best) : Optional.empty()));
         }
         if (bindingVersion == SELF_GUARDED_BEST) {
             if (result.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).isEmpty()
-                    || result.publishedBest() || result.bestDestinationVersion().isPresent()
-                    || result.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion).isPresent())
+                    || result.publication().publishedBest() || result.publication().expectedBestVersion().isPresent())
                 throw new IOException("Inconsistent self-guarded best checkpoint");
-            if (opening.flatMap(RunCheckpoint.OpenedDocument::bestAlias).isEmpty()) {
+            if (opening.flatMap(RunPublication.OpenedDocument::bestAlias).isEmpty()) {
                 // A detached model has no opening token. Recreate the exact canonical document, without buffering it.
                 if (version == null) {
                     var digest = sha256();
@@ -191,8 +191,8 @@ public final class RunFiles {
             }
         }
         var run = section.orElseThrow();
-        result = result.atOrigin(run.directory(), opening);
-        return Optional.of(run.needsDirectory() ? result.requiringDirectory() : result);
+        var publication = result.publication().atOrigin(run.directory(), opening);
+        return Optional.of(result.withPublication(run.needsDirectory() ? publication.requiringDirectory() : publication));
     }
 
     private static byte[] binding(ModelArtifact artifact, boolean validation, RunCheckpointLimits limits, int bindingVersion) throws IOException {
@@ -211,17 +211,16 @@ public final class RunFiles {
 
     /** Rewrites document-relative references without changing their targets or the consumed cursor. */
     public static RunCheckpoint rebase(RunCheckpoint checkpoint, Path source, Path destination) throws IOException {
-        Path origin = checkpoint.directory().isPresent() ? checkpoint.directory().orElseThrow() : documentDirectory(source);
+        Path origin = checkpoint.publication().directory().isPresent() ? checkpoint.publication().directory().orElseThrow() : documentDirectory(source);
         return rebaseDirectories(protectBestCopy(checkpoint, destination), origin, documentDirectory(destination));
     }
 
     private static RunCheckpoint protectBestCopy(RunCheckpoint checkpoint, Path destination) throws IOException {
-        if (checkpoint.bestDestinationVersion().isPresent()
-                || checkpoint.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion).isPresent()) return checkpoint;
-        var opening = checkpoint.opening().orElse(null);
+        if (checkpoint.publication().expectedBestVersion().isPresent()) return checkpoint;
+        var opening = checkpoint.publication().opening().orElse(null);
         var best = checkpoint.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).orElse(null);
         // Changing the policy clears the receipt, not the original file's opening record.
-        if (best == null || !checkpoint.publishedBest() && (opening == null || opening.bestAlias().filter(best::equals).isEmpty()))
+        if (best == null || !checkpoint.publication().publishedBest() && (opening == null || opening.bestAlias().filter(best::equals).isEmpty()))
             return checkpoint;
         if (destination != null && ArtifactPaths.followsPublication(best, destination))
             return checkpoint;
@@ -231,7 +230,7 @@ public final class RunFiles {
 
     private static RunCheckpoint rebaseDirectories(RunCheckpoint checkpoint, Path source, Path destination) throws IOException {
         var values = checkpoint.configuration();
-        if (source.equals(destination)) return checkpoint.atDirectory(Optional.of(destination));
+        if (source.equals(destination)) return checkpoint.withConfigurationAt(checkpoint.configuration(), Optional.of(destination));
         HashMap<String, String> rebased = null;
         String root = values.get(EXPERIMENT_ROOT);
         if (root != null) {

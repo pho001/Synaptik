@@ -20,86 +20,13 @@ import java.util.Optional;
  * @param metrics detached current-stage total/count observations, completed epoch and optional controller/rate/accumulation/loss histories
  * @param validationSource optional independent validation cursor needed to resume a run in either numerical stage
  * @param configuration immutable string reopen/provenance properties retained with full run saves, not serialized Java callbacks
- * @param directory canonical origin for document-relative reopen references, when known
- * @param pendingBestSave unpublished best at this exact boundary, when a completed validation improved
- * @param opening document identity retained by a path load, not serialized as part of the continuation
- * @param publishedBest whether the stored snapshot was published as the automatic best
- * @param bestDestinationVersion last known version of the monitored destination when no publication is pending
- * @param requiresDirectory whether a streamed checkpoint lacks the origin needed for publication; not serialized
+ * @param publication document origin and publication guards for this boundary
  * @see io.github.pho001.synaptik.execution.run.TrainingRunner
  */
 public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSourceState source,
                             RunProgress progress, RunMetrics metrics,
                             Optional<BatchSourceState> validationSource, java.util.Map<String, String> configuration,
-                            Optional<Path> directory, Optional<PendingBestSave> pendingBestSave,
-                            Optional<OpenedDocument> opening, boolean publishedBest, Optional<String> bestDestinationVersion,
-                            boolean requiresDirectory) {
-    /** Opening path, whole-document token and best destination if it aliased the input at load time. */
-    public record OpenedDocument(Path path, String version, Optional<Path> bestAlias) {
-        public OpenedDocument {
-            path = path.toAbsolutePath();
-            Objects.requireNonNull(version, "version");
-            Objects.requireNonNull(bestAlias, "bestAlias");
-        }
-    }
-
-    /** An unpublished best, optionally conditional on a complete artifact document version. */
-    public record PendingBestSave(Optional<String> expectedVersion) {
-        public PendingBestSave {
-            Objects.requireNonNull(expectedVersion, "expectedVersion");
-            if (expectedVersion.isPresent() && !expectedVersion.orElseThrow().matches("[0-9a-f]{64}")) {
-                throw new IllegalArgumentException("Invalid best-checkpoint document version");
-            }
-        }
-    }
-
-    public RunCheckpoint(ModelArtifact model, RunOptions options, BatchSourceState source,
-                         RunProgress progress, RunMetrics metrics, Optional<BatchSourceState> validationSource,
-                         java.util.Map<String, String> configuration, Optional<Path> directory,
-                         Optional<PendingBestSave> pendingBestSave, Optional<OpenedDocument> opening,
-                         boolean publishedBest, Optional<String> bestDestinationVersion) {
-        this(model, options, source, progress, metrics, validationSource, configuration, directory, pendingBestSave,
-                opening, publishedBest, bestDestinationVersion, false);
-    }
-
-    public RunCheckpoint(ModelArtifact model, RunOptions options, BatchSourceState source,
-                         RunProgress progress, RunMetrics metrics, Optional<BatchSourceState> validationSource,
-                         java.util.Map<String, String> configuration, Optional<Path> directory,
-                         Optional<PendingBestSave> pendingBestSave) {
-        this(model, options, source, progress, metrics, validationSource, configuration, directory, pendingBestSave,
-                Optional.empty(), false, Optional.empty());
-    }
-
-    public RunCheckpoint(ModelArtifact model, RunOptions options, BatchSourceState source,
-                         RunProgress progress, RunMetrics metrics, Optional<BatchSourceState> validationSource,
-                         java.util.Map<String, String> configuration, Optional<Path> directory) {
-        this(model, options, source, progress, metrics, validationSource, configuration, directory, Optional.empty());
-    }
-
-    public RunCheckpoint(ModelArtifact model, RunOptions options, BatchSourceState source,
-                         RunProgress progress, RunMetrics metrics, Optional<BatchSourceState> validationSource,
-                         java.util.Map<String, String> configuration) {
-        this(model, options, source, progress, metrics, validationSource, configuration, Optional.empty());
-    }
-    /**
-     * Validates and snapshots the immutable RunCheckpoint components described by this record.
-     *
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runner"}
-     * @param model detached frozen inference/training program and complete matching named values
-     * @param options immutable total-epoch plan and optional validation/plateau/accumulation controls
-     * @param source authoritative acknowledged training cursor and provider payload matching the frozen data/batching identity
-     * @param progress detached committed training counters and separately materialized last/epoch batch-objective observations
-     * @param metrics detached current-stage total/count observations, completed epoch and optional controller/rate/accumulation/loss histories
-     * @param validationSource optional independent validation cursor needed to resume a run in either numerical stage
-     * @param configuration immutable string reopen/provenance properties retained with full run saves, not serialized Java callbacks
-     * @param directory canonical origin for document-relative reopen references, when known
-     * @param pendingBestSave unpublished best at this exact boundary, when a completed validation improved
-     * @param opening document identity retained by a path load, not serialized as part of the continuation
-     * @param publishedBest whether the stored snapshot was published as the automatic best
-     * @param bestDestinationVersion last known version of the monitored destination when no publication is pending
-     * @param requiresDirectory whether a streamed checkpoint lacks the origin needed for publication; not serialized
-     * @throws IllegalArgumentException if the documented scalar ranges, schema, count, or cross-field invariants are violated
-     */
+                            RunPublication publication) {
     public RunCheckpoint {
         Objects.requireNonNull(model, "model");
         Objects.requireNonNull(options, "options");
@@ -107,10 +34,7 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
         Objects.requireNonNull(progress, "progress");
         Objects.requireNonNull(metrics, "metrics");
         Objects.requireNonNull(validationSource, "validationSource");
-        Objects.requireNonNull(opening, "opening");
-        directory = directory.map(path -> path.toAbsolutePath().normalize());
-        if (requiresDirectory && directory.isPresent())
-            throw new IllegalArgumentException("A checkpoint with a known origin does not require a directory");
+        Objects.requireNonNull(publication, "publication");
         if (!metrics.lossHistory().isEmpty() && (metrics.lastEpoch().isEmpty()
                 || metrics.lossHistory().getLast().epoch() > metrics.lastEpoch().orElseThrow().epoch()))
             throw new IllegalArgumentException("loss history exceeds last completed epoch");
@@ -199,16 +123,9 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
                 throw new IllegalArgumentException("exhausted monitor must remain at completed validation");
             }
         }
-        Objects.requireNonNull(pendingBestSave, "pendingBestSave");
-        Objects.requireNonNull(bestDestinationVersion, "bestDestinationVersion");
-        if (bestDestinationVersion.isPresent() && (pendingBestSave.isPresent()
-                || options.monitor().flatMap(ValidationMonitor::bestCheckpoint).isEmpty()
-                || !bestDestinationVersion.orElseThrow().matches("[0-9a-f]{64}"))) {
+        if (publication.bestDestinationVersion().isPresent() && options.monitor().flatMap(ValidationMonitor::bestCheckpoint).isEmpty())
             throw new IllegalArgumentException("Invalid best-checkpoint destination version");
-        }
-        if (publishedBest && pendingBestSave.isPresent())
-            throw new IllegalArgumentException("A published best cannot also have a pending publication");
-        if (publishedBest || pendingBestSave.isPresent()) {
+        if (publication.publishedBest() || publication.pendingBestSave().isPresent()) {
             var state = metrics.monitor().orElseThrow(
                     () -> new IllegalArgumentException("Best publication requires a monitor"));
             if (options.monitor().flatMap(ValidationMonitor::bestCheckpoint).isEmpty()
@@ -222,23 +139,6 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
     }
 
     /**
-     * Older callers may supply an external source without a reopen recipe.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runner"}
-     * @param model detached frozen inference/training program and complete matching named values
-     * @param options immutable total-epoch plan and optional validation/plateau/accumulation controls
-     * @param source authoritative acknowledged training cursor and provider payload matching the frozen data/batching identity
-     * @param progress detached committed training counters and separately materialized last/epoch batch-objective observations
-     * @param metrics detached current-stage total/count observations, completed epoch and optional controller/rate/accumulation/loss histories
-     * @param validationSource optional independent validation cursor needed to resume a run in either numerical stage
-     */
-    public RunCheckpoint(ModelArtifact model, RunOptions options, BatchSourceState source,
-                         RunProgress progress, RunMetrics metrics, Optional<BatchSourceState> validationSource) {
-        this(model, options, source, progress, metrics, validationSource, java.util.Map.of());
-    }
-
-    /**
      * Returns a detached checkpoint with replaced reopen/provenance properties and all numerical/cursor state unchanged.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
@@ -247,21 +147,21 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
      * @return a new checkpoint with replaced properties and identical program/state/cursors/progress
      */
     public RunCheckpoint withConfiguration(java.util.Map<String, String> values) {
-        return withConfigurationAt(values, directory);
+        return withConfigurationAt(values, publication.directory());
     }
 
     /** Updates only the opening token after replacing the opened document in place. */
     public RunCheckpoint withOpeningVersion(String version) {
-        var opened = opening.orElseThrow();
-        return atOrigin(directory, Optional.of(new OpenedDocument(opened.path(), version, opened.bestAlias())));
+        var opened = publication.opening().orElseThrow();
+        var updated = new RunPublication.OpenedDocument(opened.path(), version, opened.bestAlias());
+        return withPublication(publication.atOrigin(publication.directory(), Optional.of(updated)));
     }
 
     /** Replaces descriptive metadata while retaining the program, learned state and publication guards. */
     public RunCheckpoint withModelMetadata(ModelMetadata metadata) {
         var described = new ModelArtifact(model.program().withMetadata(metadata), model.state(),
                 model.storedValues(), model.runSection());
-        return new RunCheckpoint(described, options, source, progress, metrics, validationSource, configuration,
-                directory, pendingBestSave, opening, publishedBest, bestDestinationVersion, requiresDirectory);
+        return new RunCheckpoint(described, options, source, progress, metrics, validationSource, configuration, publication);
     }
 
     /** Replaces the run plan; a changed best destination does not inherit the previous destination's token. */
@@ -277,55 +177,34 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
             else updated.remove(RunFiles.BEST_DESTINATION);
             recipe = updated;
         }
-        var pending = target.isEmpty() ? Optional.<PendingBestSave>empty() : sameTarget ? pendingBestSave
-                : pendingBestSave.map(ignored -> new PendingBestSave(Optional.empty()));
-        return new RunCheckpoint(model, plan, source, progress, metrics, validationSource, recipe, directory,
-                pending, opening, sameTarget && publishedBest, sameTarget ? bestDestinationVersion : Optional.empty(),
-                requiresDirectory);
+        return new RunCheckpoint(model, plan, source, progress, metrics, validationSource, recipe,
+                sameTarget ? publication : publication.retarget(target.isPresent()));
     }
 
     RunCheckpoint withResolvedBestDestination(Path target) {
         var policy = options.monitor().orElseThrow();
         if (policy.bestCheckpoint().filter(target::equals).isPresent()) return this;
         return new RunCheckpoint(model, options.monitor(policy.saveBest(target)), source, progress, metrics, validationSource,
-                configuration, directory, pendingBestSave, opening, publishedBest, bestDestinationVersion, requiresDirectory);
+                configuration, publication);
     }
 
-    RunCheckpoint asPublishedBest() {
-        return new RunCheckpoint(model, options, source, progress, metrics, validationSource,
-                configuration, directory, Optional.empty(), opening, true, Optional.empty(), requiresDirectory);
+    RunCheckpoint withPublication(RunPublication updated) {
+        return publication == updated ? this : new RunCheckpoint(model, options, source, progress, metrics,
+                validationSource, configuration, updated);
     }
 
     RunCheckpoint withBestPublicationVersion(Optional<String> token) {
-        return new RunCheckpoint(model, options, source, progress, metrics, validationSource, configuration,
-                directory, pendingBestSave.map(ignored -> new PendingBestSave(token)), opening,
-                publishedBest, pendingBestSave.isEmpty() ? token : Optional.empty(), requiresDirectory);
-    }
-
-    RunCheckpoint requiringDirectory() {
-        return requiresDirectory ? this : new RunCheckpoint(model, options, source, progress, metrics, validationSource,
-                configuration, directory, pendingBestSave, opening, publishedBest, bestDestinationVersion, true);
-    }
-
-    RunCheckpoint atDirectory(Optional<Path> origin) {
-        return withConfigurationAt(configuration, origin);
-    }
-
-    RunCheckpoint atOrigin(Optional<Path> origin, Optional<OpenedDocument> opened) {
-        return directory.equals(origin) && opening.equals(opened) ? this
-                : new RunCheckpoint(model, options, source, progress, metrics, validationSource, configuration,
-                        origin, pendingBestSave, opened, publishedBest, bestDestinationVersion, requiresDirectory && origin.isEmpty());
+        return withPublication(publication.withBestVersion(token));
     }
 
     RunCheckpoint withConfigurationAt(java.util.Map<String, String> values, Optional<Path> origin) {
-        return configuration == values ? atOrigin(origin, opening)
-                : new RunCheckpoint(model, options, source, progress, metrics, validationSource, values,
-                        origin, pendingBestSave, opening, publishedBest, bestDestinationVersion, requiresDirectory && origin.isEmpty());
-
+        var updated = publication.atOrigin(origin, publication.opening());
+        return configuration == values ? withPublication(updated)
+                : new RunCheckpoint(model, options, source, progress, metrics, validationSource, values, updated);
     }
 
     /**
-     * Creates a complete continuation; short overloads omit configuration and, where stated, initialize training-only metric history.
+     * Creates a training-only continuation with initial metrics and no publication history.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runner"}
@@ -337,7 +216,7 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
     public RunCheckpoint(ModelArtifact model, RunOptions options, BatchSourceState source,
                          RunProgress progress) {
         this(model, options, source, progress,
-                initialMetrics(model), Optional.empty());
+                initialMetrics(model), Optional.empty(), java.util.Map.of(), RunPublication.empty());
     }
 
     private static RunMetrics initialMetrics(ModelArtifact model) {

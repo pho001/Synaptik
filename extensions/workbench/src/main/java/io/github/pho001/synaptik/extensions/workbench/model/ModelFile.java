@@ -80,26 +80,25 @@ public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin or
 
     static RunSave prepareSave(ModelArtifact model, RunCheckpoint checkpoint, Path target, boolean edited) throws IOException {
         // Only the path writer can distinguish newly authored bytes from a stream with an unknown base.
-        if (model.runSection().isEmpty() || checkpoint == null || checkpoint.directory().isEmpty())
+        if (model.runSection().isEmpty() || checkpoint == null || checkpoint.publication().directory().isEmpty())
             return new RunSave(model, false);
-        var directory = checkpoint.directory().orElseThrow();
+        var publication = checkpoint.publication();
+        var directory = publication.directory().orElseThrow();
         var targetPath = documentPath(target);
         boolean sameDirectory = targetPath.getParent().equals(directory);
-        var opening = checkpoint.opening().orElse(null);
+        var opening = publication.opening().orElse(null);
         var source = opening == null ? directory.resolve(targetPath.getFileName()) : opening.path();
         var best = checkpoint.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).orElse(null);
         boolean updatesBest = best != null && ArtifactPaths.followsPublication(best, targetPath);
-        if (updatesBest && opening != null && (checkpoint.bestDestinationVersion().isPresent()
-                || checkpoint.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion).isPresent()
+        if (updatesBest && opening != null && (publication.expectedBestVersion().isPresent()
                 || !ArtifactPaths.samePublicationPath(source, targetPath)))
             throw new IOException("This document cannot replace the monitored file. Save As a different file: " + best);
         // A byte-identical published best may use its own token. An ordinary alias
         // does not retain its opening role after a copy, even with no other edits.
-        if (sameDirectory && checkpoint.publishedBest() && !edited) return new RunSave(model, updatesBest);
+        if (sameDirectory && publication.publishedBest() && !edited) return new RunSave(model, updatesBest);
         var rebased = RunFiles.rebase(checkpoint, source, targetPath);
         // An ordinary file copy can carry an implicit version. Persist it before editing changes the copy's bytes.
-        if (rebased == checkpoint && (!edited || checkpoint.bestDestinationVersion().isEmpty()
-                && checkpoint.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion).isEmpty()))
+        if (rebased == checkpoint && (!edited || publication.expectedBestVersion().isEmpty()))
             return new RunSave(model, updatesBest);
         // Keep the edited presentation; only the continuation's paths or receipt changed.
         var section = RunFiles.encode(rebased).runSection().orElseThrow();

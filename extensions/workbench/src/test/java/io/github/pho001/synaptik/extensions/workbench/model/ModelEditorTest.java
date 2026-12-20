@@ -14,6 +14,7 @@ import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.MetricProgress;
 import io.github.pho001.synaptik.execution.run.MetricTotal;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.execution.run.RunPublication;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunMetrics;
 import io.github.pho001.synaptik.execution.run.RunOptions;
@@ -4152,7 +4153,7 @@ class ModelEditorTest {
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), List.of());
         return new RunCheckpoint(model, RunOptions.epochs(2), new BatchSourceState("train", "data", 0, 1, new byte[0]),
                 new RunProgress(1, 1, 0, OptionalDouble.of(1), 1, 1), metrics,
-                Optional.of(new BatchSourceState("validation", "data", 0, position, new byte[0])));
+                Optional.of(new BatchSourceState("validation", "data", 0, position, new byte[0])), Map.of(), RunPublication.empty());
     }
 
     @Test void renamingAnOrdinaryRunOpenedAtItsBestPathDoesNotLoseItsVersionOnResume(@TempDir Path temp) throws Exception {
@@ -4172,7 +4173,7 @@ class ModelEditorTest {
             }
             var opening = ModelEditor.readSource(best, false);
             var unmarked = RunFiles.load(best);
-            assertFalse(unmarked.publishedBest());
+            assertFalse(unmarked.publication().publishedBest());
             SwingUtilities.invokeAndWait(() -> {
                 var editor = new ModelEditor(best, opening, () -> {});
                 try {
@@ -4184,7 +4185,7 @@ class ModelEditorTest {
             });
             var contender = RunFiles.load(copy);
             var expectedBest = Artifacts.versionToken(best);
-            assertEquals(expectedBest, contender.bestDestinationVersion().orElseThrow());
+            assertEquals(expectedBest, contender.publication().bestDestinationVersion().orElseThrow());
             assertEquals("projection", authored(contender.model()).structure().children().getFirst().layer().name());
 
             var physicalCopy = Files.copy(best, temp.resolve("physical-copy.synmodel"));
@@ -4209,7 +4210,7 @@ class ModelEditorTest {
             assertArrayEquals(editedCopy.runSection().orElseThrow().bytes(), viaOrigin.runSection().orElseThrow().bytes());
             Artifacts.replace(physicalCopy, openedCopy.origin().version(), editedCopy);
             assertNotEquals(expectedBest, Artifacts.versionToken(physicalCopy));
-            assertEquals(expectedBest, RunFiles.load(physicalCopy).bestDestinationVersion().orElseThrow());
+            assertEquals(expectedBest, RunFiles.load(physicalCopy).publication().bestDestinationVersion().orElseThrow());
 
             var alias = Files.createLink(temp.resolve("alias.synmodel"), best);
             var aliasOpening = ModelEditor.readSource(alias, false);
@@ -4223,7 +4224,7 @@ class ModelEditorTest {
                         button(editor.parameters, "Rename use").doClick(0);
                         assertDoesNotThrow(() -> editor.save(alias));
                         var saved = assertDoesNotThrow(() -> RunFiles.load(alias));
-                        assertEquals(expectedBest, saved.bestDestinationVersion().orElseThrow());
+                        assertEquals(expectedBest, saved.publication().bestDestinationVersion().orElseThrow());
                         assertEquals(name, authored(saved.model()).structure().children().getFirst().layer().name());
                         selected = name;
                     }
@@ -4235,7 +4236,7 @@ class ModelEditorTest {
                 runner.run();
             }
             var winner = Artifacts.versionToken(best);
-            assertTrue(RunFiles.load(best).publishedBest());
+            assertTrue(RunFiles.load(best).publication().publishedBest());
             for (var copyToResume : List.of(contender, RunFiles.load(alias), RunFiles.load(physicalCopy))) {
                 try (var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
                      var runner = TrainingRunner.resume(Execution.on(runtime), copyToResume, train, valid)) {
@@ -4299,12 +4300,12 @@ class ModelEditorTest {
                 assertTrue(forbidden.getMessage().contains("cannot replace the monitored file"), forbidden::getMessage);
                 control(editor.view(), JToggleButton.class, "Arrange →").doClick(0);
                 assertDoesNotThrow(() -> editor.save(cleanCopy));
-                assertEquals(bestVersion, assertDoesNotThrow(() -> RunFiles.load(cleanCopy)).bestDestinationVersion().orElseThrow());
+                assertEquals(bestVersion, assertDoesNotThrow(() -> RunFiles.load(cleanCopy)).publication().bestDestinationVersion().orElseThrow());
                 button(canvas(editor), "head").doClick(0);
                 control(editor.parameters, JTextField.class, "Use name").setText("projection");
                 button(editor.parameters, "Rename use").doClick(0);
                 assertDoesNotThrow(() -> editor.save(cleanCopy));
-                assertEquals(bestVersion, assertDoesNotThrow(() -> RunFiles.load(cleanCopy)).bestDestinationVersion().orElseThrow());
+                assertEquals(bestVersion, assertDoesNotThrow(() -> RunFiles.load(cleanCopy)).publication().bestDestinationVersion().orElseThrow());
             } finally { editor.close(); }
             var bestEditor = new ModelEditor(best, bestSource, () -> {});
             try {
@@ -4316,7 +4317,7 @@ class ModelEditorTest {
         var newBestVersion = Artifacts.versionToken(best);
         assertNotEquals(bestVersion, newBestVersion);
         var resumed = RunFiles.load(refreshedCopy);
-        assertEquals(newBestVersion, resumed.bestDestinationVersion().orElseThrow());
+        assertEquals(newBestVersion, resumed.publication().bestDestinationVersion().orElseThrow());
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
              var runner = TrainingRunner.resume(Execution.on(runtime), resumed.withOptions(RunOptions.epochs(2).monitor(monitor)), train, valid)) {
@@ -4394,7 +4395,7 @@ class ModelEditorTest {
                 new Sgd(.125), false, Optional.empty());
         var run = new RunCheckpoint(artifact, RunOptions.epochs(2), new BatchSourceState("train", "data", 0, 0, new byte[0]),
                 new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0), RunMetrics.trainingOnly(), Optional.empty(),
-                Map.of("training.data", "@/batches.synbatches"));
+                Map.of("training.data", "@/batches.synbatches"), RunPublication.empty());
         var original = temp.resolve("source.synmodel");
         RunFiles.save(original, run);
         var loaded = ModelFixtures.load(original);

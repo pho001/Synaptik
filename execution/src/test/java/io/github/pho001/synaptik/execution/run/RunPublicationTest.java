@@ -31,6 +31,21 @@ class RunPublicationTest {
     private static final Shape MATRIX = Shape.of(1, 1);
     @TempDir Path directory;
 
+    @Test void pendingWithoutAVersionIsDistinctFromNoPublication() {
+        var pending = new RunPublication(Optional.empty(), false, Optional.empty(),
+                Optional.of(new RunPublication.PendingBestSave(Optional.empty())), false, Optional.empty());
+        assertTrue(pending.pendingBestSave().isPresent());
+        assertTrue(pending.expectedBestVersion().isEmpty());
+        assertFalse(RunPublication.empty().pendingBestSave().isPresent());
+        var token = Optional.of("a".repeat(64));
+        var guarded = pending.withBestVersion(token);
+        assertEquals(token, guarded.expectedBestVersion());
+        assertTrue(guarded.bestDestinationVersion().isEmpty());
+        assertEquals(token, RunPublication.empty().withBestVersion(token).expectedBestVersion());
+        assertThrows(IllegalArgumentException.class, () -> new RunPublication(Optional.empty(), false,
+                Optional.empty(), pending.pendingBestSave(), true, Optional.empty()));
+    }
+
     @Test void savingAnOpenedRunCannotReplaceAContinuationOnlyAdvance() throws Exception {
         var path = directory.resolve("run.synmodel");
         RunFiles.save(path, fixture(directory));

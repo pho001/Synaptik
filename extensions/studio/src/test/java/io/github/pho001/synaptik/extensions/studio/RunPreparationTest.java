@@ -175,7 +175,7 @@ class RunPreparationTest {
                 Optional.empty(), Optional.empty(), Optional.empty(),
                 java.util.List.of());
         var checkpoint = new RunCheckpoint(model, plan, cursor,
-                new RunProgress(1, 2, 123, OptionalDouble.of(7.125), 7.125, 1), metrics, Optional.of(validationCursor));
+                new RunProgress(1, 2, 123, OptionalDouble.of(7.125), 7.125, 1), metrics, Optional.of(validationCursor), Map.of(), RunPublication.empty());
         Path run = directory.resolve("saved.synmodel");
         RunFiles.save(run, checkpoint);
         byte[] dataBefore = Files.readAllBytes(data), validationBefore = Files.readAllBytes(validation);
@@ -224,7 +224,7 @@ class RunPreparationTest {
                     java.util.List.of());
             checkpoint = new RunCheckpoint(model, prepared.runOptions(), prepared.source().snapshot(),
                     new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0), metrics,
-                    Optional.of(prepared.validation().snapshot()), prepared.configuration());
+                    Optional.of(prepared.validation().snapshot()), prepared.configuration(), RunPublication.empty());
             RunFiles.save(runFile, checkpoint);
         }
         var resume = CliOptions.parse("resume", "--run", runFile.toString());
@@ -279,7 +279,7 @@ class RunPreparationTest {
                 assertEquals(provider, prepared.configuration().get("runtime.provider"));
                 var checkpoint = new RunCheckpoint(model, prepared.runOptions(), prepared.source().snapshot(),
                         new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0), RunMetrics.trainingOnly(),
-                        Optional.empty(), prepared.configuration());
+                        Optional.empty(), prepared.configuration(), RunPublication.empty());
                 RunFiles.save(runFile, checkpoint);
             }
             var restored = TrainingConfiguration.resolve(CliOptions.parse("resume", "--run", runFile.toString()));
@@ -294,7 +294,7 @@ class RunPreparationTest {
         legacy.put("runtime.memory-fraction", "0.4");
         legacy.put("runtime.preallocate", "true");
         var checkpoint = new RunCheckpoint(saved.model(), saved.options(), saved.source(), saved.progress(),
-                saved.metrics(), saved.validationSource(), legacy);
+                saved.metrics(), saved.validationSource(), legacy, RunPublication.empty());
         var migrated = TrainingConfiguration.resolve(CliOptions.parse("resume", "--run", runFile.toString()), checkpoint);
         assertEquals("xla", migrated.runtimeOptions().provider());
         assertEquals("metal", migrated.runtimeOptions().deviceType());

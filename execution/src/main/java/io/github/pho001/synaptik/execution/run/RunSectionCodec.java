@@ -50,9 +50,10 @@ final class RunSectionCodec {
                 checkpoint.validationSource());
         var bounded = new LimitedOutput(destination, limits.maxFileBytes());
         var output = new DataOutputStream(bounded);
-        var pending = checkpoint.pendingBestSave();
-        var bestVersion = checkpoint.bestDestinationVersion();
-        int variant = checkpoint.publishedBest() ? PUBLISHED_BEST : pending.isPresent() ? PENDING_BEST
+        var publication = checkpoint.publication();
+        var pending = publication.pendingBestSave();
+        var bestVersion = publication.bestDestinationVersion();
+        int variant = publication.publishedBest() ? PUBLISHED_BEST : pending.isPresent() ? PENDING_BEST
                 : bestVersion.isPresent() ? KNOWN_BEST_DESTINATION : COMPLETE;
         output.writeInt(variant);
         writeMetadata(output, checkpoint, limits);
@@ -82,8 +83,8 @@ final class RunSectionCodec {
                 input.readFully(digest);
                 expected = Optional.of(HEX.formatHex(digest));
             }
-            var pending = version == PENDING_BEST ? Optional.of(new RunCheckpoint.PendingBestSave(expected))
-                    : Optional.<RunCheckpoint.PendingBestSave>empty();
+            var pending = version == PENDING_BEST ? Optional.of(new RunPublication.PendingBestSave(expected))
+                    : Optional.<RunPublication.PendingBestSave>empty();
             if (bounded.remaining() != 0) throw new IOException("Run section length mismatch");
             validateProgress(metadata.options(), metadata.source(), metadata.progress(), metadata.metrics(),
                     metadata.validationSource());
@@ -235,10 +236,11 @@ final class RunSectionCodec {
 
     private record Metadata(RunOptions options, BatchSourceState source, RunProgress progress, RunMetrics metrics,
                     Optional<BatchSourceState> validationSource, Map<String, String> configuration) {
-        RunCheckpoint attach(ModelArtifact model, Optional<RunCheckpoint.PendingBestSave> pending,
+        RunCheckpoint attach(ModelArtifact model, Optional<RunPublication.PendingBestSave> pending,
                              boolean publishedBest, Optional<String> bestDestinationVersion) {
             return new RunCheckpoint(model, options, source, progress, metrics, validationSource, configuration,
-                    Optional.empty(), pending, Optional.empty(), publishedBest, bestDestinationVersion);
+                    new RunPublication(Optional.empty(), false, Optional.empty(),
+                            pending, publishedBest, bestDestinationVersion));
         }
     }
 

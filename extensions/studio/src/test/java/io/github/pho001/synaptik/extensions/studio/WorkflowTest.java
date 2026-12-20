@@ -731,7 +731,7 @@ class WorkflowTest {
 
         Path shortPlan = directory.resolve("short-plan.synmodel");
         RunFiles.save(shortPlan, new RunCheckpoint(best.model(), RunOptions.epochs(2).monitor(policy),
-                best.source(), best.progress(), best.metrics(), best.validationSource()));
+                best.source(), best.progress(), best.metrics(), best.validationSource(), Map.of(), RunPublication.empty()));
         Path halfwayFile = directory.resolve("halfway.synmodel");
         Workflow halfway = complete(CliOptions.parse("resume", "--run", shortPlan.toString(), "--data", trainData.toString(),
                 "--validation-data", validationData.toString(), "--checkpoint", halfwayFile.toString()));
@@ -741,7 +741,7 @@ class WorkflowTest {
         var halfwayCheckpoint = RunFiles.load(halfwayFile);
         Path continuedPlan = directory.resolve("continued-plan.synmodel");
         RunFiles.save(continuedPlan, new RunCheckpoint(halfwayCheckpoint.model(), latest.options(),
-                halfwayCheckpoint.source(), halfwayCheckpoint.progress(), halfwayCheckpoint.metrics(), halfwayCheckpoint.validationSource()));
+                halfwayCheckpoint.source(), halfwayCheckpoint.progress(), halfwayCheckpoint.metrics(), halfwayCheckpoint.validationSource(), Map.of(), RunPublication.empty()));
         Path resumedFile = directory.resolve("resumed-last.synmodel");
         Workflow resumed = complete(CliOptions.parse("resume", "--run", continuedPlan.toString(), "--data", trainData.toString(),
                 "--validation-data", validationData.toString(), "--checkpoint", resumedFile.toString()));

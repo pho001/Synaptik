@@ -60,7 +60,7 @@ public final class TrainingRunner implements AutoCloseable {
     private boolean pendingBestSave;
     private boolean loadedPublishedBest;
     private String bestVersion;
-    private RunCheckpoint.OpenedDocument opening;
+    private RunPublication.OpenedDocument opening;
     private final long batchesPerEpoch;
     private final long examplesPerEpoch;
     private final List<TensorDescriptor> descriptors;
@@ -294,15 +294,13 @@ public final class TrainingRunner implements AutoCloseable {
             var runner = new TrainingRunner(session, source, validation, options, start, metrics);
             if (checkpoint != null) {
                 runner.configuration = checkpoint.configuration();
-                runner.configurationDirectory = checkpoint.directory();
-                runner.requiresConfigurationDirectory = checkpoint.requiresDirectory();
-                runner.opening = checkpoint.opening().orElse(null);
-                runner.loadedPublishedBest = checkpoint.publishedBest();
-                runner.bestVersion = checkpoint.bestDestinationVersion().orElse(null);
-                checkpoint.pendingBestSave().ifPresent(pending -> {
-                    runner.pendingBestSave = true;
-                    runner.bestVersion = pending.expectedVersion().orElse(null);
-                });
+                var publication = checkpoint.publication();
+                runner.configurationDirectory = publication.directory();
+                runner.requiresConfigurationDirectory = publication.requiresDirectory();
+                runner.opening = publication.opening().orElse(null);
+                runner.loadedPublishedBest = publication.publishedBest();
+                runner.bestVersion = publication.expectedBestVersion().orElse(null);
+                runner.pendingBestSave = publication.pendingBestSave().isPresent();
                 if (runner.bestVersion == null && runner.opening != null && (runner.loadedPublishedBest
                         || (runner.opening.bestAlias().isPresent()
                         && runner.opening.bestAlias().equals(options.monitor().flatMap(ValidationMonitor::bestCheckpoint))))) {
@@ -785,7 +783,7 @@ public final class TrainingRunner implements AutoCloseable {
         boolean replacesOpening = opened != null && ArtifactPaths.followsPublication(opening.path(), target);
         if (bestVersion == null && opened != null) bestVersion = opened.version();
         bestVersion = RunFiles.publishBest(target, bestVersion, checkpointAtBoundary());
-        if (replacesOpening) opening = new RunCheckpoint.OpenedDocument(opening.path(), bestVersion, Optional.of(target));
+        if (replacesOpening) opening = new RunPublication.OpenedDocument(opening.path(), bestVersion, Optional.of(target));
         pendingBestSave = false;
     }
 
@@ -1032,14 +1030,14 @@ public final class TrainingRunner implements AutoCloseable {
             var path = command.path();
             var opened = openingAt(path);
             boolean replacesOpening = opened != null && ArtifactPaths.followsPublication(opening.path(), path);
-            var expected = Optional.ofNullable(opened).map(RunCheckpoint.OpenedDocument::version);
+            var expected = Optional.ofNullable(opened).map(RunPublication.OpenedDocument::version);
             String version = switch (command.kind()) {
-                case RUN -> RunFiles.save(path, checkpointAtBoundary(opened)).opening()
-                        .map(RunCheckpoint.OpenedDocument::version).orElse(null);
+                case RUN -> RunFiles.save(path, checkpointAtBoundary(opened)).publication().opening()
+                        .map(RunPublication.OpenedDocument::version).orElse(null);
                 case MODEL -> Artifacts.save(path, expected, session.artifact().withoutRunSection());
                 case INFERENCE -> Artifacts.save(path, expected, session.inferenceArtifact().withoutRunSection());
             };
-            if (replacesOpening) opening = new RunCheckpoint.OpenedDocument(opening.path(), version, opened.bestAlias());
+            if (replacesOpening) opening = new RunPublication.OpenedDocument(opening.path(), version, opened.bestAlias());
             command.result().complete(path);
         } catch (IOException | RuntimeException error) {
             command.result().completeExceptionally(error);
@@ -1049,17 +1047,17 @@ public final class TrainingRunner implements AutoCloseable {
         }
     }
 
-    private RunCheckpoint.OpenedDocument openingAt(Path path) throws IOException {
+    private RunPublication.OpenedDocument openingAt(Path path) throws IOException {
         if (opening == null || !RunFiles.isOpenedTarget(path, opening)) return null;
         // Bind the CAS to the requested path even if a hard link ceases to alias the input before publishing.
-        return new RunCheckpoint.OpenedDocument(path, opening.version(), opening.bestAlias());
+        return new RunPublication.OpenedDocument(path, opening.version(), opening.bestAlias());
     }
 
     private RunCheckpoint checkpointAtBoundary() {
         return checkpointAtBoundary(opening);
     }
 
-    private RunCheckpoint checkpointAtBoundary(RunCheckpoint.OpenedDocument opened) {
+    private RunCheckpoint checkpointAtBoundary(RunPublication.OpenedDocument opened) {
         requireBestVersion();
         requireCoherent();
         BatchSourceState cursor = source.snapshot();
@@ -1085,12 +1083,12 @@ public final class TrainingRunner implements AutoCloseable {
                 validationSource == null ? List.of() : session.evaluationMetricNames(),
                 cursor, validationCursor, source, validationSource, metrics);
         var knownBest = Optional.ofNullable(bestVersion);
-        Optional<RunCheckpoint.PendingBestSave> pending = pendingBestSave
-                ? Optional.of(new RunCheckpoint.PendingBestSave(knownBest)) : Optional.empty();
+        Optional<RunPublication.PendingBestSave> pending = pendingBestSave
+                ? Optional.of(new RunPublication.PendingBestSave(knownBest)) : Optional.empty();
         return new RunCheckpoint(model.withoutRunSection(), options, cursor, progress, metrics,
-                Optional.ofNullable(validationCursor), configuration, configurationDirectory, pending,
-                Optional.ofNullable(opened), false, pendingBestSave ? Optional.empty() : knownBest,
-                requiresConfigurationDirectory);
+                Optional.ofNullable(validationCursor), configuration,
+                new RunPublication(configurationDirectory, requiresConfigurationDirectory, Optional.ofNullable(opened),
+                        pending, false, pendingBestSave ? Optional.empty() : knownBest));
     }
 
     private void requireBestVersion() {

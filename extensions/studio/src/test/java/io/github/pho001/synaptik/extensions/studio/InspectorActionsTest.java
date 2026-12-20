@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.execution.run.RunPublication;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
@@ -122,7 +123,7 @@ class InspectorActionsTest {
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
                 java.util.List.of(io.github.pho001.synaptik.execution.run.LossPoint.from(epochSummary)));
         var completed = new RunCheckpoint(checkpoint.model(), checkpoint.options(),
-                new BatchSourceState("training-v1", "content-sha", 2, 3, new byte[0]), checkpoint.progress(), completedMetrics, Optional.empty());
+                new BatchSourceState("training-v1", "content-sha", 2, 3, new byte[0]), checkpoint.progress(), completedMetrics, Optional.empty(), Map.of(), RunPublication.empty());
         resume.rememberRun(completed);
         assertEquals("Completed epochs: 3 | target: 8 | remaining: 5", resume.epochSummary());
         resume.value("epochs", "9");
@@ -194,9 +195,9 @@ class InspectorActionsTest {
         assertEquals(original.run().source(), restored.source());
         var publication = saved.document().run();
         assertEquals(restored.source(), publication.source());
-        assertEquals(restored.directory(), publication.directory());
-        assertEquals(restored.opening(), publication.opening());
-        assertEquals(restored.opening().orElseThrow().version(), saved.document().version());
+        assertEquals(restored.publication().directory(), publication.publication().directory());
+        assertEquals(restored.publication().opening(), publication.publication().opening());
+        assertEquals(restored.publication().opening().orElseThrow().version(), saved.document().version());
 
         var replaced = ArtifactInspection.publishRevisionAs(
                 destination, original.model().withoutRunSection(), source, original.version(), saved.document().version());

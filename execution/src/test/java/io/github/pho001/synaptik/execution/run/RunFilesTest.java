@@ -233,7 +233,7 @@ class RunFilesTest {
         var wrong = new BatchSourceState(validation.kind(), validation.identity(), validation.epoch() - 1,
                 validation.position(), validation.payload());
         var inconsistent = new RunCheckpoint(original.model(), original.options(), original.source(),
-                original.progress(), original.metrics(), Optional.of(wrong));
+                original.progress(), original.metrics(), Optional.of(wrong), Map.of(), RunPublication.empty());
         assertThrows(IOException.class, () -> RunSectionCodec.writeTo(new ByteArrayOutputStream(), inconsistent, limits));
     }
 
@@ -268,7 +268,7 @@ class RunFilesTest {
         long completed = original.metrics().validation().orElseThrow().batchesPerEpoch();
         var metrics = withPreviousValidationCount(original.metrics(), completed - 1);
         var inconsistent = new RunCheckpoint(original.model(), original.options(), original.source(),
-                original.progress(), metrics, original.validationSource());
+                original.progress(), metrics, original.validationSource(), Map.of(), RunPublication.empty());
         assertInvalidSection(inconsistent, "Completed validation metrics");
     }
 
@@ -288,7 +288,7 @@ class RunFilesTest {
                 List.of(LossPoint.from(previous)));
         var cursor = new BatchSourceState("train-v1", "train-id", 2, 1, new byte[0]);
         var old = new RunCheckpoint(model(), RunOptions.epochs(3), cursor,
-                new RunProgress(7, 10, 0, OptionalDouble.empty(), 0, 0), metrics, Optional.empty());
+                new RunProgress(7, 10, 0, OptionalDouble.empty(), 0, 0), metrics, Optional.empty(), Map.of(), RunPublication.empty());
         assertInvalidSection(old, "summary is stale");
     }
 
@@ -299,7 +299,7 @@ class RunFilesTest {
         var metrics = new RunMetrics(RunStage.TRAINING, new MetricProgress(1, List.of()), Optional.empty(), Optional.empty(),
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), List.of());
         var invalid = new RunCheckpoint(model, options, cursor,
-                new RunProgress(1, 3, 0, OptionalDouble.empty(), 0, 0), metrics, Optional.empty());
+                new RunProgress(1, 3, 0, OptionalDouble.empty(), 0, 0), metrics, Optional.empty(), Map.of(), RunPublication.empty());
         assertInvalidSection(invalid, "exceed observed batch losses");
 
         var lossOnly = new RunCheckpoint(model, options, cursor,
@@ -315,7 +315,7 @@ class RunFilesTest {
         var altered = new RunMetrics(metrics.stage(), metrics.training(), metrics.validation(), Optional.of(epoch),
                 metrics.monitor(), metrics.learningRate(), metrics.plateau(), metrics.accumulation(), metrics.lossHistory());
         return new RunCheckpoint(checkpoint.model(), checkpoint.options(), checkpoint.source(), checkpoint.progress(),
-                altered, checkpoint.validationSource(), checkpoint.configuration());
+                altered, checkpoint.validationSource(), checkpoint.configuration(), RunPublication.empty());
     }
 
     private static void assertInvalidSection(RunCheckpoint checkpoint, String message) throws IOException {
@@ -383,7 +383,7 @@ class RunFilesTest {
         var metrics = withPreviousValidationCount(original.metrics(),
                 original.metrics().validation().orElseThrow().batchesPerEpoch());
         return new RunCheckpoint(original.model(), original.options(), original.source(), progress,
-                withHistory(metrics, history), original.validationSource(), original.configuration());
+                withHistory(metrics, history), original.validationSource(), original.configuration(), RunPublication.empty());
     }
 
     private static RunMetrics withHistory(RunMetrics metrics, List<LossPoint> history) {
@@ -414,7 +414,7 @@ class RunFilesTest {
         var points = List.of(new LossPoint(0, OptionalDouble.of(.8), OptionalDouble.of(.9)),
                 new LossPoint(1, OptionalDouble.of(.3), OptionalDouble.empty()));
         var checkpoint = new RunCheckpoint(original.model(), original.options(), original.source(), original.progress(),
-                withHistory(original.metrics(), points), original.validationSource(), original.configuration());
+                withHistory(original.metrics(), points), original.validationSource(), original.configuration(), RunPublication.empty());
         Path file = directory.resolve("history.synmodel");
         RunFiles.save(file, checkpoint);
         assertEquals(points, RunFiles.load(file).metrics().lossHistory());
@@ -479,10 +479,10 @@ class RunFilesTest {
         var validation = Optional.of(new BatchSourceState("validation", "identity", 0, 1, new byte[0]));
         var firstEpoch = new RunProgress(3, 24, 999, OptionalDouble.of(1.25), 4.25, 3);
         var plateauOnly = new RunCheckpoint(checkpoint.model(), new RunOptions(8).reduceOnPlateau(
-                ReduceLROnPlateau.maximize("loss").minDelta(-0.0).minRate(-0.0)), source, firstEpoch, initial, validation);
+                ReduceLROnPlateau.maximize("loss").minDelta(-0.0).minRate(-0.0)), source, firstEpoch, initial, validation, Map.of(), RunPublication.empty());
         var rateOnlyMetrics = new RunMetrics(initial.stage(), initial.training(), initial.validation(), initial.lastEpoch(),
                 Optional.empty(), initial.learningRate(), Optional.empty(), Optional.empty(), initial.lossHistory());
-        var rateOnly = new RunCheckpoint(checkpoint.model(), new RunOptions(8), source, firstEpoch, rateOnlyMetrics, validation);
+        var rateOnly = new RunCheckpoint(checkpoint.model(), new RunOptions(8), source, firstEpoch, rateOnlyMetrics, validation, Map.of(), RunPublication.empty());
         for (var value : List.of(plateauOnly, rateOnly)) {
             Path path = directory.resolve("optional-scheduler.run");
             RunFiles.save(path, value);
@@ -503,25 +503,25 @@ class RunFilesTest {
                     checkpoint.source(), checkpoint.progress(), new RunMetrics(metrics.stage(), metrics.training(),
                     metrics.validation(), metrics.lastEpoch(), metrics.monitor(), Optional.of(invalid), metrics.plateau(),
                             Optional.empty(), metrics.lossHistory()),
-                    checkpoint.validationSource()));
+                    checkpoint.validationSource(), Map.of(), RunPublication.empty()));
         }
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(checkpoint.model(), new RunOptions(8),
                 checkpoint.source(), checkpoint.progress(), new RunMetrics(metrics.stage(), metrics.training(),
                 metrics.validation(), metrics.lastEpoch(), Optional.empty(), Optional.empty(), Optional.empty(),
-                        Optional.empty(), metrics.lossHistory()), checkpoint.validationSource()));
+                        Optional.empty(), metrics.lossHistory()), checkpoint.validationSource(), Map.of(), RunPublication.empty()));
         var plain = validationCheckpoint();
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(plain.model(), plain.options(), plain.source(),
                 plain.progress(), new RunMetrics(plain.metrics().stage(), plain.metrics().training(), plain.metrics().validation(),
                 plain.metrics().lastEpoch(), Optional.empty(), Optional.of(rate), Optional.empty(),
-                        Optional.empty(), plain.metrics().lossHistory()), plain.validationSource()));
+                        Optional.empty(), plain.metrics().lossHistory()), plain.validationSource(), Map.of(), RunPublication.empty()));
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(checkpoint.model(),
                 checkpoint.options().reduceOnPlateau(ReduceLROnPlateau.minimize("missing")), checkpoint.source(),
-                checkpoint.progress(), metrics, checkpoint.validationSource()));
+                checkpoint.progress(), metrics, checkpoint.validationSource(), Map.of(), RunPublication.empty()));
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(checkpoint.model(),
                 checkpoint.options().reduceOnPlateau(ReduceLROnPlateau.minimize("loss").minRate(0.02)), checkpoint.source(),
-                checkpoint.progress(), metrics, checkpoint.validationSource()));
+                checkpoint.progress(), metrics, checkpoint.validationSource(), Map.of(), RunPublication.empty()));
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(checkpoint.model(), new RunOptions(8, checkpoint.options().monitor()),
-                checkpoint.source(), checkpoint.progress(), metrics, checkpoint.validationSource()));
+                checkpoint.source(), checkpoint.progress(), metrics, checkpoint.validationSource(), Map.of(), RunPublication.empty()));
         assertThrows(IllegalArgumentException.class, () -> new RunMetrics(RunStage.TRAINING, MetricProgress.empty(),
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.of(rate), Optional.of(PlateauState.initial()),
                 Optional.empty(), List.of()));
@@ -542,7 +542,7 @@ class RunFilesTest {
                 Optional.empty(), latest.stream().map(LossPoint::from).toList());
         var validationSource = Optional.of(new BatchSourceState("validation", "identity", 2, 4, new byte[0]));
         var pending = new RunCheckpoint(checkpoint.model(), checkpoint.options(), checkpoint.source(),
-                checkpoint.progress(), committed, validationSource);
+                checkpoint.progress(), committed, validationSource, Map.of(), RunPublication.empty());
         Path path = directory.resolve("pending-monitor.run");
         RunFiles.save(path, pending);
         assertEquals(committed, RunFiles.load(path).metrics());
@@ -552,7 +552,7 @@ class RunFilesTest {
                 Optional.of(current), metrics.learningRate(), metrics.plateau(), Optional.empty(),
                 latest.stream().map(LossPoint::from).toList());
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(checkpoint.model(), checkpoint.options(),
-                checkpoint.source(), checkpoint.progress(), inverse, validationSource));
+                checkpoint.source(), checkpoint.progress(), inverse, validationSource, Map.of(), RunPublication.empty()));
         assertThrows(IllegalArgumentException.class, () -> new RunSnapshot(RunPhase.FAILED, checkpoint.options(),
                 2, 3, 3, 12, checkpoint.progress(), Optional.of("failure"), inverse));
         var stoppedPolicy = ValidationMonitor.minimize("loss").patience(1);
@@ -561,7 +561,7 @@ class RunFilesTest {
                 Optional.of(exhausted), metrics.learningRate(), metrics.plateau(), Optional.empty(),
                 metrics.lossHistory());
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(checkpoint.model(), checkpoint.options().monitor(stoppedPolicy),
-                checkpoint.source(), checkpoint.progress(), advanced, checkpoint.validationSource()));
+                checkpoint.source(), checkpoint.progress(), advanced, checkpoint.validationSource(), Map.of(), RunPublication.empty()));
         assertThrows(IllegalArgumentException.class, () -> new RunSnapshot(RunPhase.EARLY_STOPPED,
                 checkpoint.options().monitor(stoppedPolicy), 2, 0, 3, 12, checkpoint.progress(), Optional.empty(), advanced));
         // A failed readback can leave observational telemetry behind raw native state; snapshots do not compare counters.
@@ -652,7 +652,7 @@ class RunFilesTest {
                 Optional.empty(), plain.metrics().lossHistory());
         return new RunCheckpoint(model, plain.options().reduceOnPlateau(ReduceLROnPlateau.minimize("loss")
                 .factor(0.7).patience(2).minDelta(-0.0).minRate(0.001)), plain.source(), plain.progress(), metrics,
-                plain.validationSource());
+                plain.validationSource(), Map.of(), RunPublication.empty());
     }
 
     private static ModelArtifact scheduledModel() {
@@ -701,7 +701,7 @@ class RunFilesTest {
         var initial = new RunCheckpoint(plain.model(), plain.options().monitor(policy),
                 new BatchSourceState("train", "identity", 0, 3, new byte[0]),
                 new RunProgress(3, 24, 999, OptionalDouble.of(1.25), 4.25, 3), emptyHistory,
-                Optional.of(new BatchSourceState("validation", "identity", 0, 1, new byte[0])));
+                Optional.of(new BatchSourceState("validation", "identity", 0, 1, new byte[0])), Map.of(), RunPublication.empty());
         var validation = plain.metrics().validation().orElseThrow();
         var totals = new MetricProgress(4, List.of(new MetricTotal("loss", 8, 4)));
         var complete = new ValidationProgress(4, 4, 16, 16, validation.activeNanos(), totals);
@@ -712,7 +712,7 @@ class RunFilesTest {
                 Optional.of(history), Optional.empty(), Optional.empty(), Optional.empty(),
                 List.of(LossPoint.from(epoch)));
         var stopped = new RunCheckpoint(plain.model(), plain.options().monitor(policy), plain.source(), plain.progress(),
-                metrics, Optional.of(new BatchSourceState("validation", "identity", 2, 4, new byte[0])));
+                metrics, Optional.of(new BatchSourceState("validation", "identity", 2, 4, new byte[0])), Map.of(), RunPublication.empty());
         for (var checkpoint : List.of(initial, stopped)) {
             Path path = directory.resolve("history.run");
             RunFiles.save(path, checkpoint);
@@ -774,20 +774,20 @@ class RunFilesTest {
         var plain = validationCheckpoint();
         var policy = ValidationMonitor.minimize("loss");
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(plain.model(), plain.options().monitor(policy),
-                plain.source(), plain.progress(), plain.metrics(), plain.validationSource()));
+                plain.source(), plain.progress(), plain.metrics(), plain.validationSource(), Map.of(), RunPublication.empty()));
         var monitored = monitoredCheckpoint(policy);
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(monitored.model(), plain.options(),
-                monitored.source(), monitored.progress(), monitored.metrics(), monitored.validationSource()));
+                monitored.source(), monitored.progress(), monitored.metrics(), monitored.validationSource(), Map.of(), RunPublication.empty()));
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(monitored.model(), monitored.options().monitor(ValidationMonitor.minimize("missing")),
-                monitored.source(), monitored.progress(), monitored.metrics(), monitored.validationSource()));
+                monitored.source(), monitored.progress(), monitored.metrics(), monitored.validationSource(), Map.of(), RunPublication.empty()));
         var invalidState = new MonitorState(2, OptionalDouble.of(1), OptionalLong.of(2), 0);
         var invalidMetrics = new RunMetrics(monitored.metrics().stage(), monitored.metrics().training(),
                 monitored.metrics().validation(), monitored.metrics().lastEpoch(), Optional.of(invalidState),
                 Optional.empty(), Optional.empty(), Optional.empty(), monitored.metrics().lossHistory());
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(monitored.model(), monitored.options(),
-                monitored.source(), monitored.progress(), invalidMetrics, monitored.validationSource()));
+                monitored.source(), monitored.progress(), invalidMetrics, monitored.validationSource(), Map.of(), RunPublication.empty()));
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(monitored.model(), monitored.options().monitor(policy.patience(1)),
-                monitored.source(), monitored.progress(), monitored.metrics(), monitored.validationSource()));
+                monitored.source(), monitored.progress(), monitored.metrics(), monitored.validationSource(), Map.of(), RunPublication.empty()));
     }
 
     @Test void savingAnOpenedBestAliasPersistsTheVersionOnlyWhenLeavingTheMonitoredEntry() throws Exception {
@@ -796,26 +796,26 @@ class RunFilesTest {
         RunFiles.save(best, checkpoint);
         var opened = RunFiles.load(best);
         var initial = Artifacts.versionToken(best);
-        assertFalse(opened.publishedBest());
+        assertFalse(opened.publication().publishedBest());
 
         Path copy = directory.resolve("sibling.synmodel");
         RunFiles.save(copy, opened);
-        assertEquals(initial, RunFiles.load(copy).bestDestinationVersion().orElseThrow());
+        assertEquals(initial, RunFiles.load(copy).publication().bestDestinationVersion().orElseThrow());
 
         var edited = opened.withConfiguration(Map.of("label", "edited original"));
         RunFiles.save(best, edited);
         assertNotEquals(initial, Artifacts.versionToken(best));
-        assertTrue(RunFiles.load(best).bestDestinationVersion().isEmpty());
+        assertTrue(RunFiles.load(best).publication().bestDestinationVersion().isEmpty());
 
         var alternate = directory.resolve("different-best.synmodel");
         var retargeted = directory.resolve("retargeted.synmodel");
         RunFiles.save(retargeted, opened.withOptions(opened.options().monitor(ValidationMonitor.minimize("loss").saveBest(alternate))));
         var moved = RunFiles.load(retargeted);
         assertEquals(alternate, moved.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).orElseThrow());
-        assertTrue(moved.bestDestinationVersion().isEmpty(), "an old destination token cannot guard the new target");
+        assertTrue(moved.publication().bestDestinationVersion().isEmpty(), "an old destination token cannot guard the new target");
         var disabled = directory.resolve("no-best.synmodel");
         RunFiles.save(disabled, opened.withOptions(opened.options().monitor(ValidationMonitor.minimize("loss"))));
-        assertTrue(RunFiles.load(disabled).bestDestinationVersion().isEmpty());
+        assertTrue(RunFiles.load(disabled).publication().bestDestinationVersion().isEmpty());
     }
 
     @Test void replacingTheTargetOfAnOpenedSymbolicLinkRefreshesTheOpening() throws Exception {
@@ -824,7 +824,7 @@ class RunFilesTest {
         Path link = Files.createSymbolicLink(directory.resolve("link.synmodel"), target.getFileName());
         var opened = RunFiles.load(link).withConfiguration(Map.of("label", "edited"));
         var saved = RunFiles.save(target, opened);
-        assertEquals(Artifacts.versionToken(link), saved.opening().orElseThrow().version());
+        assertEquals(Artifacts.versionToken(link), saved.publication().opening().orElseThrow().version());
         RunFiles.save(link, saved.withConfiguration(Map.of("label", "again")));
         assertEquals("again", RunFiles.load(link).configuration().get("label"));
         assertEquals("edited", RunFiles.load(target).configuration().get("label"));
@@ -838,9 +838,9 @@ class RunFilesTest {
         var saved = RunFiles.save(alias, opened);
         var reloaded = RunFiles.load(alias);
         assertNotEquals(Artifacts.versionToken(best), Artifacts.versionToken(alias));
-        assertEquals(Artifacts.versionToken(best), saved.bestDestinationVersion().orElseThrow());
-        assertEquals(reloaded.bestDestinationVersion(), saved.bestDestinationVersion());
-        assertEquals(reloaded.opening().orElseThrow().version(), saved.opening().orElseThrow().version());
+        assertEquals(Artifacts.versionToken(best), saved.publication().bestDestinationVersion().orElseThrow());
+        assertEquals(reloaded.publication().bestDestinationVersion(), saved.publication().bestDestinationVersion());
+        assertEquals(reloaded.publication().opening().orElseThrow().version(), saved.publication().opening().orElseThrow().version());
     }
 
     @Test void retargetingBestToTheOpenedDocumentGuardsSubsequentCopies() throws Exception {
@@ -849,10 +849,10 @@ class RunFilesTest {
         RunFiles.save(file, monitoredCheckpoint(policy.saveBest(directory.resolve("other.synmodel"))));
         var opened = RunFiles.load(file);
         var saved = RunFiles.save(file, opened.withOptions(opened.options().monitor(policy.saveBest(file))));
-        assertEquals(RunFiles.load(file).opening(), saved.opening());
+        assertEquals(RunFiles.load(file).publication().opening(), saved.publication().opening());
         Path copy = directory.resolve("copy.synmodel");
         RunFiles.save(copy, saved);
-        assertEquals(Artifacts.versionToken(file), RunFiles.load(copy).bestDestinationVersion().orElseThrow());
+        assertEquals(Artifacts.versionToken(file), RunFiles.load(copy).publication().bestDestinationVersion().orElseThrow());
     }
 
     @Test void savingOverBestUsesItsGuardOnlyForTheCurrentReplacement() throws Exception {
@@ -860,9 +860,9 @@ class RunFilesTest {
         RunFiles.save(best, monitoredCheckpoint(ValidationMonitor.minimize("loss").saveBest(best)));
         var original = RunFiles.load(best).withBestPublicationVersion(Optional.of(Artifacts.versionToken(best)));
         var saved = RunFiles.save(best, original.withConfiguration(Map.of("label", "edited")));
-        assertTrue(saved.bestDestinationVersion().isEmpty());
-        assertTrue(RunFiles.load(best).bestDestinationVersion().isEmpty());
-        assertEquals(RunFiles.load(best).opening(), saved.opening());
+        assertTrue(saved.publication().bestDestinationVersion().isEmpty());
+        assertTrue(RunFiles.load(best).publication().bestDestinationVersion().isEmpty());
+        assertEquals(RunFiles.load(best).publication().opening(), saved.publication().opening());
         assertThrows(IOException.class, () -> RunFiles.save(best, original));
         assertEquals("edited", RunFiles.load(best).configuration().get("label"));
     }
@@ -877,7 +877,7 @@ class RunFilesTest {
         Files.move(old, directory.resolve("moved"));
         Path copy = Files.createDirectory(directory.resolve("backup")).resolve("run.synmodel");
         RunFiles.save(copy, opened);
-        assertEquals(opened.opening().orElseThrow().version(), RunFiles.load(copy).bestDestinationVersion().orElseThrow());
+        assertEquals(opened.publication().opening().orElseThrow().version(), RunFiles.load(copy).publication().bestDestinationVersion().orElseThrow());
     }
 
     @Test void aDetachedCopyOfAnOrdinaryBestCannotOverwriteANewerVersion() throws Exception {
@@ -894,8 +894,8 @@ class RunFilesTest {
         RunFiles.save(best, saved.withConfiguration(Map.of("label", "winner")));
         for (var detached : List.of(encoded, RunFiles.load(copy), RunFiles.load(alias),
                 RunFiles.decode(Artifacts.load(copy)).orElseThrow())) {
-            assertFalse(detached.publishedBest());
-            assertEquals(token, detached.bestDestinationVersion());
+            assertFalse(detached.publication().publishedBest());
+            assertEquals(token, detached.publication().bestDestinationVersion());
             assertThrows(IOException.class, () -> RunFiles.save(best, detached));
             assertEquals("winner", RunFiles.load(best).configuration().get("label"));
         }
@@ -924,18 +924,16 @@ class RunFilesTest {
         var opened = RunFiles.load(best);
         var token = "b".repeat(64);
         var versioned = opened.withOpeningVersion(token);
-        assertEquals(new RunCheckpoint.OpenedDocument(best, token, Optional.of(best)), versioned.opening().orElseThrow());
+        assertEquals(new RunPublication.OpenedDocument(best, token, Optional.of(best)), versioned.publication().opening().orElseThrow());
         assertSame(versioned, versioned.withOpeningVersion(token));
-        assertEquals(opened, versioned.withOpeningVersion(opened.opening().orElseThrow().version()));
+        assertEquals(opened, versioned.withOpeningVersion(opened.publication().opening().orElseThrow().version()));
 
         var guarded = versioned.withBestPublicationVersion(Optional.of("a".repeat(64)));
         var metadata = ModelMetadata.EMPTY.withApplicationProperties(Map.of("layout", "vertical"));
         var described = guarded.withModelMetadata(metadata);
         assertEquals(metadata, described.model().program().metadata().orElseThrow());
         assertSame(guarded.model().state(), described.model().state());
-        assertEquals(guarded.opening(), described.opening());
-        assertEquals(guarded.bestDestinationVersion(), described.bestDestinationVersion());
-        assertEquals(guarded.directory(), described.directory());
+        assertSame(guarded.publication(), described.publication());
         assertEquals(guarded.source(), described.source());
         assertEquals(guarded.validationSource(), described.validationSource());
         assertEquals(guarded.metrics(), described.metrics());
@@ -943,7 +941,7 @@ class RunFilesTest {
         var copy = directory.resolve("copy.synmodel");
         assertSame(described, RunFiles.save(copy, described));
         var reopened = RunFiles.load(copy);
-        assertEquals(described.bestDestinationVersion(), reopened.bestDestinationVersion());
+        assertEquals(described.publication().bestDestinationVersion(), reopened.publication().bestDestinationVersion());
         assertEquals(metadata, reopened.model().program().metadata().orElseThrow());
         assertEquals(guarded.model().program().phaseOrigins(), reopened.model().program().phaseOrigins());
     }
@@ -955,7 +953,7 @@ class RunFilesTest {
                 plain.metrics().lastEpoch(), Optional.of(state), Optional.empty(), Optional.empty(),
                 Optional.empty(), plain.metrics().lossHistory());
         return new RunCheckpoint(plain.model(), plain.options().monitor(policy), plain.source(), plain.progress(),
-                metrics, plain.validationSource());
+                metrics, plain.validationSource(), Map.of(), RunPublication.empty());
     }
 
     @Test void rejectsMalformedStageOptionalMetricLengthsCountsAndAggregateBudgets() throws Exception {
@@ -1035,7 +1033,7 @@ class RunFilesTest {
         return new RunCheckpoint(metricModel(), RunOptions.epochs(8),
                 new BatchSourceState("training-v1", "train-sha", 2, 3, new byte[]{1, 2, 3}),
                 new RunProgress(9, 72, 999, OptionalDouble.of(1.25), 4.25, 3), metrics,
-                Optional.of(new BatchSourceState("validation-v1", "validation-sha", 2, 1, new byte[]{9, 8, 7})));
+                Optional.of(new BatchSourceState("validation-v1", "validation-sha", 2, 1, new byte[]{9, 8, 7})), Map.of(), RunPublication.empty());
     }
 
     private static ModelArtifact metricModel() {
@@ -1179,10 +1177,10 @@ class RunFilesTest {
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(checkpoint.model(), checkpoint.options(),
                 checkpoint.source(), checkpoint.progress(), new RunMetrics(RunStage.TRAINING, metric,
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
-                        Optional.empty(), List.of()), Optional.empty()));
+                        Optional.empty(), List.of()), Optional.empty(), Map.of(), RunPublication.empty()));
         var validation = validationCheckpoint();
         assertThrows(IllegalArgumentException.class, () -> new RunCheckpoint(validation.model(), validation.options(),
-                validation.source(), validation.progress(), validation.metrics(), Optional.empty()));
+                validation.source(), validation.progress(), validation.metrics(), Optional.empty(), Map.of(), RunPublication.empty()));
     }
 
     @Test void persistsPendingSumAndGroupsWithExactAuthoritativeCounters() throws Exception {
@@ -1208,13 +1206,13 @@ class RunFilesTest {
                     Optional.empty(), checkpoint.metrics().learningRate(), Optional.empty(), Optional.empty(),
                     List.of());
             assertThrows(IllegalArgumentException.class,
-                    () -> new RunCheckpoint(model, checkpoint.options(), source, progress, missing, Optional.empty()));
+                    () -> new RunCheckpoint(model, checkpoint.options(), source, progress, missing, Optional.empty(), Map.of(), RunPublication.empty()));
             var wrong = new RunMetrics(RunStage.TRAINING, MetricProgress.empty(), Optional.empty(), Optional.empty(),
                     Optional.empty(), checkpoint.metrics().learningRate(), Optional.empty(),
                     Optional.of(new io.github.pho001.synaptik.training.AccumulationState(accumulation.optimizerUpdates(), 0)),
                     List.of());
             assertThrows(IllegalArgumentException.class,
-                    () -> new RunCheckpoint(model, checkpoint.options(), source, progress, wrong, Optional.empty()));
+                    () -> new RunCheckpoint(model, checkpoint.options(), source, progress, wrong, Optional.empty(), Map.of(), RunPublication.empty()));
             var encoded = Artifacts.load(path);
             byte[] valid = encoded.runSection().orElseThrow().bytes();
             int offset = valid.length - lossHistoryBytes(checkpoint) - 4 - 21;
