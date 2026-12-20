@@ -29,7 +29,9 @@ import io.github.pho001.synaptik.tensor.dtype.NarrowInteger;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.ops.RandomOps;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +53,21 @@ class StructuredArtifactTest {
     private static final StateSchema GLOBAL = new StateSchema(List.of(new StateEntry("weights/model", StateRole.BUFFER, FLOAT)));
 
     @TempDir Path directory;
+
+    @Test void sliceInfersKnownAxesAndDefersSymbolicLengths() {
+        var input = new Port("input", new ValueType.Text(Shape.ofDimensions(new DynamicDimension("rows"),
+                new StaticDimension(5), new StaticDimension(0))));
+        var slice = ValueIndexingOps.slice(input, List.of(1L, -4L, Long.MIN_VALUE), List.of(3L, Long.MAX_VALUE, 5L),
+                Optional.of(List.of(0L, -2L, -1L)), "result");
+        var shape = ((ValueType.Text) slice.outputs().getFirst().type()).shape();
+        assertTrue(shape.dimension(0).staticSize().isEmpty());
+        assertEquals(4, shape.dimension(1).staticSize().orElseThrow());
+        assertEquals(0, shape.dimension(2).staticSize().orElseThrow());
+        assertThrows(IllegalArgumentException.class, () -> ValueIndexingOps.slice(input,
+                List.of(0L, 0L), List.of(2L, 2L), Optional.of(List.of(0L, -3L)), "out"));
+        assertThrows(ArithmeticException.class, () -> ValueIndexingOps.slice(input,
+                List.of(0L), List.of(1L), Optional.of(List.of(1L << 32)), "out"));
+    }
 
     @Test void preservesQuantizationMetadataWithoutChangingTheExecutionFingerprint() throws Exception {
         var scale = new Port("scale", FLOAT_TYPE);

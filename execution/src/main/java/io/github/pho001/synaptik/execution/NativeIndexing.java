@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.StructuredGraph.ValueOperation;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.operation.IndexInference;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 
 import java.lang.foreign.ValueLayout;
@@ -50,34 +51,24 @@ final class NativeIndexing {
             if ((mask & 1) != 0) axes = sliceVector(inputs.get(3), startInput.int32(), starts.length, "Slice axes");
             if ((mask & 2) != 0) steps = sliceVector(inputs.getLast(), startInput.int32(), starts.length, "Slice steps");
         }
+        var positions = new int[starts.length];
+        for (int i = 0; i < starts.length; i++) positions[i] = axes == null ? i : Math.toIntExact(axes[i]);
+        if (steps == null) {
+            steps = new long[starts.length];
+            Arrays.fill(steps, 1);
+        }
+        var slice = IndexInference.slice(shape(data), starts, ends, positions, steps);
         var out = dims.clone();
         var offsets = new long[dims.length];
         var increments = new long[dims.length];
         Arrays.fill(increments, 1);
-        var seen = new boolean[dims.length];
         boolean identity = true;
         for (int i = 0; i < starts.length; i++) {
-            int a = axis(axes == null ? i : axes[i], dims.length, "Slice");
-            require(!seen[a], "Slice axes must be unique");
-            seen[a] = true;
-            long step = steps == null ? 1 : steps[i];
-            require(step != 0, "Slice step cannot be zero");
-            increments[a] = step;
-            long extent = dims[a];
-            if (extent == 0) continue;
-            long start = starts[i] < 0 ? starts[i] + extent : starts[i];
-            long end = ends[i] < 0 ? ends[i] + extent : ends[i];
-            if (step > 0) {
-                start = Math.clamp(start, 0, extent);
-                end = Math.clamp(end, 0, extent);
-                out[a] = end <= start ? 0 : 1 + (end - start - 1) / step;
-            } else {
-                start = Math.clamp(start, 0, extent - 1);
-                end = Math.clamp(end, -1, extent - 1);
-                out[a] = start <= end ? 0 : 1 + (end - start + 1) / step;
-            }
-            offsets[a] = start;
-            identity &= out[a] == extent && start == 0 && (step == 1 || extent == 1);
+            int a = slice.axes().get(i);
+            offsets[a] = slice.starts().get(i);
+            increments[a] = slice.steps().get(i);
+            out[a] = slice.lengths().get(i);
+            identity &= out[a] == dims[a] && (out[a] <= 1 || increments[a] == 1);
         }
         if (identity) return data;
         var remap = new StructuredNumericalValues.Remap(data, Shape.of(out));

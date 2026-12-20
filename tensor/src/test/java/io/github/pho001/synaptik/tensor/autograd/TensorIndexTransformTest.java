@@ -44,6 +44,16 @@ class TensorIndexTransformTest {
         assertThrows(IllegalStateException.class, () -> x.select(0, 0).transpose());
     }
 
+    @Test void clipsSignedStridesAndRejectsDuplicateNormalizedAxes() {
+        var shape = Shape.of(5);
+        var result = IndexInference.slice(shape, new long[]{4}, new long[]{-6}, new int[]{-1}, new long[]{-2});
+        assertEquals(new SliceSpec(List.of(4L), List.of(3L), List.of(0), List.of(-2L)), result);
+        assertEquals(List.of(0L), IndexInference.slice(Shape.of(0), new long[]{Long.MAX_VALUE},
+                new long[]{Long.MIN_VALUE}, new int[]{0}, new long[]{-1}).lengths());
+        assertThrows(IllegalArgumentException.class, () -> IndexInference.slice(shape,
+                new long[2], new long[2], new int[]{0, -1}, new long[]{1, 1}));
+    }
+
     @Test
     void reverseSliceBoundsEmptyAxesAndCallerSnapshotsArePreserved() {
         Tensor x = Tensor.input(DataType.FLOAT64, Shape.of(6));

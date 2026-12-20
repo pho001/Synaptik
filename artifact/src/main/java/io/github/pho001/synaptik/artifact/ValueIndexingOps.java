@@ -4,11 +4,13 @@ import io.github.pho001.synaptik.artifact.StructuredGraph.Port;
 import io.github.pho001.synaptik.artifact.StructuredGraph.ValueKind;
 import io.github.pho001.synaptik.artifact.StructuredGraph.ValueOperation;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.operation.IndexInference;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -37,14 +39,17 @@ public final class ValueIndexingOps {
         var result = data;
         if (data.isRanked() && count != 0) {
             var dimensions = data.dimensions().toArray(Dimension[]::new);
-            var seen = new boolean[dimensions.length];
+            var positions = new int[count];
+            for (int i = 0; i < count; i++) positions[i] = selected == null ? i : Math.toIntExact(selected.get(i));
+            var steps = new long[count];
+            Arrays.fill(steps, 1);
+            // Bounds are independent per axis. Ignore lengths computed for symbolic extents.
+            var extents = data.dimensions().stream().mapToLong(dim -> dim.staticSize().orElse(0)).toArray();
+            var slice = IndexInference.slice(Shape.of(extents), starts.stream().mapToLong(Long::longValue).toArray(),
+                    ends.stream().mapToLong(Long::longValue).toArray(), positions, steps);
             for (int i = 0; i < count; i++) {
-                int along = axis(selected == null ? i : selected.get(i), dimensions.length);
-                require(!seen[along], "Slice repeats an axis");
-                seen[along] = true;
-                long extent = extent(dimensions[along]);
-                dimensions[along] = extent < 0 ? unknown() : new StaticDimension(Math.max(0,
-                        boundary(ends.get(i), extent) - boundary(starts.get(i), extent)));
+                int along = slice.axes().get(i);
+                dimensions[along] = extent(dimensions[along]) < 0 ? unknown() : new StaticDimension(slice.lengths().get(i));
             }
             result = Shape.ofDimensions(dimensions);
         }
@@ -203,7 +208,6 @@ public final class ValueIndexingOps {
         };
     }
 
-    private static long boundary(long value, long extent) { return Math.clamp(value < 0 ? value + extent : value, 0, extent); }
 
     private static long vectorExtent(Port value, DataType type, boolean int32) {
         var shape = controlShape(value, type, int32);
