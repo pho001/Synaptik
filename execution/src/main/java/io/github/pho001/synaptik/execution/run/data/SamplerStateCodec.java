@@ -1,7 +1,6 @@
 package io.github.pho001.synaptik.execution.run.data;
 
 import io.github.pho001.synaptik.data.sampling.BatchSampler;
-import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import java.nio.ByteBuffer;
 
 /** Fixed big-endian sampler payload; source identity and cursor coordinates live in the enclosing state. */

@@ -4,8 +4,6 @@ import io.github.pho001.synaptik.data.Dataset;
 import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.execution.run.BatchSourceState;
-import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;

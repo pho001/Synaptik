@@ -4,7 +4,7 @@ import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.InferenceSession;
 import io.github.pho001.synaptik.execution.RuntimeOptimization;
-import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import java.io.IOException;

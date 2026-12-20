@@ -15,7 +15,7 @@ import io.github.pho001.synaptik.data.text.TextReadLimits;
 import io.github.pho001.synaptik.data.text.TextReaders;
 import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.execution.run.BatchSource;
+import io.github.pho001.synaptik.execution.run.data.BatchSource;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.CastValueConversions;

@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.execution.run;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.execution.run.data.BatchSourceState;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.FilterOutputStream;

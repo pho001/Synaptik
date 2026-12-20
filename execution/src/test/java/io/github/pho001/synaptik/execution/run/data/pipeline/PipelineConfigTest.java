@@ -1,8 +1,8 @@
 package io.github.pho001.synaptik.execution.run.data.pipeline;
 
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.execution.run.BatchSource;
-import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.execution.run.data.BatchSource;
+import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;

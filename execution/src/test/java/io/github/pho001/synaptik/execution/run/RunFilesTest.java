@@ -13,6 +13,8 @@ import io.github.pho001.synaptik.artifact.RunSection;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
+import io.github.pho001.synaptik.execution.run.data.BatchSourceState;
+import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.nn.model.Model;

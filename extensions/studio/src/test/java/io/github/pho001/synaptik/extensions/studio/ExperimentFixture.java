@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.artifact.*;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.*;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
+import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.graph.capture.*;
 import io.github.pho001.synaptik.state.*;
 import io.github.pho001.synaptik.tensor.Tensor;

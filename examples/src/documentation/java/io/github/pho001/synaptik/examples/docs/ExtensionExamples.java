@@ -5,7 +5,7 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.execution.RuntimeOptimization;
 import io.github.pho001.synaptik.execution.StateSlice;
-import io.github.pho001.synaptik.execution.run.BatchSourceState;
+import io.github.pho001.synaptik.execution.run.data.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.execution.run.RunValidation;

@@ -11,6 +11,7 @@ import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
+import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;

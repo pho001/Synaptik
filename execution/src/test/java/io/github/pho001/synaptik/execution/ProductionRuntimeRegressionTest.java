@@ -4,14 +4,14 @@ import io.github.pho001.synaptik.trace.TraceStatistics;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
-import io.github.pho001.synaptik.execution.run.BatchSource;
-import io.github.pho001.synaptik.execution.run.BatchSourceState;
+import io.github.pho001.synaptik.execution.run.data.BatchSource;
+import io.github.pho001.synaptik.execution.run.data.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunPhase;
 import io.github.pho001.synaptik.execution.run.RunSnapshot;
 import io.github.pho001.synaptik.execution.run.RunStage;
-import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;

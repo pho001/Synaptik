@@ -14,6 +14,7 @@ import io.github.pho001.synaptik.execution.RuntimeOptimization;
 import io.github.pho001.synaptik.execution.TrainingSession;
 import io.github.pho001.synaptik.execution.run.*;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
+import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;

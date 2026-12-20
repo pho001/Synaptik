@@ -4,7 +4,7 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.execution.Execution;
-import io.github.pho001.synaptik.execution.run.BatchSourceState;
+import io.github.pho001.synaptik.execution.run.data.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunPublication;
 import io.github.pho001.synaptik.execution.run.RunFiles;

@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.execution.run;
+package io.github.pho001.synaptik.execution.run.data;
 
 import io.github.pho001.synaptik.execution.HostValue;
 import java.util.List;

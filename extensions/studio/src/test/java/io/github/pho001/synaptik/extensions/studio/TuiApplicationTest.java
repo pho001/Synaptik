@@ -2,7 +2,7 @@ package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.RunPhase;
 import io.github.pho001.synaptik.execution.run.RunPublication;
 import io.github.pho001.synaptik.execution.run.RunSnapshot;

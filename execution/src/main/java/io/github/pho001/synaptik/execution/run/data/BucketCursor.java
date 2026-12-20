@@ -1,6 +1,5 @@
 package io.github.pho001.synaptik.execution.run.data;
 
-import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;

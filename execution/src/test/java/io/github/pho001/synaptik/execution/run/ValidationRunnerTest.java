@@ -1,5 +1,8 @@
 package io.github.pho001.synaptik.execution.run;
 
+import io.github.pho001.synaptik.execution.run.data.BatchSource;
+import io.github.pho001.synaptik.execution.run.data.BatchSourceState;
+import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.trace.TraceStatistics;
 import io.github.pho001.synaptik.xla.XlaBackend;
 

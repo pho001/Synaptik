@@ -4,7 +4,7 @@ title: Batch, pipeline, split, and embedding adapters
 
 # Batch, pipeline, split, and embedding adapters
 
-Choose how to supply detached CPU batches before opening a run. These adapters do not compile graphs or serialize dataset callbacks into checkpoints.
+Import `BatchSource`, `BatchSourceState` and `TrainingBatch` from `io.github.pho001.synaptik.execution.run.data`. Choose how to supply detached CPU batches before opening a run. These adapters do not compile graphs or serialize dataset callbacks into checkpoints.
 
 | If you have… | Choose | Reads and ownership |
 | --- | --- | --- |

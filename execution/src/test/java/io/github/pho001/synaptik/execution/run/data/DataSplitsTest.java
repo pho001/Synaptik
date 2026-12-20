@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.execution.run.data;
 import io.github.pho001.synaptik.data.ManifestRow;
 import io.github.pho001.synaptik.data.sampling.SplitOrder;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.io.IOException;

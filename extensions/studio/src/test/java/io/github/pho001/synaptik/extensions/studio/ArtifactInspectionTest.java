@@ -9,7 +9,7 @@ import io.github.pho001.synaptik.artifact.StatefulTraining;
 import io.github.pho001.synaptik.artifact.StoredValue;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
-import io.github.pho001.synaptik.execution.run.BatchSourceState;
+import io.github.pho001.synaptik.execution.run.data.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.EpochMetrics;
 import io.github.pho001.synaptik.execution.run.MetricProgress;
 import io.github.pho001.synaptik.execution.run.MetricTotal;

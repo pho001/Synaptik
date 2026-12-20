@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.execution.run;
+package io.github.pho001.synaptik.execution.run.data;
 
 import java.util.Arrays;
 import java.util.Objects;

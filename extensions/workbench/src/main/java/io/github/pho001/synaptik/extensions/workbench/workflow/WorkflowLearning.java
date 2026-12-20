@@ -8,7 +8,7 @@ import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.execution.run.BatchSource;
+import io.github.pho001.synaptik.execution.run.data.BatchSource;
 import io.github.pho001.synaptik.execution.run.LossPoint;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;

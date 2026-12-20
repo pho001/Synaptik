@@ -2,9 +2,6 @@ package io.github.pho001.synaptik.execution.run.data;
 
 import io.github.pho001.synaptik.data.sampling.Shuffles;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.execution.run.BatchSource;
-import io.github.pho001.synaptik.execution.run.BatchSourceState;
-import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import java.io.DataInputStream;
 import java.io.IOException;

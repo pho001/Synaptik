@@ -68,7 +68,7 @@ class ExperimentTest {
         var source = new ExperimentData.Source(null, pipeline);
         var plan = ExperimentData.plan(source, NONE, directory.resolve("data/v001"));
         var version = ExperimentData.create(plan, () -> false, ignored -> {});
-        io.github.pho001.synaptik.execution.run.BatchSourceState cursor;
+        io.github.pho001.synaptik.execution.run.data.BatchSourceState cursor;
         try (var opened = source.config().open()) { assertNotNull(opened.peek()); opened.advance(); cursor = opened.snapshot(); }
         Experiment.removeTree(sources);
         Path moved = directory.resolve("moved"); Files.move(version.directory(), moved); version = ExperimentData.load(moved);

@@ -1,6 +1,6 @@
 package io.github.pho001.synaptik.extensions.studio;
 
-import io.github.pho001.synaptik.execution.run.BatchSource;
+import io.github.pho001.synaptik.execution.run.data.BatchSource;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
 import java.io.IOException;

@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.*;
-import io.github.pho001.synaptik.execution.run.TrainingBatch;
+import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;

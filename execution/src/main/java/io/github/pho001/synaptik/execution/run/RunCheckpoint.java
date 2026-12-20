@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.execution.run;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
+import io.github.pho001.synaptik.execution.run.data.BatchSourceState;
 import io.github.pho001.synaptik.training.AccumulationState;
 import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import java.nio.file.Path;
