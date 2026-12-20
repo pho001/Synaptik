@@ -179,7 +179,7 @@ public final class RunValidation {
             throw new IllegalArgumentException("Accumulation steps require a graph captured with gradient accumulation");
         }
         if (options.plateau().isEmpty()) return;
-        if (schedule.isEmpty()) throw new IllegalArgumentException("Plateau scheduling requires a runtime learning-rate graph");
+        if (schedule.isEmpty()) throw new IllegalArgumentException("Plateau scheduling requires a training program with runtime learning rate support");
         if (options.plateau().orElseThrow().minRate() > initialRate) {
             throw new IllegalArgumentException("Plateau minimum exceeds the optimizer's initial learning rate");
         }
