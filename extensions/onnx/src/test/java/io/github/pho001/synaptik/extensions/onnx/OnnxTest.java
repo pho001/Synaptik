@@ -285,6 +285,8 @@ class OnnxTest {
         Files.write(file, proto.toBuilder().setGraph(graph).build().toByteArray());
         var failure = assertThrows(IOException.class, () -> Onnx.read(file));
         assertTrue(failure.getMessage().contains("node #1 (activation) UnregisteredOperator"), failure::getMessage);
+        assertEquals(failure.getMessage(), assertThrows(IOException.class,
+                () -> Onnx.readWithBatchDiagnostics(file, true)).getMessage());
 
         graph.setInitializer(0, graph.getInitializer(0).toBuilder()
                 .setDataLocation(TensorProto.DataLocation.EXTERNAL));

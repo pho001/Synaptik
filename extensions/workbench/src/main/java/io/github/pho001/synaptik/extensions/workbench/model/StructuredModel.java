@@ -33,7 +33,7 @@ final class StructuredModel implements ModelEditor.DocumentContent {
         ports.setCaretPosition(0);
         ports.getAccessibleContext().setAccessibleName("Structured model ports");
         view = new JScrollPane(ports);
-        editor.status.setText("Structured model · read only. Save As creates a .synmodel copy.");
+        editor.status.setText("Structured model without an editable tensor graph · read only. Save As creates a .synmodel copy.");
     }
 
     private static void appendPorts(StringBuilder text, String heading, List<String> names, List<ValueType> types) {

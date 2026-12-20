@@ -111,7 +111,13 @@ class OnnxGraphAnnotationsTest {
         var imported = directory.resolve("quantized-source.onnx");
         Files.write(imported, source.build().toByteArray());
         var nativeFile = directory.resolve("quantized.synmodel");
-        Artifacts.save(nativeFile, Onnx.read(imported));
+        var annotated = Onnx.read(imported);
+        var diagnosed = Onnx.readWithBatchDiagnostics(imported, false).model();
+        assertTrue(annotated.program().source().isEmpty());
+        assertTrue(diagnosed.program().source().isEmpty());
+        assertEquals(annotated.program().structuredInference(), diagnosed.program().structuredInference());
+        assertTrue(annotated.program().structuredInference().isPresent());
+        Artifacts.save(nativeFile, diagnosed);
         var exported = directory.resolve("quantized-export.onnx");
         Onnx.write(exported, Artifacts.load(nativeFile));
         var result = ModelProto.parseFrom(Files.readAllBytes(exported)).getGraph();

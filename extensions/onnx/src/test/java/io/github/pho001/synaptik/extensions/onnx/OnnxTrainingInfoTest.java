@@ -61,6 +61,12 @@ class OnnxTrainingInfoTest {
         Files.write(original, training().build().toByteArray());
         var artifact = Onnx.read(original);
         var program = artifact.program().statefulTraining().orElseThrow();
+        var diagnosed = Onnx.readWithBatchDiagnostics(original, true).model().program();
+        assertTrue(artifact.program().source().isEmpty());
+        assertTrue(diagnosed.source().isEmpty());
+        assertEquals(artifact.program().schema(), diagnosed.schema());
+        assertEquals(program.algorithms().stream().map(algorithm -> algorithm.name()).toList(),
+                diagnosed.statefulTraining().orElseThrow().algorithms().stream().map(algorithm -> algorithm.name()).toList());
         assertEquals(List.of("weights", "bias"), program.algorithms().stream().map(algorithm -> algorithm.name()).toList());
         assertEquals(List.of("x", "target"), program.algorithms().getFirst().update().orElseThrow().inputs());
         assertEquals(List.of("next_w", "next_iteration"), program.algorithms().getFirst().update().orElseThrow().outputs());

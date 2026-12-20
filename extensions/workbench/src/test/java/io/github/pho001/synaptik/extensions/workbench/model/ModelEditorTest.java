@@ -28,7 +28,9 @@ import io.github.pho001.synaptik.execution.run.ValidationProgress;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.CatalogDrag;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
@@ -185,7 +187,8 @@ class ModelEditorTest {
                     assertEquals(role.slot(), field.getText());
                     assertFalse(field.isEditable());
                 }
-                dragWire(canvas(editor), "Input · Output " + (source.inputs().size() + 1), "linear · Input 1", 0);
+                var inlet = format.equals("java") ? "linear · Input 1" : "linear · data";
+                dragWire(canvas(editor), "Input · Output " + (source.inputs().size() + 1), inlet, 0);
                 assertTrue(labels(editor.connections).contains("← other"), editor.status::getText);
                 button(editor.view(), "Undo").doClick(0);
                 button(canvas(editor), "linear").doClick(0);
@@ -194,7 +197,7 @@ class ModelEditorTest {
                 button(canvas(editor), "linear").doClick(0);
                 var tree = layoutCatalog(editor, "tanh");
                 var canvas = canvas(editor);
-                dragCatalogLayer(tree, ModelLayerCatalog.TANH, canvas, "linear · Input 1");
+                dragCatalogLayer(tree, ModelLayerCatalog.TANH, canvas, inlet);
                 assertDoesNotThrow(() -> editor.save(target));
             } finally { editor.close(); }
         });
@@ -2256,6 +2259,7 @@ class ModelEditorTest {
             try {
                 assertFalse(editor.editable());
                 assertTrue(editor.status.getText().contains("read only"));
+                assertTrue(editor.status.getText().contains("without an editable layer definition"));
                 if (captured) {
                     assertTrue(components(editor.view()).noneMatch(JTree.class::isInstance));
                     button(canvas(editor), "Input").doClick(0);
@@ -2287,6 +2291,27 @@ class ModelEditorTest {
         assertEquals(source.artifact().program().inputTypes(), replacement.program().outputTypes());
         assertEquals(captured ? PrecisionPolicy.MIXED_BFLOAT16 : PrecisionPolicy.FLOAT32, authored(replacement).precision());
         assertTrue(replacement.state().schema().entries().isEmpty());
+    }
+
+    @Test void explainsMissingDataInputOnImportAndAfterSavingACopy(@TempDir Path temp) throws Exception {
+        var schema = new StateSchema(List.of());
+        var output = Tensor.full(Shape.of(1), ScalarValue.float32(2));
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(output)).withInputs(List.of()),
+                schema, Map.of(), Map.of());
+        var source = temp.resolve("constant.onnx");
+        var copy = temp.resolve("constant.synmodel");
+        Onnx.write(source, new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()), StateSnapshot.of(schema, Map.of())));
+        for (var file : List.of(source, copy)) {
+            var opened = ModelEditor.readSource(file, false);
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new ModelEditor(file, opened, () -> {});
+                try {
+                    assertFalse(editor.editable());
+                    assertTrue(editor.status.getText().contains("requires at least one data input"), editor.status::getText);
+                    if (file.equals(source)) assertDoesNotThrow(() -> editor.save(copy));
+                } finally { editor.close(); }
+            });
+        }
     }
 
     @Test void oversizedCapturedGraphKeepsItsPortInspectorAndCanBeCopied(@TempDir Path temp) throws Exception {

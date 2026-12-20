@@ -41,7 +41,10 @@ final class CapturedModel implements ModelEditor.GraphContent {
         viewport.getAccessibleContext().setAccessibleName("Model canvas");
         viewport.getVerticalScrollBar().setUnitIncrement(24);
         viewport.getHorizontalScrollBar().setUnitIncrement(24);
-        var reason = artifact.runSection().isPresent() ? "Saved run architecture" : "Captured inference";
+        var reason = artifact.runSection().isPresent() ? "Saved run architecture"
+                : artifact.program().statefulTraining().isPresent() ? "Captured training algorithms"
+                : artifact.program().inputNames().isEmpty() ? "Editing requires at least one data input"
+                : "Captured inference without an editable layer definition";
         editor.status.setText(reason + " · read only. Save As creates a .synmodel copy.");
         refresh();
     }

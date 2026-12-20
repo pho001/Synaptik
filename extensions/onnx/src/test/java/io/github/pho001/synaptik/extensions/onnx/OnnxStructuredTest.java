@@ -81,8 +81,13 @@ class OnnxStructuredTest {
         var onnx = directory.resolve("structured.onnx");
         var copy = directory.resolve("structured.synmodel");
         Onnx.write(onnx, artifact(new Block(List.of(samples, count), List.of(identity), List.of(count, result))));
-        Artifacts.save(copy, Onnx.read(onnx));
+        var original = Onnx.read(onnx).program();
+        var diagnosed = Onnx.readWithBatchDiagnostics(onnx, true).model();
+        assertEquals(original.structuredInference().orElseThrow(), diagnosed.program().structuredInference().orElseThrow());
+        assertEquals(Optional.empty(), diagnosed.program().source());
+        Artifacts.save(copy, diagnosed);
         Files.delete(onnx);
+        Artifacts.save(copy, Artifacts.load(copy));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var session = Execution.on(runtime).load(copy).compileInference()) {
             var value = HostValue.floats(Shape.of(2), -4, 2);

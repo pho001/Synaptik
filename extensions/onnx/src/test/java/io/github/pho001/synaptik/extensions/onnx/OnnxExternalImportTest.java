@@ -345,6 +345,9 @@ class OnnxExternalImportTest {
     private void reject(TensorProto.Builder tensor, String... text) {
         var failure = assertThrows(IOException.class, () -> Onnx.read(write(directory.resolve("model.onnx"), single(tensor))));
         assertTrue(failure.getMessage().contains("weight"), failure::getMessage);
+        var diagnosed = assertThrows(IOException.class,
+                () -> Onnx.readWithBatchDiagnostics(directory.resolve("model.onnx"), false));
+        assertEquals(failure.getMessage(), diagnosed.getMessage());
         for (String part : text) assertTrue(failure.getMessage().contains(part), failure::getMessage);
     }
 
