@@ -1730,8 +1730,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         boolean writesOriginalEntry = replacesOriginal && ArtifactPaths.samePublicationPath(original.path(), destination);
         var expected = replacesOriginal ? original : replacesCurrent ? publication : null;
         // Don't probe the alias again: an atomic competing publication can have split a hard link.
-        var version = expected == null ? Artifacts.save(destination, runSave.artifact())
-                : Artifacts.replace(destination, expected.version(), runSave.artifact());
+        var version = Artifacts.save(destination, Optional.ofNullable(expected).map(ModelFile.Origin::version), runSave.artifact());
         publication = new ModelFile.Origin(destination, version, runSave.artifact());
         if (originalPublication == null || writesOriginalEntry) originalPublication = publication;
         if (runSave.updatesBest()) checkpoint = checkpoint.withOpeningVersion(version);

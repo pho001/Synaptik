@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 
 public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin origin,
                         List<Onnx.BatchShapeConflict> batchShapeConflicts, boolean repaired) {
@@ -49,11 +50,9 @@ public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin or
     }
 
     public static String publish(Path current, String version, Path target, ModelArtifact artifact) throws IOException {
-        if (version != null && (current.toAbsolutePath().normalize().equals(target.toAbsolutePath().normalize())
-                || (Files.exists(current) && Files.exists(target) && Files.isSameFile(current, target))
-                || (Files.isDirectory(current.toAbsolutePath().getParent()) && documentPath(current).equals(documentPath(target)))))
-            return Artifacts.replace(target, version, artifact);
-        return Artifacts.save(target, artifact);
+        var expected = version != null && ArtifactPaths.sameTarget(current, target)
+                ? Optional.of(version) : Optional.<String>empty();
+        return Artifacts.save(target, expected, artifact);
     }
 
     static Origin saveCopy(ModelArtifact model, Origin origin, Path target) throws IOException {

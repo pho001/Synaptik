@@ -50,31 +50,26 @@ public final class RunFiles {
         var best = checkpoint.options().monitor().flatMap(ValidationMonitor::bestCheckpoint);
         boolean writesBest = best.isPresent() && ArtifactPaths.followsPublication(best.get(), path);
         var prepared = atDestination(checkpoint, path);
-        String expected = replace ? opened.version() : null;
+        var expected = replace ? Optional.of(opened.version()) : Optional.<String>empty();
         if (writesBest) {
             var guard = checkpoint.bestDestinationVersion()
                     .or(() -> checkpoint.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion));
             if (guard.isEmpty() && opened != null && (checkpoint.publishedBest() || opened.bestAlias().equals(best)))
                 guard = Optional.of(opened.version());
             if (guard.isPresent()) {
-                if (expected != null && !expected.equals(guard.get()))
+                if (expected.isPresent() && !expected.equals(guard))
                     throw new IOException("Artifact changed on disk; save as a different file: " + path);
-                expected = guard.get();
+                expected = guard;
                 // The new document's own version becomes the guard when it is opened.
                 prepared = prepared.withBestPublicationVersion(Optional.empty());
             }
         }
         var artifact = encode(prepared, limits,
                 writesBest && !prepared.publishedBest() ? SELF_GUARDED_BEST : BINDING_VERSION);
-        var policy = artifactLimits(limits);
-        var version = expected == null ? Artifacts.save(path, artifact, policy) : Artifacts.replace(path, expected, artifact, policy);
+        var version = Artifacts.save(path, expected, artifact, artifactLimits(limits));
         if (!inPlace) return writesBest ? checkpoint.withBestPublicationVersion(Optional.of(version)) : checkpoint;
         var alias = writesBest && !prepared.publishedBest() ? best : Optional.<Path>empty();
         return prepared.atOrigin(prepared.directory(), Optional.of(new RunCheckpoint.OpenedDocument(opened.path(), version, alias)));
-    }
-
-    static String publishArtifact(Path path, ModelArtifact artifact, RunCheckpoint.OpenedDocument opened) throws IOException {
-        return isOpenedTarget(path, opened) ? Artifacts.replace(path, opened.version(), artifact) : Artifacts.save(path, artifact);
     }
 
     static boolean isOpenedTarget(Path path, RunCheckpoint.OpenedDocument opened) throws IOException {
@@ -83,7 +78,7 @@ public final class RunFiles {
 
     static String publishBest(Path path, String expectedVersion, RunCheckpoint checkpoint) throws IOException {
         var artifact = encode(atDestination(checkpoint, path).asPublishedBest());
-        return expectedVersion == null ? Artifacts.save(path, artifact) : Artifacts.replace(path, expectedVersion, artifact);
+        return Artifacts.save(path, Optional.ofNullable(expectedVersion), artifact);
     }
 
     private static RunCheckpoint atDestination(RunCheckpoint checkpoint, Path path) throws IOException {

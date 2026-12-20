@@ -111,6 +111,17 @@ public final class Artifacts {
         return publish(path, artifact, limits, false, null);
     }
 
+    /** Saves freely when no version is supplied, otherwise replaces only the expected document. */
+    public static String save(Path path, Optional<String> expectedVersion, ModelArtifact artifact) throws IOException {
+        return save(path, expectedVersion, artifact, ArtifactLimits.defaults());
+    }
+
+    /** Applies the optional version check under the same lock as publication, with explicit admission limits. */
+    public static String save(Path path, Optional<String> expectedVersion, ModelArtifact artifact,
+                              ArtifactLimits limits) throws IOException {
+        return publish(path, artifact, limits, expectedVersion.isPresent(), expectedVersion.orElse(null));
+    }
+
     /**
      * Atomically publishes only if the existing complete document matches the supplied token, or
      * only if the path does not exist when {@code expectedVersion} is null. Create-only publication

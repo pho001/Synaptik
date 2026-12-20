@@ -1116,11 +1116,12 @@ public final class TrainingRunner implements AutoCloseable {
             var path = command.path();
             var opened = openingAt(path);
             boolean replacesOpening = opened != null && ArtifactPaths.followsPublication(opening.path(), path);
+            var expected = Optional.ofNullable(opened).map(RunCheckpoint.OpenedDocument::version);
             String version = switch (command.kind()) {
                 case RUN -> RunFiles.save(path, checkpointAtBoundary(opened)).opening()
                         .map(RunCheckpoint.OpenedDocument::version).orElse(null);
-                case MODEL -> RunFiles.publishArtifact(path, session.artifact().withoutRunSection(), opened);
-                case INFERENCE -> RunFiles.publishArtifact(path, session.inferenceArtifact().withoutRunSection(), opened);
+                case MODEL -> Artifacts.save(path, expected, session.artifact().withoutRunSection());
+                case INFERENCE -> Artifacts.save(path, expected, session.inferenceArtifact().withoutRunSection());
             };
             if (replacesOpening) opening = new RunCheckpoint.OpenedDocument(opening.path(), version, opened.bestAlias());
             command.result().complete(path);
