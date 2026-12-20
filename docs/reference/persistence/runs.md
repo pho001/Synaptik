@@ -41,9 +41,7 @@ When an ordinary checkpoint is saved directly to its monitored best path, the ru
 
 When a V24 document carries a previously converted runtime profile, resume checks the recorded program identities and the full workload before reusing that profile.
 
-Use `RunMigration.migratePipeline(source, destination)` to update a V24 continuation saved with the previous properties-pipeline identity. The converter checks the saved recipe and external data before copying the run with updated cursors. It preserves the model, state, progress and resolved data paths. Use a new destination separate from the model, inputs and configured outputs.
-
-If a client stored a pipeline recipe separately, it can load or restore that recipe and call `config.openMigrated(cursor)` to verify and restore the cursor.
+Open the saved pipeline recipe and pass the resulting sources to `TrainingRunner.resume`. Both cursors must match before either source advances.
 
 ## BatchSourceState and acknowledged progress
 

@@ -73,11 +73,6 @@ public final class RunFiles {
         return prepared.atOrigin(prepared.directory(), Optional.of(new RunCheckpoint.OpenedDocument(opened.path(), version, alias)));
     }
 
-    static void create(Path path, RunCheckpoint checkpoint) throws IOException {
-        var limits = RunCheckpointLimits.defaults();
-        Artifacts.replace(path, null, encode(atDestination(checkpoint, path), limits, BINDING_VERSION), artifactLimits(limits));
-    }
-
     static String publishArtifact(Path path, ModelArtifact artifact, RunCheckpoint.OpenedDocument opened) throws IOException {
         return isOpenedTarget(path, opened) ? Artifacts.replace(path, opened.version(), artifact) : Artifacts.save(path, artifact);
     }

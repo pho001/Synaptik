@@ -17,9 +17,7 @@ import io.github.pho001.synaptik.data.text.TextReaders;
 import io.github.pho001.synaptik.data.text.WhitespaceTokenizer;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSource;
-import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
-import io.github.pho001.synaptik.execution.run.internal.BucketCursor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.CastValueConversions;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -48,7 +46,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.concurrent.CancellationException;
 import java.util.function.BooleanSupplier;
 
@@ -356,28 +353,6 @@ public final class PipelineConfig {
         long[] shape = descriptor.shape().toLongArray();
         output.writeInt(shape.length);
         for (long size : shape) output.writeLong(size);
-    }
-
-    // Only the explicit offline converter computes the pre-v2 recipe identity.
-    private String historicalIdentity() throws IOException {
-        var digest = sha256();
-        update(digest, "synaptik.properties-pipeline.v1");
-        var omitted = Set.of("manifest", "text.vocabulary", "seed", "shuffle", "prefetch");
-        for (String key : new TreeSet<>(properties.stringPropertyNames())) {
-            if (omitted.contains(key)) continue;
-            update(digest, key);
-            update(digest, properties.getProperty(key));
-        }
-        digest.update(ByteBuffer.allocate(Integer.BYTES).putInt(vocabularySize).array());
-        if (tokenizer != null) {
-            var vocabulary = readBounded(resolve(configurationPath.getParent(), properties.getProperty("text.vocabulary")), 16 * MIB);
-            if (!vocabularyIdentity.equals(HexFormat.of().formatHex(sha256().digest(vocabulary)))) {
-                throw new IOException("Vocabulary changed after parsing the saved pipeline");
-            }
-            digest.update(vocabulary);
-        }
-        for (HostValue label : targets) digest.update(label.data().asByteBuffer());
-        return HexFormat.of().formatHex(digest.digest());
     }
 
     /**
@@ -700,86 +675,22 @@ public final class PipelineConfig {
      */
     public BatchSource open() throws IOException {
         var samples = captureSamples();
-        if (!bucketed) return openFixed(samples, semanticIdentity);
+        if (!bucketed) return openFixed(samples);
         var files = samples.dataset(semanticIdentity, PipelineConfig::readText);
-        return openBuckets(files, semanticIdentity, buckets(files));
-    }
-
-    /**
-     * Explicitly opens a current source at a verified saved cursor, including cursors saved
-     * before the canonical identity. Both identities refer to the same parsed recipe and file snapshot.
-     * @param cursor saved cursor, including its original seed, shuffle order and acknowledged position
-     * @return an owned source restored to the acknowledged position using the current identity
-     * @throws IOException if the properties, source identity or exact continuation cannot be proved
-     */
-    public BatchSource openMigrated(BatchSourceState cursor) throws IOException {
-        try {
-            return restoreMigrated(cursor);
-        } catch (IllegalArgumentException | ArithmeticException failure) {
-            throw new IOException("Cannot prove exact continuation of pipeline " + configurationPath + ": " + failure.getMessage(), failure);
-        }
+        return openBuckets(files, buckets(files));
     }
 
     private FileSamples captureSamples() throws IOException {
         return FileSamples.capture(sampleRows.stream().map(ManifestRow::path).toList());
     }
 
-    private BatchSource restoreMigrated(BatchSourceState cursor) throws IOException {
-        var files = captureSamples();
-        List<LengthBucket> plans = List.of();
-        BatchSource current;
-        if (bucketed) {
-            var text = files.dataset(semanticIdentity, PipelineConfig::readText);
-            plans = buckets(text);
-            current = openBuckets(text, semanticIdentity, plans);
-        } else {
-            current = openFixed(files, semanticIdentity);
-        }
-        try {
-            var pristine = current.snapshot();
-            if (!matches(cursor, pristine)) {
-                String historicalIdentity = historicalIdentity();
-                try (var historical = bucketed
-                        ? openBuckets(files.dataset(historicalIdentity, PipelineConfig::readText), historicalIdentity, plans)
-                        : openFixed(files, historicalIdentity)) {
-                    historical.validateRestore(cursor);
-                }
-                cursor = bucketed ? reidentifyBuckets(cursor, pristine, plans.size()) : reidentify(cursor, pristine);
-            }
-            current.restore(cursor);
-            return current;
-        } catch (IOException | RuntimeException | Error failure) {
-            try { current.close(); } catch (Throwable cleanup) { failure.addSuppressed(cleanup); }
-            throw failure;
-        }
-    }
-
-    private static BatchSourceState reidentifyBuckets(BatchSourceState cursor, BatchSourceState pristine, int count) throws IOException {
-        var saved = BucketCursor.decode(cursor.payload(), count);
-        var target = BucketCursor.decode(pristine.payload(), count);
-        var children = new ArrayList<BatchSourceState>(count);
-        for (int i = 0; i < count; i++) {
-            children.add(reidentify(saved.children().get(i), target.children().get(i)));
-        }
-        return new BatchSourceState(pristine.kind(), pristine.identity(), cursor.epoch(), cursor.position(),
-                new BucketCursor(saved.seed(), saved.shuffle(), children).encode());
-    }
-
-    private static boolean matches(BatchSourceState state, BatchSourceState reference) {
-        return state.kind().equals(reference.kind()) && state.identity().equals(reference.identity());
-    }
-
-    private static BatchSourceState reidentify(BatchSourceState old, BatchSourceState current) {
-        return new BatchSourceState(current.kind(), current.identity(), old.epoch(), old.position(), old.payload());
-    }
-
-    private BatchSource openFixed(FileSamples manifest, String identity) throws IOException {
+    private BatchSource openFixed(FileSamples manifest) throws IOException {
         return switch (reader) {
-            case "numeric" -> lazy(manifest.dataset(identity, this::readNumeric)
-                    .map(identity, (value, ctx) -> List.of(value, targets.get(ctx.index()))), 0, seed);
-            case "image" -> lazy(manifest.dataset(identity, ImageReaders::read)
-                    .map(identity, (value, ctx) -> List.of(image(value, ctx.random(0).nextDouble() < flip), targets.get(ctx.index()))), 0, seed);
-            case "text" -> lazy(text(manifest.dataset(identity, PipelineConfig::readText), identity, widths[0]), widths[0], seed);
+            case "numeric" -> lazy(manifest.dataset(semanticIdentity, this::readNumeric)
+                    .map(semanticIdentity, (value, ctx) -> List.of(value, targets.get(ctx.index()))), 0, seed);
+            case "image" -> lazy(manifest.dataset(semanticIdentity, ImageReaders::read)
+                    .map(semanticIdentity, (value, ctx) -> List.of(image(value, ctx.random(0).nextDouble() < flip), targets.get(ctx.index()))), 0, seed);
+            case "text" -> lazy(text(manifest.dataset(semanticIdentity, PipelineConfig::readText), widths[0]), widths[0], seed);
             default -> throw new AssertionError(reader);
         };
     }
@@ -790,12 +701,12 @@ public final class PipelineConfig {
         return LengthBuckets.partition(lengths, widths);
     }
 
-    private BatchSource openBuckets(Dataset<String> files, String identity, List<LengthBucket> plans) throws IOException {
+    private BatchSource openBuckets(Dataset<String> files, List<LengthBucket> plans) throws IOException {
         var children = new ArrayList<BatchSource>();
         try {
             for (var plan : plans) {
                 // Map before selecting: labels and augmentation coordinates retain original indices.
-                children.add(lazy(text(files, identity, plan.length()).select(plan.indices()), plan.length(), seed ^ (0x9e3779b97f4a7c15L * plan.length())));
+                children.add(lazy(text(files, plan.length()).select(plan.indices()), plan.length(), seed ^ (0x9e3779b97f4a7c15L * plan.length())));
             }
             return BatchSources.bucketed(children, shuffle, seed);
         } catch (IOException | RuntimeException | Error failure) {
@@ -835,10 +746,10 @@ public final class PipelineConfig {
         }
     }
 
-    private Dataset<List<HostValue>> text(Dataset<String> files, String identity, int width) {
+    private Dataset<List<HostValue>> text(Dataset<String> files, int width) {
         Shape shape = Shape.of(width);
         TensorDescriptor maskDescriptor = textMask ? new TensorDescriptor(DataType.BOOL, shape) : null;
-        return files.map(identity + ":width=" + width, (sample, ctx) -> {
+        return files.map(semanticIdentity + ":width=" + width, (sample, ctx) -> {
             long[] ids = tokenizer.encode(sample);
             validateFixedTextLength(ids.length, width, ctx.index());
             var layout = SequenceRow.layout(ids.length, width, padding, truncation);

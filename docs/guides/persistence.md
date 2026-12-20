@@ -77,7 +77,7 @@ The execution layer's `RunFiles.save/load(path[,limits])` persists `RunCheckpoin
 
 The optional run section binds source cursors, progress, controller state, metrics and launch settings to the exact saved snapshot and selected training and evaluation phases. `Artifacts.load` can open its model without interpreting the continuation; `RunFiles.decode` validates the section before resume. A saved run is not an instruction to restore only the “best weights”; monitor decisions and current/latest state remain distinct.
 
-Properties-pipeline cursors now use parsed settings and ordered data contents rather than the spelling of the configuration. To continue a run saved with the previous identity, convert a current `.synmodel` to a new file with `RunMigration.migratePipeline(oldPath, newPath)`. The saved training and validation recipes and their external data must prove their original cursors; the converter rejects unverifiable inputs without starting a new run. Reopening does not try the old identity as a fallback.
+Pipeline cursors identify parsed settings and ordered sample contents. Reopen the saved recipe with `PipelineConfig.restore` and `open()`. Resume rejects data that no longer match the cursor.
 
 Follow [Reopen the exact saved run](training-resume.md#reopen-the-exact-saved-run) for the procedure. If you need to reuse a saved runtime optimization profile, [restore the selection](execution.md#current-measured-runtime-selection) before opening the runtime.
 

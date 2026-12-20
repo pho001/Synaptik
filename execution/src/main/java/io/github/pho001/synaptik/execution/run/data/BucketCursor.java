@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.execution.run.internal;
+package io.github.pho001.synaptik.execution.run.data;
 
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import java.io.ByteArrayInputStream;
@@ -11,17 +11,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** Version-1 payload of a bucket batch source state. */
-public record BucketCursor(long seed, boolean shuffle, List<BatchSourceState> children) {
-    public static final String KIND = "synaptik.buckets.v1.splitmix64.v1";
+record BucketCursor(long seed, boolean shuffle, List<BatchSourceState> children) {
+    static final String KIND = "synaptik.buckets.v1.splitmix64.v1";
     private static final int VERSION = 1;
     private static final int MIN_CHILD_BYTES = 2 * (Short.BYTES + 1) + 2 * Long.BYTES + Integer.BYTES;
 
-    public BucketCursor {
+    BucketCursor {
         children = List.copyOf(children);
         if (children.isEmpty()) throw new IllegalArgumentException("Buckets must not be empty");
     }
 
-    public byte[] encode() {
+    byte[] encode() {
         try {
             var bytes = new ByteArrayOutputStream();
             var output = new DataOutputStream(bytes);
@@ -42,7 +42,7 @@ public record BucketCursor(long seed, boolean shuffle, List<BatchSourceState> ch
         } catch (IOException failure) { throw new UncheckedIOException(failure); }
     }
 
-    public static BucketCursor decode(byte[] payload, int count) throws IOException {
+    static BucketCursor decode(byte[] payload, int count) throws IOException {
         var input = new DataInputStream(new ByteArrayInputStream(payload));
         if (input.readInt() != VERSION) throw new IOException("Unsupported bucket state version");
         long seed = input.readLong();

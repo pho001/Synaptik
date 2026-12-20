@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.data.Datasets;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.execution.*;
 import io.github.pho001.synaptik.execution.run.data.*;
+import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateSnapshot;
@@ -118,6 +119,82 @@ class GlobalBucketRunnerTest {
             trainPrefix.addAll(train.consumed); validationPrefix.addAll(validation.consumed);
             assertEquals(expectedTrain, trainPrefix); assertEquals(expectedValidation, validationPrefix);
             assertEquals(captured, captures.get(), "Specialization and reload must not recapture model/objective/AD");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void resumesFixedTrainingAndBucketedValidationFromTheNextAcknowledgedBatch(boolean duringValidation) throws Exception {
+        Files.writeString(directory.resolve("vocab.txt"), "a\nb\nc\n");
+        var rows = new StringBuilder();
+        var texts = List.of("a", "b c", "a b c", "c b a b");
+        for (int i = 0; i < texts.size(); i++) {
+            Files.writeString(directory.resolve(i + ".txt"), texts.get(i));
+            rows.append(i).append(".txt\t").append(i + 1).append('\n');
+        }
+        Files.writeString(directory.resolve("rows.tsv"), rows);
+        String common = """
+                reader=text
+                manifest=rows.tsv
+                target.dtype=FLOAT64
+                target.shape=1
+                batch.size=1
+                batch.last=REQUIRE_FULL
+                text.vocabulary=vocab.txt
+                text.padding=RIGHT
+                text.truncate=REJECT
+                shuffle=true
+                seed=29
+                """;
+        var fixed = PipelineConfig.load(Files.writeString(directory.resolve("train.properties"), common + "text.length=4\n"));
+        var buckets = PipelineConfig.load(Files.writeString(directory.resolve("valid.properties"), common + "text.buckets=2,4\n"));
+        var model = Model.builder().inputExact(new TensorDescriptor(DataType.INT64,
+                        Shape.ofDimensions(new StaticDimension(1), new DynamicDimension("width"))))
+                .precision(PrecisionPolicy.FLOAT64).cast(DataType.FLOAT64).sum(1, true).linear(1).build();
+        var target = new TensorDescriptor(DataType.FLOAT64, Shape.of(1, 1));
+        var file = directory.resolve("partial.synmodel");
+        try (var runtime = XlaBackend.open();
+             var session = Execution.on(runtime).training(model)
+                     .objective(target, (p, y) -> p.sub(y).mul(p.sub(y)).sum())
+                     .metric("loss", (p, y) -> MetricValue.mean(p.sub(y).mul(p.sub(y))))
+                     .optimizer(new Sgd(.001)).compile()) {
+            var initial = session.artifact();
+            var options = RunOptions.epochs(2);
+            RunCheckpoint expected;
+            var order = new ArrayList<String>();
+            try (var train = new Recording(fixed.open()); var valid = new Recording(buckets.open());
+                 var runner = TrainingRunner.create(runtime, initial, train, valid, options, new RunTrace())) {
+                runner.run();
+                expected = runner.checkpoint();
+                order.addAll(train.consumed);
+                order.addAll(valid.consumed);
+            }
+            var training = new ArrayList<String>();
+            var validation = new ArrayList<String>();
+            try (var train = new Recording(fixed.open()); var valid = new Recording(buckets.open());
+                 var runner = TrainingRunner.create(runtime, initial, train, valid, options, new RunTrace())) {
+                var active = duringValidation ? valid : train;
+                active.onAdvance = runner::requestStop;
+                runner.run();
+                assertEquals(1, active.snapshot().position());
+                RunFiles.save(file, runner.checkpoint());
+                training.addAll(train.consumed);
+                validation.addAll(valid.consumed);
+            }
+            var saved = RunFiles.load(file);
+            assertEquals(duringValidation ? RunStage.VALIDATION : RunStage.TRAINING, saved.metrics().stage());
+            try (var train = new Recording(fixed.open()); var valid = new Recording(buckets.open());
+                 var runner = TrainingRunner.resume(runtime, saved, train, valid, new RunTrace())) {
+                runner.run();
+                var actual = runner.checkpoint();
+                training.addAll(train.consumed);
+                validation.addAll(valid.consumed);
+                training.addAll(validation);
+                assertEquals(order, training);
+                assertEquals(expected.source(), actual.source());
+                assertEquals(expected.validationSource(), actual.validationSource());
+                assertState(expected.model().state(), actual.model().state());
+            }
         }
     }
 

@@ -3828,7 +3828,6 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#toString()
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#training():io.github.pho001.synaptik.execution.run.MetricProgress public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#trainingOnly():io.github.pho001.synaptik.execution.run.RunMetrics public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#validation():java.util.Optional<io.github.pho001.synaptik.execution.run.ValidationProgress> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#migratePipeline(java.nio.file.Path,java.nio.file.Path):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunOptions#accumulationSteps():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunOptions#accumulationSteps(int):io.github.pho001.synaptik.execution.run.RunOptions public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunOptions#epochs():long public
@@ -4052,7 +4051,6 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.Pipelin
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#lastBatch():io.github.pho001.synaptik.data.sampling.LastBatch public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#load(java.nio.file.Path):io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#open():io.github.pho001.synaptik.execution.run.BatchSource public throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#openMigrated(io.github.pho001.synaptik.execution.run.BatchSourceState):io.github.pho001.synaptik.execution.run.BatchSource public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#previewSamples(int,int):java.util.List<io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig.PreviewSample> public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#restore(java.nio.file.Path,java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig#sampleRows():java.util.List<io.github.pho001.synaptik.data.ManifestRow> public
@@ -8568,7 +8566,6 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunCheckpoint.PendingBe
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunCheckpointLimits final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunFiles final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunMetrics final public record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunMigration final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunOptions final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunPhase final public enum extends java.lang.Enum<io.github.pho001.synaptik.execution.run.RunPhase>
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunProgress final public record extends java.lang.Record
