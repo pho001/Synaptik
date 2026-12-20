@@ -223,7 +223,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         @Override public String toString() { return name; }
     }
 
-    private static DefaultListCellRenderer literalLabels() {
+    static DefaultListCellRenderer literalLabels() {
         var renderer = new DefaultListCellRenderer();
         renderer.putClientProperty("html.disable", true);
         return renderer;
@@ -582,6 +582,8 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         do { name = stem + "-" + suffix++; } while (names.contains(name));
         return name;
     }
+
+    ModelArtifact artifact() { return draft.artifact(); }
 
     @Override public Direction direction() { return draft.layout().direction(); }
     @Override public Path path() { return path; }

@@ -58,6 +58,43 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class NetworkLayoutTest {
+    @Test void hidingStoredBuffersKeepsTheSelectedGatherAndItsIndexInlet(@TempDir Path temp) throws Exception {
+        var ids = new TensorDescriptor(DataType.INT64, Shape.of(2));
+        var model = Model.builder().input(DataType.FLOAT32, 2, 4).named("norm").batchNorm(1)
+                .input("ids", ids).named("selected").gather("ids", 0).build();
+        var file = temp.resolve("gather.synmodel");
+        Artifacts.save(file, ModelPreparation.inference(model, model.initialState()));
+        var opened = ModelFixtures.load(file);
+        var selected = opened.definition().children().stream()
+                .filter(use -> use.layer().name().equals("selected")).findFirst().orElseThrow();
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(file, opened, () -> {});
+            try {
+                var canvas = ModelEditorTest.canvas(editor);
+                ModelEditorTest.button(canvas, "selected").doClick(0);
+                var toggle = ModelEditorTest.control(editor.view(), javax.swing.JCheckBox.class, "Show buffers and constants");
+                var slots = ModelEditorTest.control(editor.view(), javax.swing.JComboBox.class, "State slot");
+                slots.setSelectedItem("norm/runningVariance");
+                assertEquals("norm/runningVariance", slots.getSelectedItem());
+                for (int i = 0; i < 2; i++) {
+                    toggle.doClick(0);
+                    var current = ModelEditorTest.canvas(editor);
+                    var id = ModelEditorTest.control(editor.parameters, javax.swing.JTextField.class, "Use ID");
+                    assertEquals(selected.useId().orElseThrow().toString(), id.getText());
+                    var indices = current.sourceOf(current.nodeFor(selected), 1);
+                    assertEquals(ids, indices.descriptor());
+                    assertEquals(1, indices.index());
+                }
+                assertEquals("norm/runningVariance", slots.getSelectedItem());
+                toggle.doClick(0);
+                slots.setSelectedIndex(slots.getItemCount() - 1);
+                var manual = slots.getSelectedItem();
+                toggle.doClick(0);
+                assertEquals(manual, slots.getSelectedItem());
+            } finally { editor.close(); }
+        });
+    }
+
     @Test void notebookDisplayConnectsGatherToTheNamedModelInput() throws Exception {
         var ids = new TensorDescriptor(DataType.INT64, Shape.of(2));
         var model = Model.builder().input(DataType.FLOAT32, 4)

@@ -102,6 +102,7 @@ public final class ModelEditor implements WorkbenchDocument {
     private final JButton chooseSource = new JButton();
     private final JButton replaceNetwork = new JButton("Replace network…");
     final JTabbedPane inspector = new JTabbedPane();
+    private final ValueInspector values = new ValueInspector();
     final JPanel parameters = panel();
     final JPanel connections = panel();
     final JTextArea status = new JTextArea();
@@ -210,8 +211,9 @@ public final class ModelEditor implements WorkbenchDocument {
             return;
         }
         root.add(statusBar(), BorderLayout.SOUTH);
+        values.show(loaded.artifact());
         if (content instanceof GraphContent graph) showContent(graph);
-        else root.add(content.canvas(), BorderLayout.CENTER);
+        else root.add(SwingControls.split(content.canvas(), values.view, .70, 635), BorderLayout.CENTER);
         if (!(content instanceof AuthoredModel graph)) {
             catalogDrag = null;
             updateControls();
@@ -239,6 +241,7 @@ public final class ModelEditor implements WorkbenchDocument {
     private void showContent(GraphContent graph) {
         inspector.addTab("Parameters", new JScrollPane(parameters));
         inspector.addTab("Connections", new JScrollPane(connections));
+        inspector.addTab("Values", values.view);
         inspector.setMinimumSize(new Dimension(275, 120));
         var center = SwingControls.split(graph.canvas(), inspector, .70, 635);
         root.add(graph instanceof AuthoredModel ? SwingControls.split(catalog, center, .0, 225) : center, BorderLayout.CENTER);
@@ -350,6 +353,7 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     void modelChanged() {
+        if (content instanceof AuthoredModel graph) values.show(graph.artifact());
         updateControls();
         changed.run();
     }

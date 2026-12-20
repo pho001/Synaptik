@@ -338,6 +338,108 @@ class ModelEditorTest {
         assertSnapshot(loaded.artifact().state(), reopened.state());
     }
 
+    @Test void showsExternalWeightsFromTheNativeSnapshotWithoutChangingTheSelectedPort(@TempDir Path temp) throws Exception {
+        var external = Files.createDirectory(temp.resolve("external"));
+        var file = external.resolve("dense.onnx");
+        var source = temp.resolve("original.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/named-linear-relu.onnx")) {
+            Files.copy(stream, source);
+        }
+        Onnx.write(file, Onnx.read(source), Onnx.WeightStorage.EXTERNAL);
+        var saved = temp.resolve("saved.synmodel");
+        Artifacts.save(saved, Onnx.read(file));
+        try (var files = Files.list(external)) {
+            var paths = files.toList();
+            assertTrue(paths.size() > 1);
+            for (var path : paths) Files.delete(path);
+        }
+        var original = ModelFixtures.load(saved);
+        var state = original.artifact().state();
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(saved, original, () -> {});
+            try {
+                var slots = control(editor.view(), JComboBox.class, "State slot");
+                var text = control(editor.view(), javax.swing.JTextArea.class, "Value preview");
+                var canvas = canvas(editor);
+                button(canvas, "Output").doClick(0);
+                var ports = labels(editor.connections);
+                var toggle = control(editor.view(), JCheckBox.class, "Show buffers and constants");
+                toggle.doClick(0);
+                assertEquals(0, slots.getItemCount());
+                assertEquals("No visible values", text.getText());
+                toggle.doClick(0);
+                assertEquals(state.schema().entries().size(), slots.getItemCount());
+                for (var entry : state.schema().entries()) {
+                    slots.setSelectedItem(entry.name());
+                    assertEquals("BUFFER · " + ValueInspector.dense(entry.descriptor(), state.data(entry.name())), text.getText());
+                }
+                assertSame(canvas, canvas(editor));
+                assertEquals(ports, labels(editor.connections));
+                assertFalse(editor.needsSave());
+            } finally { editor.close(); }
+        });
+    }
+
+    @Test void slotNamesAreLiteralAndPreviewUsesFollowRenameUndoRedo(@TempDir Path temp) throws Exception {
+        var layer = "<html><b>projection</b></html>";
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).named(layer).linear(1).build();
+        var path = temp.resolve("names.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var opened = ModelFixtures.load(path);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                var slots = control(editor.view(), JComboBox.class, "State slot");
+                var name = layer + "/weight";
+                slots.setSelectedItem(name);
+                var renderer = (javax.swing.DefaultListCellRenderer) slots.getRenderer();
+                var label = (JLabel) renderer.getListCellRendererComponent(new javax.swing.JList<>(), name, 0, false, false);
+                assertEquals(name, label.getText());
+                assertNull(label.getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey));
+                var text = control(editor.view(), javax.swing.JTextArea.class, "Value preview");
+                control(editor.view(), JCheckBox.class, "Show uses").doClick(0);
+                assertTrue(text.getText().endsWith(layer + " · weight"), text::getText);
+                button(canvas(editor), layer).doClick(0);
+                control(editor.parameters, JTextField.class, "Use name").setText("projection");
+                button(editor.parameters, "Rename use").doClick(0);
+                assertTrue(text.getText().endsWith("projection · weight"), text::getText);
+                button(editor.view(), "Undo").doClick(0);
+                assertTrue(text.getText().endsWith(layer + " · weight"));
+                button(editor.view(), "Redo").doClick(0);
+                assertTrue(text.getText().endsWith("projection · weight"));
+            } finally { editor.close(); }
+        });
+    }
+
+    @Test void displaysOneSharedSlotAndBothUsesFromTheTrainedSnapshot(@TempDir Path temp) throws Exception {
+        var shared = Model.builder().input(DataType.FLOAT32, 1, 1).named("projection").linear(1).build();
+        var model = Model.builder().input(DataType.FLOAT32, 1, 1).then("first", shared).then("second", shared).build();
+        var training = monitoredTraining(model);
+        var file = temp.resolve("trained.synmodel");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(training).compileTraining()) {
+            session.run(List.of(HostValue.floats(Shape.of(1, 1), 2), HostValue.floats(Shape.of(1, 1), 1)));
+            session.save(file);
+        }
+        var loaded = ModelFixtures.load(file);
+        var state = loaded.artifact().state();
+        var weight = model.schema().entries().stream().filter(entry -> entry.name().endsWith("/weight")).findFirst().orElseThrow();
+        assertNotEquals(-1L, training.state().data(weight.name()).mismatch(state.data(weight.name())));
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(file, loaded, () -> {});
+            try {
+                var slots = control(editor.view(), JComboBox.class, "State slot");
+                assertEquals(1, java.util.stream.IntStream.range(0, slots.getItemCount())
+                        .filter(i -> slots.getItemAt(i).equals(weight.name())).count());
+                slots.setSelectedItem(weight.name());
+                var text = control(editor.view(), javax.swing.JTextArea.class, "Value preview");
+                assertEquals("PARAMETER · " + ValueInspector.dense(weight.descriptor(), state.data(weight.name())), text.getText());
+                control(editor.view(), JCheckBox.class, "Show uses").doClick(0);
+                assertEquals(2, text.getText().lines().filter(line -> line.endsWith(" · weight")).count(), text::getText);
+            } finally { editor.close(); }
+        });
+    }
+
     @Test void opensImportedReluForEditingInBothFormats(@TempDir Path temp) throws Exception {
         var relu = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, Shape.of(2))).relu().build();
         var onnx = temp.resolve("relu.onnx");
@@ -4403,7 +4505,7 @@ class ModelEditorTest {
         return destination;
     }
 
-    private static NetworkCanvas canvas(ModelEditor editor) {
+    static NetworkCanvas canvas(ModelEditor editor) {
         var canvas = components(editor.view()).filter(NetworkCanvas.class::isInstance).map(NetworkCanvas.class::cast)
                 .findFirst().orElseThrow();
         canvas.setSize(800, 600);
@@ -4411,11 +4513,11 @@ class ModelEditorTest {
         return canvas;
     }
 
-    private static JButton button(Component root, String accessibleName) {
+    static JButton button(Component root, String accessibleName) {
         return control(root, JButton.class, accessibleName);
     }
 
-    private static <T extends javax.swing.JComponent> T control(Component root, Class<T> type, String accessibleName) {
+    static <T extends javax.swing.JComponent> T control(Component root, Class<T> type, String accessibleName) {
         return components(root).filter(type::isInstance).map(type::cast)
                 .filter(item -> accessibleName.equals(item.getAccessibleContext().getAccessibleName())).findFirst().orElseThrow();
     }
