@@ -7,11 +7,11 @@ sidebar_position: 9
 
 To see where time or transfers occur, attach the same [trace](../appendix/glossary.md#trace) context to both the runtime and `Execution.on(runtime, trace)`. The facade uses it for capture and lowering; the runtime uses its own context for native compilation, transfers and execution. Tracing observes these boundaries; it does not download all values.
 
-**Execution excerpt.** With the [SDK and XLA CPU backend installed](../start/install-sdk.md), run the [one-shot calculation](execution.md#choose-the-execution-level) with a shared `RunTrace`. The result is `13`, and a detached snapshot reports phase counts.
+**Execution excerpt.** With the [SDK and XLA CPU backend installed](../start/install-sdk.md), run the [one-shot calculation](execution.md#choose-the-execution-level) with a shared `TraceStatistics`. The result is `13`, and a detached snapshot reports phase counts.
 
 <ApiExample file="TrainingExamples.java" region="tracing" />
 
-`RunTrace` aggregates synchronously into per-phase counters without per-event allocation in its accumulator. Taking a snapshot allocates detached immutable statistics. Each `PhaseStats` reports phase, event count, accumulated elapsed nanoseconds, transfer bytes, failures, rejections, and compilation cache hits. Counters saturate rather than wrapping. Negative event durations and transfer-byte values contribute zero. Compilation cache hits count only compilation payloads explicitly marked `HIT`; they are not inferred from short elapsed time.
+`TraceStatistics` aggregates synchronously into per-phase counters without per-event allocation in its accumulator. Taking a snapshot allocates detached immutable statistics. Each `PhaseStats` reports phase, event count, accumulated elapsed nanoseconds, transfer bytes, failures, rejections, and compilation cache hits. Counters saturate rather than wrapping. Negative event durations and transfer-byte values contribute zero. Compilation cache hits count only compilation payloads explicitly marked `HIT`; they are not inferred from short elapsed time.
 
 ```mermaid
 sequenceDiagram

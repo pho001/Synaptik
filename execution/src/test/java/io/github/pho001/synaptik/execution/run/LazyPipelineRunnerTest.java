@@ -74,7 +74,7 @@ class LazyPipelineRunnerTest {
              var train = new Recording(source(features(files), 31, false, 0));
              var validation = new Recording(source(features(files), 47, false, 0))) {
             initial = initial(runtime);
-            try (var runner = TrainingRunner.create(runtime, initial, train, validation, options, new RunTrace())) {
+            try (var runner = TrainingRunner.create(Execution.on(runtime), initial, train, validation, options)) {
                 runner.run();
                 expected = runner.checkpoint();
                 synchronous.addAll(train.consumed);
@@ -104,7 +104,7 @@ class LazyPipelineRunnerTest {
             train.inputSignatures();
             train.snapshot();
             assertEquals(0, decodeCount.get());
-            try (var runner = TrainingRunner.create(runtime, initial, train, validation, options, new RunTrace())) {
+            try (var runner = TrainingRunner.create(Execution.on(runtime), initial, train, validation, options)) {
                 train.onPeek = () -> {
                     var cursor = train.snapshot();
                     if (cursor.epoch() == 1 && cursor.position() == 1) {
@@ -137,7 +137,7 @@ class LazyPipelineRunnerTest {
         try (var runtime = XlaBackend.open(trace);
              var train = new Recording(source(features(copied), -999, true, 0));
              var validation = new Recording(source(features(copied), -777, true, 0));
-             var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), train, validation, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), RunFiles.load(saved), train, validation)) {
             runner.run();
             var actual = runner.checkpoint();
             assertState(expected.model().state(), actual.model().state());

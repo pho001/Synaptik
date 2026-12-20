@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.execution;
 
+import io.github.pho001.synaptik.trace.TraceStatistics;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
@@ -10,7 +11,6 @@ import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunPhase;
 import io.github.pho001.synaptik.execution.run.RunSnapshot;
 import io.github.pho001.synaptik.execution.run.RunStage;
-import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
@@ -97,10 +97,10 @@ public class ProductionRuntimeRegressionTest {
         }
         for (Path saved : List.of(ready, progressed)) {
             var checkpoint = RunFiles.load(saved);
-            var trace = new RunTrace();
+            var trace = new TraceStatistics();
             try (var runtime = XlaBackend.open(trace.context()); var training = BatchFiles.open(trainingFile, -1, false);
                  var validation = BatchFiles.open(validationFile, -2, false);
-                 var runner = TrainingRunner.resume(runtime, checkpoint, training, validation, trace)) {
+                 var runner = TrainingRunner.resume(Execution.on(runtime, trace.context()), checkpoint, training, validation)) {
                 assertState(checkpoint.model().state(), runner.modelArtifact().state());
                 assertEquals(checkpoint.progress(), runner.snapshot().progress());
                 assertEquals(checkpoint.metrics(), runner.snapshot().metrics());
@@ -113,8 +113,8 @@ public class ProductionRuntimeRegressionTest {
         // Artifact-backed fresh runners must use the same admission policy as checkpoint resume.
         try (var runtime = XlaBackend.open(); var training = BatchFiles.open(trainingFile, 31, true);
              var validation = BatchFiles.open(validationFile, 47, true);
-             var runner = TrainingRunner.create(runtime, RunFiles.load(ready).model(), training, validation,
-                     RunOptions.epochs(3), new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), RunFiles.load(ready).model(), training, validation,
+                     RunOptions.epochs(3))) {
             runner.run();
             assertTrajectory(expectedState, expected, expectedTraining, expectedValidation,
                     runner, training, validation);
@@ -134,7 +134,7 @@ public class ProductionRuntimeRegressionTest {
             expected = runner.modelArtifact().state();
         }
         try (var runtime = XlaBackend.open(); var training = BatchFiles.open(data);
-             var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), training, null, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), RunFiles.load(saved), training, null)) {
             runner.run();
             assertState(expected, runner.modelArtifact().state());
             try (var inference = Execution.on(runtime).load(runner.inferenceArtifact()).compileInference()) {
@@ -149,7 +149,7 @@ public class ProductionRuntimeRegressionTest {
         Path trainingFile = trainingFile();
         Path validationFile = validationFile();
         for (boolean symbolic : new boolean[]{false, true}) {
-            var trace = new RunTrace();
+            var trace = new TraceStatistics();
             Path saved = directory.resolve("fixed-" + symbolic + ".synmodel");
             Fixture fixture = fixture(symbolic, symbolic);
             try (var runtime = XlaBackend.open(trace.context()); var training = BatchFiles.open(trainingFile);
@@ -165,10 +165,10 @@ public class ProductionRuntimeRegressionTest {
                 assertEquals(compiled, count(trace, TracePhase.COMPILE));
                 assertEquals(captures, count(trace, TracePhase.CAPTURE));
             }
-            var resumedTrace = new RunTrace();
+            var resumedTrace = new TraceStatistics();
             try (var runtime = XlaBackend.open(resumedTrace.context()); var training = BatchFiles.open(trainingFile);
                  var validation = BatchFiles.open(validationFile);
-                 var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), training, validation, resumedTrace)) {
+                 var runner = TrainingRunner.resume(Execution.on(runtime, resumedTrace.context()), RunFiles.load(saved), training, validation)) {
                 long compiled = count(resumedTrace, TracePhase.COMPILE);
                 assertTrue(compiled > 0);
                 runner.run();
@@ -250,7 +250,7 @@ public class ProductionRuntimeRegressionTest {
         }
     }
 
-    private static long count(RunTrace trace, TracePhase phase) {
+    private static long count(TraceStatistics trace, TracePhase phase) {
         return trace.snapshot().stream().filter(stats -> stats.phase() == phase).findFirst().orElseThrow().count();
     }
 

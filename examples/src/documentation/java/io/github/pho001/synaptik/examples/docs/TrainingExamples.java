@@ -20,6 +20,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.metrics.MetricValue;
 import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.trace.TracePhase;
+import io.github.pho001.synaptik.trace.TraceStatistics;
 import io.github.pho001.synaptik.training.*;
 import io.github.pho001.synaptik.training.optimizer.Adam;
 import io.github.pho001.synaptik.training.optimizer.AdamW;
@@ -544,13 +545,13 @@ public final class TrainingExamples {
 
     public static void tracing() {
         // @start region="tracing"
-        var totals = new RunTrace();
+        var totals = new TraceStatistics();
         Tensor input = Tensor.input(DataType.FLOAT64, Shape.of(2));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"), totals.context())) {
             var execution = Execution.on(runtime, totals.context());
             HostValue answer = execution.compute(input.mul(input).sum(),
                     Map.of(input, HostValue.doubles(Shape.of(2), 2, 3)));
-            List<RunTrace.PhaseStats> phases = totals.snapshot();
+            List<TraceStatistics.PhaseStats> phases = totals.snapshot();
             // Input F64[2] [2,3] -> detached scalar 13. Both runtime and capture use the same sink.
             // Counters observe real work; phase durations can overlap and are not additive wall time.
             if (answer.toDoubleArray()[0] != 13 || phases.stream().noneMatch(phase -> phase.count() > 0))

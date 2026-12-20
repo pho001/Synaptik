@@ -106,7 +106,7 @@ A named cut can replace one publication while retaining independent sibling publ
 - `ArtifactPaths.sameTarget(first,second)` compares filesystem target aliases for overwrite protection; I/O errors are not interpreted as inequality.
 - `Artifacts.hasHeader(path)` probes SYNMODEL magic. `Artifacts.load(path)` admits the document and `RunFiles.decode(artifact)` validates any continuation.
 - `StateSlice(name,descriptor,offset,values,stateVersion)` carries a bounded rank-one detached lane window with original declaration and optional live commit version; `from(snapshot,name,offset,count)` reads saved state without a runtime.
-- `RunTrace.context`, `accept(event)`, `snapshot`, and `PhaseStats` aggregate explicit trace events; see [trace interpretation](../../guides/trace.md).
+- `TraceStatistics.context`, `accept(event)`, `snapshot`, and `PhaseStats` aggregate explicit trace events; see [trace interpretation](../../guides/trace.md).
 
 ## Related topics
 

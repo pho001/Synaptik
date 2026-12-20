@@ -108,9 +108,9 @@ Studio additionally validates input/output filesystem identity through `Artifact
 
 ## Run orchestration and cross-thread access
 
-**Transfer only the session.** `TrainingRunner.create(session, source, null, options)` takes session ownership on success. The runner borrows the runtime and sources. `TrainingRunner.create(runtime, artifact, source, null, options, trace)` compiles its own session. Replace `null` with an independent validation source to enable evaluation.
+**Transfer only the session.** `TrainingRunner.create(session, source, null, options)` takes session ownership on success. The runner borrows the runtime and sources. `TrainingRunner.create(execution, artifact, source, null, options)` compiles its own session. Replace `null` with an independent validation source to enable evaluation.
 
-**Restore the matching sources.** `TrainingRunner.resume(runtime, checkpoint, source, null, trace)` restores a run without validation. If the checkpoint contains a validation cursor, pass its source in place of `null` so both cursors can be restored together.
+**Restore the matching sources.** `TrainingRunner.resume(execution, checkpoint, source, null)` restores a run without validation. If the checkpoint contains a validation cursor, pass its source in place of `null` so both cursors can be restored together.
 
 **Keep one numerical owner.** `run()` blocks its caller; it does not start a background task. Studio keeps the runtime, sources, runner and cleanup on one platform worker. Other scheduling designs still need to respect runtime ownership and session thread-access rules.
 

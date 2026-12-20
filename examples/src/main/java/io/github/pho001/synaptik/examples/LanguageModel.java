@@ -14,7 +14,6 @@ import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
-import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
@@ -145,7 +144,7 @@ public final class LanguageModel {
         var checkpoint = RunFiles.load(output.resolve(RUN));
         try (var source = source(windows, config, args.stopAfter());
              var runtime = Runtimes.open(RuntimeConfiguration.defaults());
-             var runner = TrainingRunner.resume(runtime, checkpoint, source, null, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), checkpoint, source, null)) {
             execute(runner, source, output);
         }
     }

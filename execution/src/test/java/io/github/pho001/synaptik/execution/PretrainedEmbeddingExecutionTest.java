@@ -12,7 +12,6 @@ import io.github.pho001.synaptik.data.embedding.GloveSource;
 import io.github.pho001.synaptik.data.embedding.MissingTokens;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
-import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
 import io.github.pho001.synaptik.execution.run.data.MemoryBatchSource;
@@ -199,7 +198,7 @@ class PretrainedEmbeddingExecutionTest {
         var checkpoint = RunFiles.load(path);
         assertArrayEquals(asDoubles(TABLE), numbers(checkpoint.model().state(), table), 0);
         try (var runtime = XlaBackend.open(); var source = batches();
-             var runner = TrainingRunner.resume(runtime, checkpoint, source, null, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), checkpoint, source, null)) {
             assertSnapshot(saved, runner.modelArtifact().state());
             runner.run();
             assertSnapshot(expected, runner.modelArtifact().state());

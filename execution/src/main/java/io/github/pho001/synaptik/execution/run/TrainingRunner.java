@@ -234,17 +234,16 @@ public final class TrainingRunner implements AutoCloseable {
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runner"}
-     * @param runtime caller-owned device runtime borrowed by this facade/session/runner; closing the child does not close it
+     * @param execution execution context borrowing the caller-owned runtime
      * @param model detached frozen inference/training program and complete matching named values
      * @param source borrowed training source whose signatures, epoch geometry and consumed cursor must match the run plan
      * @param validation independent borrowed evaluation source, or {@code null} for training alone
      * @param options immutable total-epoch plan and optional validation/plateau/accumulation controls
-     * @param trace run trace accumulator whose context coordinates capture/lowering with the borrowed runtime
      * @return an owned runner borrowing the supplied runtime and sources
      */
-    public static TrainingRunner create(DeviceRuntime runtime, ModelArtifact model, BatchSource source,
-                                        BatchSource validation, RunOptions options, RunTrace trace) {
-        return construct(runtime, model, source, validation, options, trace, null);
+    public static TrainingRunner create(Execution execution, ModelArtifact model, BatchSource source,
+                                        BatchSource validation, RunOptions options) {
+        return construct(execution, model, source, validation, options, null);
     }
 
     /**
@@ -252,26 +251,24 @@ public final class TrainingRunner implements AutoCloseable {
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runner"}
-     * @param runtime caller-owned device runtime borrowed by this facade/session/runner; closing the child does not close it
+     * @param execution execution context borrowing the caller-owned runtime
      * @param checkpoint complete detached run continuation document with frozen model, cursors, plan and observed histories
      * @param source borrowed training source whose signatures, epoch geometry and consumed cursor must match the run plan
      * @param validation independent borrowed evaluation source, or {@code null} for training alone
-     * @param trace run trace accumulator whose context coordinates capture/lowering with the borrowed runtime
      * @return a new owned runner restoring complete saved state, consumed cursors and observed histories
      */
-    public static TrainingRunner resume(DeviceRuntime runtime, RunCheckpoint checkpoint,
-                                        BatchSource source, BatchSource validation, RunTrace trace) {
+    public static TrainingRunner resume(Execution execution, RunCheckpoint checkpoint,
+                                        BatchSource source, BatchSource validation) {
         Objects.requireNonNull(checkpoint, "checkpoint");
-        return construct(runtime, checkpoint.model(), source, validation,
-                checkpoint.options(), trace, checkpoint);
+        return construct(execution, checkpoint.model(), source, validation,
+                checkpoint.options(), checkpoint);
     }
 
-    private static TrainingRunner construct(DeviceRuntime runtime, ModelArtifact model, BatchSource source,
-                                             BatchSource validation, RunOptions options, RunTrace trace,
+    private static TrainingRunner construct(Execution execution, ModelArtifact model, BatchSource source,
+                                             BatchSource validation, RunOptions options,
                                              RunCheckpoint checkpoint) {
-        Objects.requireNonNull(runtime, "runtime");
+        Objects.requireNonNull(execution, "execution");
         Objects.requireNonNull(model, "model");
-        Objects.requireNonNull(trace, "trace");
         var start = prepare(source, validation, options, checkpoint);
         model.program().training().ifPresent(step -> validateControls(options,
                 model.program().evaluation().map(value -> value.metrics()).orElseGet(List::of),
@@ -282,7 +279,7 @@ public final class TrainingRunner implements AutoCloseable {
         for (var signature : start.validationSignatures()) {
             Execution.validateInputs(model.program(), Execution.Phase.EVALUATION, signature);
         }
-        TrainingSession session = Execution.on(runtime, trace.context()).load(model).compileTraining();
+        TrainingSession session = execution.load(model).compileTraining();
         try {
             return attach(session, source, validation, options, checkpoint, start);
         } catch (RuntimeException | Error failure) {

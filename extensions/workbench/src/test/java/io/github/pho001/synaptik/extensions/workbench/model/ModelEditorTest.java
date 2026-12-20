@@ -19,7 +19,6 @@ import io.github.pho001.synaptik.execution.run.RunMetrics;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.execution.run.RunStage;
-import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.ValidationMonitor;
@@ -988,7 +987,7 @@ class ModelEditorTest {
         var options = RunOptions.epochs(1).monitor(ValidationMonitor.minimize("loss"));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
              var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
-             var runner = TrainingRunner.create(runtime, initial, train, valid, options, new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), initial, train, valid, options)) {
             runner.run();
             trained = runner.checkpoint();
             assertEquals(1, trained.progress().completedBatches());
@@ -4167,7 +4166,7 @@ class ModelEditorTest {
 
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
             try (var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
-                 var runner = TrainingRunner.create(runtime, prepared, train, valid, options, new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), prepared, train, valid, options)) {
                 runner.configuration(Map.of("training.data", "@/batches.synbatches"), best);
                 RunFiles.save(best, runner.checkpoint());
             }
@@ -4232,14 +4231,14 @@ class ModelEditorTest {
             });
             assertFalse(Files.isSameFile(best, alias));
             try (var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
-                 var runner = TrainingRunner.resume(runtime, unmarked, train, valid, new RunTrace())) {
+                 var runner = TrainingRunner.resume(Execution.on(runtime), unmarked, train, valid)) {
                 runner.run();
             }
             var winner = Artifacts.versionToken(best);
             assertTrue(RunFiles.load(best).publishedBest());
             for (var copyToResume : List.of(contender, RunFiles.load(alias), RunFiles.load(physicalCopy))) {
                 try (var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
-                     var runner = TrainingRunner.resume(runtime, copyToResume, train, valid, new RunTrace())) {
+                     var runner = TrainingRunner.resume(Execution.on(runtime), copyToResume, train, valid)) {
                     var conflict = assertThrows(IOException.class, runner::run);
                     assertTrue(conflict.getMessage().contains("changed on disk"), conflict::getMessage);
                 }
@@ -4277,8 +4276,8 @@ class ModelEditorTest {
         var monitor = ValidationMonitor.minimize("loss").saveBest(best);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
-             var runner = TrainingRunner.create(runtime, prepared, train, valid,
-                     RunOptions.epochs(1).monitor(monitor), new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), prepared, train, valid,
+                     RunOptions.epochs(1).monitor(monitor))) {
             runner.configuration(Map.of("training.data", "@/batches.synbatches"), best).run();
             RunFiles.save(original, runner.checkpoint());
         }
@@ -4320,7 +4319,7 @@ class ModelEditorTest {
         assertEquals(newBestVersion, resumed.bestDestinationVersion().orElseThrow());
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
-             var runner = TrainingRunner.resume(runtime, resumed.withOptions(RunOptions.epochs(2).monitor(monitor)), train, valid, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), resumed.withOptions(RunOptions.epochs(2).monitor(monitor)), train, valid)) {
             runner.run();
         }
         assertEquals(1, RunFiles.load(best).metrics().monitor().orElseThrow().bestEpoch().orElseThrow());

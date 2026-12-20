@@ -15,7 +15,6 @@ import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunPhase;
-import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.ValidationMonitor;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
@@ -41,6 +40,7 @@ import io.github.pho001.synaptik.tensor.operation.LossReduction;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
+import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.training.optimizer.Adam;
 import io.github.pho001.synaptik.training.optimizer.AdamW;
 import io.github.pho001.synaptik.training.optimizer.Optimizer;
@@ -211,11 +211,10 @@ final class WorkflowLearning {
         var config = new LinkedHashMap<>(compiler.provenance());
         if (objective != null) config.put(OBJECTIVE, objective);
         config.put(BATCH, Integer.toString(batchSize));
-        var trace = new RunTrace();
         long epochs = options.epochs();
-        try (var selected = compiler.open(trace.context())) {
-            var runtime = selected == null ? context.execution().runtime() : selected;
-            try (var runner = TrainingRunner.create(runtime, program, train, valid, options, trace)) {
+        try (var selected = compiler.open(TraceContext.disabled())) {
+            var execution = selected == null ? context.execution() : Execution.on(selected);
+            try (var runner = TrainingRunner.create(execution, program, train, valid, options)) {
                 runner.configuration(config);
                 context.progress().accept("Training · " + epochs + " epochs…");
                 context.observer().trainingStarted(block, liveLoss(runner, valid != null, config, 0, epochs));
@@ -223,8 +222,8 @@ final class WorkflowLearning {
                 runner.run();
                 long elapsed = System.nanoTime() - started;
                 var saved = runner.checkpoint();
-                return trainingResult(saved, null, elapsed, compiler.runtimeLabel(runtime),
-                        compiler.reports(runtime), runner.snapshot().phase() == RunPhase.STOPPED, encoding);
+                return trainingResult(saved, null, elapsed, compiler.runtimeLabel(execution.runtime()),
+                        compiler.reports(execution.runtime()), runner.snapshot().phase() == RunPhase.STOPPED, encoding);
             }
         }
     }
@@ -288,10 +287,9 @@ final class WorkflowLearning {
             var configuration = new LinkedHashMap<>(compiler.provenance());
             configuration.remove("policy.best-checkpoint");
             var checkpoint = saved.withOptions(plan).withConfiguration(configuration);
-            var trace = new RunTrace();
-            try (var selected = compiler.open(trace.context())) {
-                var runtime = selected == null ? context.execution().runtime() : selected;
-                try (var runner = TrainingRunner.resume(runtime, checkpoint, train, valid, trace)) {
+            try (var selected = compiler.open(TraceContext.disabled())) {
+                var execution = selected == null ? context.execution() : Execution.on(selected);
+                try (var runner = TrainingRunner.resume(execution, checkpoint, train, valid)) {
                     context.progress().accept("Resuming training through epoch " + target + "…");
                     context.observer().trainingStarted(block, liveLoss(runner, valid != null, saved.configuration(), before, target));
                     long started = System.nanoTime();
@@ -302,7 +300,7 @@ final class WorkflowLearning {
                     if (!stopped && completedEpochs(continued) <= before)
                         throw new IllegalArgumentException("The saved stopping policy ended the run before another epoch.");
                     return trainingResult(continued, saved, elapsed,
-                            compiler.runtimeLabel(runtime), compiler.reports(runtime), stopped, null);
+                            compiler.runtimeLabel(execution.runtime()), compiler.reports(execution.runtime()), stopped, null);
                 }
             }
         }

@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.execution.run;
 
+import io.github.pho001.synaptik.trace.TraceStatistics;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
@@ -47,10 +48,10 @@ class SchedulerRunnerTest {
         Path data = file("one", List.of(batch(DataType.FLOAT64, 1, 0)));
         var schedule = LearningRateSchedule.warmupCosine(2, 6).minRatio(.2);
         var rates = new ArrayList<Double>();
-        var trace = new RunTrace();
+        var trace = new TraceStatistics();
         try (var runtime = XlaBackend.open(trace.context()); var source = new HookSource(BatchFiles.open(data));
-             var runner = TrainingRunner.create(runtime, initial(runtime, DataType.FLOAT64, schedule, false), source, null,
-                     RunOptions.epochs(8), trace)) {
+             var runner = TrainingRunner.create(Execution.on(runtime, trace.context()), initial(runtime, DataType.FLOAT64, schedule, false), source, null,
+                     RunOptions.epochs(8))) {
             source.onPeek = () -> rates.add(runner.snapshot().metrics().learningRate().orElseThrow().rate());
             long compilations = stats(trace, TracePhase.COMPILE).count();
             long uploads = stats(trace, TracePhase.HOST_TO_DEVICE).bytes();
@@ -81,9 +82,9 @@ class SchedulerRunnerTest {
             Path data = file(type.name(), List.of(batch(type, 1, 0), batch(type, overflow, 0), batch(type, 1, 0)));
             var observed = new ArrayList<LearningRateState>();
             try (var runtime = XlaBackend.open(); var source = new HookSource(BatchFiles.open(data));
-                 var runner = TrainingRunner.create(runtime,
+                 var runner = TrainingRunner.create(Execution.on(runtime),
                          initial(runtime, type, LearningRateSchedule.warmupCosine(2, 6).minRatio(.2), true), source, null,
-                         RunOptions.epochs(1), new RunTrace())) {
+                         RunOptions.epochs(1))) {
                 source.onPeek = () -> observed.add(runner.snapshot().metrics().learningRate().orElseThrow());
                 runner.run();
                 assertEquals(List.of(0L, 1L, 1L), observed.stream().map(LearningRateState::updates).toList(), type.toString());
@@ -106,10 +107,10 @@ class SchedulerRunnerTest {
         var options = RunOptions.epochs(20)
                 .monitor(ValidationMonitor.maximize("score").patience(3).saveBest(bestPath))
                 .reduceOnPlateau(ReduceLROnPlateau.maximize("score").patience(1).factor(.5).minRate(.015625));
-        var trace = new RunTrace();
+        var trace = new TraceStatistics();
         try (var runtime = XlaBackend.open(trace.context()); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.create(runtime, initial(runtime, DataType.FLOAT64, LearningRateSchedule.constant(), false),
-                     train, val, options, trace)) {
+             var runner = TrainingRunner.create(Execution.on(runtime, trace.context()), initial(runtime, DataType.FLOAT64, LearningRateSchedule.constant(), false),
+                     train, val, options)) {
             long before = stats(trace, TracePhase.HOST_TO_DEVICE).bytes();
             long compiled = stats(trace, TracePhase.COMPILE).count();
             runner.run();
@@ -136,8 +137,8 @@ class SchedulerRunnerTest {
         for (int stopAt : new int[]{1, 2}) {
             Path saved = directory.resolve("partial-" + stopAt + ".synmodel");
             try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = new HookSource(BatchFiles.open(data.validation()));
-                 var runner = TrainingRunner.create(runtime, initial(runtime, DataType.FLOAT64, LearningRateSchedule.constant(), false),
-                         train, val, options, new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime, DataType.FLOAT64, LearningRateSchedule.constant(), false),
+                         train, val, options)) {
                 val.onAdvance = () -> { var cursor = val.snapshot(); if (cursor.epoch() == 2 && cursor.position() == stopAt) runner.requestStop(); };
                 runner.run();
                 var partial = runner.checkpoint();
@@ -147,7 +148,7 @@ class SchedulerRunnerTest {
                 RunFiles.save(saved, partial);
             }
             try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-                 var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), train, val, new RunTrace())) {
+                 var runner = TrainingRunner.resume(Execution.on(runtime), RunFiles.load(saved), train, val)) {
                 runner.run();
                 assertEquals(RunPhase.EARLY_STOPPED, runner.snapshot().phase());
                 var last = runner.checkpoint();
@@ -169,8 +170,8 @@ class SchedulerRunnerTest {
         Path pendingPath = directory.resolve("pending-controller.synmodel");
         Path previous = directory.resolve("prior-best-directory");
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = new HookSource(BatchFiles.open(data.validation()));
-             var runner = TrainingRunner.create(runtime, initial(runtime, DataType.FLOAT64, LearningRateSchedule.constant(), false),
-                     train, val, options, new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime, DataType.FLOAT64, LearningRateSchedule.constant(), false),
+                     train, val, options)) {
             val.onAdvance = () -> {
                 var cursor = val.snapshot();
                 if (cursor.epoch() == 1 && cursor.position() == 2) {
@@ -197,7 +198,7 @@ class SchedulerRunnerTest {
             RunFiles.save(pendingPath, runner.checkpoint());
         }
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, RunFiles.load(pendingPath), train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), RunFiles.load(pendingPath), train, val)) {
             runner.run();
             var last = runner.checkpoint();
             assertEquals(RunPhase.COMPLETED, runner.snapshot().phase());
@@ -219,8 +220,8 @@ class SchedulerRunnerTest {
         });
         RunCheckpoint pending;
         try (var runtime = XlaBackend.open(context); var source = BatchFiles.open(data);
-             var runner = TrainingRunner.create(runtime, initial(runtime, DataType.FLOAT64,
-                     LearningRateSchedule.warmupCosine(2, 6), false), source, null, RunOptions.epochs(2), new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime, DataType.FLOAT64,
+                     LearningRateSchedule.warmupCosine(2, 6), false), source, null, RunOptions.epochs(2))) {
             armed.set(true);
             assertSame(fault, assertThrows(AssertionError.class, runner::run));
             armed.set(false);
@@ -231,7 +232,7 @@ class SchedulerRunnerTest {
             assertEquals(1.75, weight(pending.model().state(), DataType.FLOAT64));
         }
         try (var runtime = XlaBackend.open(); var source = BatchFiles.open(data);
-             var runner = TrainingRunner.resume(runtime, pending, source, null, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), pending, source, null)) {
             runner.run();
             assertEquals(2, runner.snapshot().metrics().learningRate().orElseThrow().updates());
             assertEquals(1.3125, weight(runner.modelArtifact().state(), DataType.FLOAT64));
@@ -295,7 +296,7 @@ class SchedulerRunnerTest {
             default -> throw new AssertionError(type);
         };
     }
-    private static RunTrace.PhaseStats stats(RunTrace trace, TracePhase phase) {
+    private static TraceStatistics.PhaseStats stats(TraceStatistics trace, TracePhase phase) {
         return trace.snapshot().stream().filter(s -> s.phase() == phase).findFirst().orElseThrow();
     }
     private static void assertState(StateSnapshot expected, StateSnapshot actual) {

@@ -6,7 +6,6 @@ import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.StateSlice;
 import io.github.pho001.synaptik.execution.run.*;
-import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.RunSnapshot;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
@@ -18,6 +17,7 @@ import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.trace.TraceStatistics;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
@@ -40,7 +40,7 @@ final class Workflow implements RunSession {
     private volatile String status = "Initializing";
     private volatile List<String> details = List.of();
     private volatile RunSnapshot finalSnapshot;
-    private volatile RunTrace trace;
+    private volatile TraceStatistics trace;
     private final boolean confirmBeforeStart;
     private boolean confirmed;
     private volatile boolean ready;
@@ -70,7 +70,7 @@ final class Workflow implements RunSession {
     @Override public int exitCode() { return exitCode; }
     @Override public String status() { return status; }
     @Override public List<String> details() { return details; }
-    @Override public List<RunTrace.PhaseStats> trace() { RunTrace current = trace; return current == null ? List.of() : current.snapshot(); }
+    @Override public List<TraceStatistics.PhaseStats> trace() { TraceStatistics current = trace; return current == null ? List.of() : current.snapshot(); }
     @Override public boolean ready() { return ready; }
     @Override public ArtifactInspection inspection() { return inspection; }
     @Override public PredictionProgress prediction() { return prediction; }
@@ -160,7 +160,7 @@ final class Workflow implements RunSession {
         }
     }
     private void train() throws IOException {
-        trace = new RunTrace();
+        trace = new TraceStatistics();
         try (var prepared = RunPreparation.open(options)) {
             options = prepared.options();
             details = targetDetails(prepared.summary());
@@ -187,9 +187,9 @@ final class Workflow implements RunSession {
             status = "Compiling";
             try (var runtime = openRuntime(prepared);
                  var training = prepared.saved() != null
-                         ? TrainingRunner.resume(runtime, prepared.saved(), prepared.source(), prepared.validation(), trace)
-                         : TrainingRunner.create(runtime, prepared.model(), prepared.source(), prepared.validation(),
-                                 prepared.runOptions(), trace)) {
+                         ? TrainingRunner.resume(Execution.on(runtime, trace.context()), prepared.saved(), prepared.source(), prepared.validation())
+                         : TrainingRunner.create(Execution.on(runtime, trace.context()), prepared.model(), prepared.source(), prepared.validation(),
+                                 prepared.runOptions())) {
                 var configuration = new java.util.TreeMap<>(prepared.configuration());
                 configuration.keySet().removeIf(key -> key.startsWith("optimization."));
                 if (optimizationProfile.containsKey("execution.transition.status")) configuration.keySet().removeIf(key -> key.startsWith("execution.transition."));
@@ -251,7 +251,7 @@ final class Workflow implements RunSession {
 
     private void predict() throws IOException {
         checkStopped();
-        trace = new RunTrace();
+        trace = new TraceStatistics();
         details = targetDetails(List.of());
         var opened = ArtifactInspection.open(options.model());
         Path artifact = opened.options().modelOrRun();

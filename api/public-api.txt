@@ -346,13 +346,6 @@ APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunSnapshot#option
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunSnapshot#phase:io.github.pho001.synaptik.execution.run.RunPhase position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunSnapshot#position:long position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunSnapshot#progress:io.github.pho001.synaptik.execution.run.RunProgress position=6
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#bytes:long position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#cacheHits:long position=6
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#count:long position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#elapsedNanos:long position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#failures:long position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#phase:io.github.pho001.synaptik.trace.TracePhase position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#rejections:long position=5
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.TrainingBatch#examples:long position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.TrainingBatch#inputs:java.util.List<io.github.pho001.synaptik.execution.HostValue> position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.ValidationMonitor#bestCheckpoint:java.util.Optional<java.nio.file.Path> position=4
@@ -1358,6 +1351,13 @@ APPLICATION COMPONENT io.github.pho001.synaptik.trace.TracePayload.Graph#outputC
 APPLICATION COMPONENT io.github.pho001.synaptik.trace.TracePayload.Transfer#bufferId:long position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.trace.TracePayload.Transfer#byteCount:long position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.trace.TracePayload.Transfer#runtimeId:long position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#bytes:long position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#cacheHits:long position=6
+APPLICATION COMPONENT io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#count:long position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#elapsedNanos:long position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#failures:long position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#phase:io.github.pho001.synaptik.trace.TracePhase position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#rejections:long position=5
 APPLICATION COMPONENT io.github.pho001.synaptik.training.AccumulationState#optimizerUpdates:long position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.training.AccumulationState#pendingBatches:long position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.training.LossScaling#backoffFactor:float position=3
@@ -1534,8 +1534,6 @@ APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunOptions#<init>(long,
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunProgress#<init>(long,long,long,java.util.OptionalDouble,double,long):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunSnapshot#<init>(io.github.pho001.synaptik.execution.run.RunPhase,io.github.pho001.synaptik.execution.run.RunOptions,long,long,long,long,io.github.pho001.synaptik.execution.run.RunProgress,java.util.Optional<java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunSnapshot#<init>(io.github.pho001.synaptik.execution.run.RunPhase,io.github.pho001.synaptik.execution.run.RunOptions,long,long,long,long,io.github.pho001.synaptik.execution.run.RunProgress,java.util.Optional<java.lang.String>,io.github.pho001.synaptik.execution.run.RunMetrics):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunTrace#<init>():void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#<init>(io.github.pho001.synaptik.trace.TracePhase,long,long,long,long,long,long):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.TrainingBatch#<init>(java.util.List<io.github.pho001.synaptik.execution.HostValue>,long):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.ValidationMonitor#<init>(java.lang.String,io.github.pho001.synaptik.execution.run.MetricDirection,double,java.util.OptionalLong,java.util.Optional<java.nio.file.Path>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.ValidationProgress#<init>(long,long,long,long,long,io.github.pho001.synaptik.execution.run.MetricProgress):void public
@@ -1944,6 +1942,8 @@ APPLICATION CTOR io.github.pho001.synaptik.trace.TracePayload.Compilation#<init>
 APPLICATION CTOR io.github.pho001.synaptik.trace.TracePayload.Execution#<init>(long,long,int,int):void public
 APPLICATION CTOR io.github.pho001.synaptik.trace.TracePayload.Graph#<init>(int,int,int):void public
 APPLICATION CTOR io.github.pho001.synaptik.trace.TracePayload.Transfer#<init>(long,long,long):void public
+APPLICATION CTOR io.github.pho001.synaptik.trace.TraceStatistics#<init>():void public
+APPLICATION CTOR io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#<init>(io.github.pho001.synaptik.trace.TracePhase,long,long,long,long,long,long):void public
 APPLICATION CTOR io.github.pho001.synaptik.training.AccumulationState#<init>(long,long):void public
 APPLICATION CTOR io.github.pho001.synaptik.training.LossScaling#<init>(float,int,float,float,float,float):void public
 APPLICATION CTOR io.github.pho001.synaptik.training.TrainingRequest#<init>(io.github.pho001.synaptik.tensor.Tensor,java.util.List<io.github.pho001.synaptik.tensor.Tensor>,io.github.pho001.synaptik.state.StateSchema,java.util.Map<java.lang.String,io.github.pho001.synaptik.tensor.Tensor>,java.util.List<java.lang.String>):void public
@@ -3866,19 +3866,6 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunSnapshot#progress(
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunSnapshot#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunStage#valueOf(java.lang.String):io.github.pho001.synaptik.execution.run.RunStage public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunStage#values():io.github.pho001.synaptik.execution.run.RunStage[] public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunTrace#accept(io.github.pho001.synaptik.trace.TraceEvent):void public synchronized
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunTrace#context():io.github.pho001.synaptik.trace.TraceContext public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunTrace#snapshot():java.util.List<io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats> public synchronized
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#bytes():long public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#cacheHits():long public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#count():long public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#elapsedNanos():long public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#failures():long public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#phase():io.github.pho001.synaptik.trace.TracePhase public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#rejections():long public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunValidation#validateMetrics(java.util.List<java.lang.String>,java.util.List<java.lang.String>,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunMetrics):void public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunValidation#validateProgress(io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,long,long):void public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingBatch#equals(java.lang.Object):boolean final public
@@ -3891,9 +3878,9 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#checkp
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#close():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#configuration(java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.execution.run.TrainingRunner public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#configuration(java.util.Map<java.lang.String,java.lang.String>,java.nio.file.Path):io.github.pho001.synaptik.execution.run.TrainingRunner public throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#create(io.github.pho001.synaptik.execution.Execution,io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.TrainingRunner public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#create(io.github.pho001.synaptik.execution.TrainingBuilder,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.TrainingRunner public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#create(io.github.pho001.synaptik.execution.TrainingSession,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.TrainingRunner public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#create(io.github.pho001.synaptik.runtime.DeviceRuntime,io.github.pho001.synaptik.artifact.ModelArtifact,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.RunTrace):io.github.pho001.synaptik.execution.run.TrainingRunner public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#inferenceArtifact():io.github.pho001.synaptik.artifact.ModelArtifact public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#modelArtifact():io.github.pho001.synaptik.artifact.ModelArtifact public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#readState(java.lang.String,long,int):java.util.concurrent.CompletableFuture<io.github.pho001.synaptik.execution.StateSlice> public
@@ -3901,7 +3888,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#reques
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#requestStop():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#requestStopAfterEpoch():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#resume():void public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#resume(io.github.pho001.synaptik.runtime.DeviceRuntime,io.github.pho001.synaptik.execution.run.RunCheckpoint,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunTrace):io.github.pho001.synaptik.execution.run.TrainingRunner public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#resume(io.github.pho001.synaptik.execution.Execution,io.github.pho001.synaptik.execution.run.RunCheckpoint,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource):io.github.pho001.synaptik.execution.run.TrainingRunner public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#retryBestSave():void public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#run():void public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingRunner#saveInference(java.nio.file.Path):java.util.concurrent.CompletableFuture<java.nio.file.Path> public
@@ -8264,6 +8251,19 @@ APPLICATION METHOD io.github.pho001.synaptik.trace.TraceSpan#failure(java.lang.T
 APPLICATION METHOD io.github.pho001.synaptik.trace.TraceSpan#id():long public
 APPLICATION METHOD io.github.pho001.synaptik.trace.TraceSpan#rejected(io.github.pho001.synaptik.trace.TracePayload,java.lang.Throwable):void public
 APPLICATION METHOD io.github.pho001.synaptik.trace.TraceSpan#success(io.github.pho001.synaptik.trace.TracePayload):void public
+APPLICATION METHOD io.github.pho001.synaptik.trace.TraceStatistics#accept(io.github.pho001.synaptik.trace.TraceEvent):void public synchronized
+APPLICATION METHOD io.github.pho001.synaptik.trace.TraceStatistics#context():io.github.pho001.synaptik.trace.TraceContext public
+APPLICATION METHOD io.github.pho001.synaptik.trace.TraceStatistics#snapshot():java.util.List<io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats> public synchronized
+APPLICATION METHOD io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#bytes():long public
+APPLICATION METHOD io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#cacheHits():long public
+APPLICATION METHOD io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#count():long public
+APPLICATION METHOD io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#elapsedNanos():long public
+APPLICATION METHOD io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#failures():long public
+APPLICATION METHOD io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#phase():io.github.pho001.synaptik.trace.TracePhase public
+APPLICATION METHOD io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#rejections():long public
+APPLICATION METHOD io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.training.AccumulationState#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.training.AccumulationState#from(io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.training.optimizer.Optimizer):io.github.pho001.synaptik.training.AccumulationState public static
 APPLICATION METHOD io.github.pho001.synaptik.training.AccumulationState#gradientState(java.lang.String):java.lang.String public static
@@ -8573,8 +8573,6 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunPhase final public e
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunProgress final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunSnapshot final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunStage final public enum extends java.lang.Enum<io.github.pho001.synaptik.execution.run.RunStage>
-APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunTrace final public class extends java.lang.Object implements io.github.pho001.synaptik.trace.TraceSink
-APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunTrace.PhaseStats final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunValidation final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.TrainingBatch final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.TrainingRunner final public class extends java.lang.Object implements java.lang.AutoCloseable
@@ -9292,6 +9290,8 @@ APPLICATION TYPE io.github.pho001.synaptik.trace.TracePayload.Transfer final pub
 APPLICATION TYPE io.github.pho001.synaptik.trace.TracePhase final public enum extends java.lang.Enum<io.github.pho001.synaptik.trace.TracePhase>
 APPLICATION TYPE io.github.pho001.synaptik.trace.TraceSink abstract public interface
 APPLICATION TYPE io.github.pho001.synaptik.trace.TraceSpan final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.trace.TraceStatistics final public class extends java.lang.Object implements io.github.pho001.synaptik.trace.TraceSink
+APPLICATION TYPE io.github.pho001.synaptik.trace.TraceStatistics.PhaseStats final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.training.AccumulationState final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.training.GradientMode final public enum extends java.lang.Enum<io.github.pho001.synaptik.training.GradientMode>
 APPLICATION TYPE io.github.pho001.synaptik.training.LossScaling final public record extends java.lang.Record

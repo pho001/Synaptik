@@ -3,12 +3,12 @@ package io.github.pho001.synaptik.extensions.studio;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
-import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.ValidationMonitor;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
@@ -212,7 +212,7 @@ class InspectorActionsTest {
         var options = RunOptions.epochs(1).monitor(ValidationMonitor.minimize("loss").saveBest(best));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var train = BatchFiles.open(data); var valid = BatchFiles.open(data);
-             var runner = TrainingRunner.create(runtime, ExperimentFixture.model(), train, valid, options, new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), ExperimentFixture.model(), train, valid, options)) {
             RunFiles.save(source, runner.checkpoint());
         }
         var original = ArtifactInspection.open(source);

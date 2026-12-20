@@ -2,7 +2,7 @@ package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.execution.StateSlice;
 import io.github.pho001.synaptik.execution.run.RunSnapshot;
-import io.github.pho001.synaptik.execution.run.RunTrace;
+import io.github.pho001.synaptik.trace.TraceStatistics;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -21,7 +21,7 @@ interface RunSession {
     int exitCode();
     String status();
     List<String> details();
-    List<RunTrace.PhaseStats> trace();
+    List<TraceStatistics.PhaseStats> trace();
     boolean ready();
     default CliOptions admittedOptions() { return null; }
     ArtifactInspection inspection();

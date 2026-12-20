@@ -14,7 +14,6 @@ import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunPhase;
 import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.execution.run.RunStage;
-import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.nn.initialization.InitializationRecipe;
@@ -80,7 +79,7 @@ class AuthoredHeadRevisionRunTest {
             // B1: take raw reference values directly from the runner before either export.
             RunCheckpoint first;
             try (var source = new FixedBatches(originalBatches);
-                 var runner = TrainingRunner.create(runtime, initial, source, null, OPTIONS, new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), initial, source, null, OPTIONS)) {
                 source.afterAdvance = runner::requestStop;
                 runner.run();
                 assertEquals(RunPhase.STOPPED, runner.snapshot().phase());
@@ -156,7 +155,7 @@ class AuthoredHeadRevisionRunTest {
 
             RunCheckpoint uninterrupted;
             try (var source = new FixedBatches(originalBatches);
-                 var runner = TrainingRunner.create(runtime, initial, source, null, OPTIONS, new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), initial, source, null, OPTIONS)) {
                 runner.run();
                 assertEquals(RunPhase.COMPLETED, runner.snapshot().phase());
                 uninterrupted = runner.checkpoint();
@@ -245,7 +244,7 @@ class AuthoredHeadRevisionRunTest {
                     AuthoredHeadRevisionRunTest::squaredError, SGD);
             var independentTraining = prepare(independentModel, false).state();
             try (var source = new FixedBatches(batches(3));
-                 var runner = TrainingRunner.create(runtime, fresh, source, null, OPTIONS, new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), fresh, source, null, OPTIONS)) {
                 var start = runner.checkpoint();
                 assertEquals(0, start.source().epoch());
                 assertEquals(0, start.source().position());
@@ -330,7 +329,7 @@ class AuthoredHeadRevisionRunTest {
                                         RunCheckpoint uninterrupted) throws Exception {
         var checkpoint = RunFiles.load(path);
         try (var source = new FixedBatches(batches);
-             var runner = TrainingRunner.resume(runtime, checkpoint, source, null, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), checkpoint, source, null)) {
             assertEquals(checkpoint.source(), source.snapshot());
             assertSame(batches.get(1), source.peek(), "resume must start at the next unacknowledged batch");
             runner.run();

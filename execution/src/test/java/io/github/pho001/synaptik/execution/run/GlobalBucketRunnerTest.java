@@ -49,7 +49,7 @@ class GlobalBucketRunnerTest {
                 .reduceOnPlateau(ReduceLROnPlateau.minimize("loss").minDelta(1e6).patience(1).factor(.5).minRate(.0025));
         try (var runtime = XlaBackend.open(); var train = source(19, 0); var validation = source(29, 0)) {
             initial = initial(runtime, captures);
-            try (var runner = TrainingRunner.create(runtime, initial, train, validation, options, new RunTrace())) {
+            try (var runner = TrainingRunner.create(Execution.on(runtime), initial, train, validation, options)) {
                 runner.run(); expected = runner.checkpoint();
                 assertEquals(15, expected.progress().completedBatches());
                 assertEquals(36, expected.progress().completedExamples());
@@ -63,7 +63,7 @@ class GlobalBucketRunnerTest {
         Path modelPath = directory.resolve("global.synmodel");
         var trainPrefix = new ArrayList<String>(); var validationPrefix = new ArrayList<String>();
         try (var runtime = XlaBackend.open(); var train = source(19, 2); var validation = source(29, 1);
-             var runner = TrainingRunner.create(runtime, initial, train, validation, options, new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), initial, train, validation, options)) {
             train.onAdvance = () -> {
                 var cursor = train.snapshot();
                 if (cursor.epoch() == 1 && cursor.position() == 2) runner.requestStop();
@@ -92,7 +92,7 @@ class GlobalBucketRunnerTest {
             restored = RunFiles.load(path);
         }
         try (var runtime = XlaBackend.open(); var train = source(-999, 0); var validation = source(-777, 3);
-             var runner = TrainingRunner.resume(runtime, restored, train, validation, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), restored, train, validation)) {
             runner.run(); var actual = runner.checkpoint();
             assertState(expected.model().state(), actual.model().state());
             assertEquals(expected.source(), actual.source());
@@ -163,7 +163,7 @@ class GlobalBucketRunnerTest {
             RunCheckpoint expected;
             var order = new ArrayList<String>();
             try (var train = new Recording(fixed.open()); var valid = new Recording(buckets.open());
-                 var runner = TrainingRunner.create(runtime, initial, train, valid, options, new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), initial, train, valid, options)) {
                 runner.run();
                 expected = runner.checkpoint();
                 order.addAll(train.consumed);
@@ -172,7 +172,7 @@ class GlobalBucketRunnerTest {
             var training = new ArrayList<String>();
             var validation = new ArrayList<String>();
             try (var train = new Recording(fixed.open()); var valid = new Recording(buckets.open());
-                 var runner = TrainingRunner.create(runtime, initial, train, valid, options, new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), initial, train, valid, options)) {
                 var active = duringValidation ? valid : train;
                 active.onAdvance = runner::requestStop;
                 runner.run();
@@ -184,7 +184,7 @@ class GlobalBucketRunnerTest {
             var saved = RunFiles.load(file);
             assertEquals(duringValidation ? RunStage.VALIDATION : RunStage.TRAINING, saved.metrics().stage());
             try (var train = new Recording(fixed.open()); var valid = new Recording(buckets.open());
-                 var runner = TrainingRunner.resume(runtime, saved, train, valid, new RunTrace())) {
+                 var runner = TrainingRunner.resume(Execution.on(runtime), saved, train, valid)) {
                 runner.run();
                 var actual = runner.checkpoint();
                 training.addAll(train.consumed);

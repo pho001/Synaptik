@@ -41,7 +41,7 @@ class MonitorRunnerTest {
         RunCheckpoint last;
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation())) {
             initial = initial(runtime);
-            try (var runner = TrainingRunner.create(runtime, initial, train, val, options, new RunTrace())) {
+            try (var runner = TrainingRunner.create(Execution.on(runtime), initial, train, val, options)) {
                 runner.run();
                 last = runner.checkpoint();
                 assertStopped(last, runner.snapshot(), 2, .84375);
@@ -58,7 +58,7 @@ class MonitorRunnerTest {
         assertEquals(options, best.options());
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train(), 999, true);
              var val = BatchFiles.open(data.validation(), -1, true);
-             var runner = TrainingRunner.resume(runtime, best, train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), best, train, val)) {
             runner.run();
             var resumed = runner.checkpoint();
             assertStopped(resumed, runner.snapshot(), 2, .84375);
@@ -68,7 +68,7 @@ class MonitorRunnerTest {
             assertEquals(last.metrics().monitor(), resumed.metrics().monitor());
         }
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, last, train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), last, train, val)) {
             runner.run();
             assertStopped(runner.checkpoint(), runner.snapshot(), 2, .84375);
             assertEquals(last.progress().completedBatches(), runner.snapshot().progress().completedBatches());
@@ -81,7 +81,7 @@ class MonitorRunnerTest {
         Path bestPath = directory.resolve("threshold-best.synmodel");
         var options = RunOptions.epochs(20).monitor(ValidationMonitor.minimize("score").minDelta(.8).patience(2).saveBest(bestPath));
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.create(runtime, initial(runtime), train, val, options, new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime), train, val, options)) {
             runner.run();
             assertStopped(runner.checkpoint(), runner.snapshot(), 4, .474609375);
             var best = RunFiles.load(bestPath);
@@ -99,7 +99,7 @@ class MonitorRunnerTest {
             Path saved = directory.resolve("pending-" + position + ".synmodel");
             try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train());
                  var val = new HookSource(BatchFiles.open(data.validation()));
-                 var runner = TrainingRunner.create(runtime, initial(runtime), train, val, options, new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime), train, val, options)) {
                 val.onAdvance = () -> {
                     var cursor = val.snapshot();
                     if (cursor.epoch() == 2 && cursor.position() == position) runner.requestStop();
@@ -113,7 +113,7 @@ class MonitorRunnerTest {
                 RunFiles.save(saved, pending);
             }
             try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-                 var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), train, val, new RunTrace())) {
+                 var runner = TrainingRunner.resume(Execution.on(runtime), RunFiles.load(saved), train, val)) {
                 runner.run();
                 assertStopped(runner.checkpoint(), runner.snapshot(), 2, .84375);
             }
@@ -129,7 +129,7 @@ class MonitorRunnerTest {
         var options = RunOptions.epochs(20).monitor(ValidationMonitor.maximize("score").patience(2).saveBest(bestPath));
         RunCheckpoint pending;
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.create(runtime, initial(runtime), train, val, options, new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime), train, val, options)) {
             assertThrows(IOException.class, runner::run);
             assertEquals(RunPhase.FAILED, runner.snapshot().phase());
             pending = runner.checkpoint();
@@ -145,7 +145,7 @@ class MonitorRunnerTest {
         assertFalse(Files.exists(bestPath));
 
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, RunFiles.load(latest), train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), RunFiles.load(latest), train, val)) {
             runner.run();
             assertStopped(runner.checkpoint(), runner.snapshot(), 2, .84375);
             var best = RunFiles.load(bestPath);
@@ -168,7 +168,7 @@ class MonitorRunnerTest {
         try (var runtime = XlaBackend.open()) {
             RunCheckpoint pending;
             try (var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-                 var runner = TrainingRunner.create(runtime, initial(runtime), train, val, plan, new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime), train, val, plan)) {
                 assertThrows(IOException.class, runner::run);
                 pending = runner.checkpoint();
             }
@@ -183,13 +183,13 @@ class MonitorRunnerTest {
             assertEquals(expected, copy.pendingBestSave().orElseThrow().expectedVersion().orElseThrow());
 
             try (var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-                 var runner = TrainingRunner.resume(runtime, opening, train, val, new RunTrace())) {
+                 var runner = TrainingRunner.resume(Execution.on(runtime), opening, train, val)) {
                 runner.retryBestSave();
             }
             var winner = Artifacts.versionToken(best);
             assertNotEquals(expected, winner);
             try (var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-                 var runner = TrainingRunner.resume(runtime, copy, train, val, new RunTrace())) {
+                 var runner = TrainingRunner.resume(Execution.on(runtime), copy, train, val)) {
                 var conflict = assertThrows(IOException.class, runner::retryBestSave);
                 assertTrue(conflict.getMessage().contains("changed on disk"), conflict::getMessage);
             }
@@ -203,7 +203,7 @@ class MonitorRunnerTest {
         Path bestPath = directory.resolve("best.synmodel");
         var firstPlan = RunOptions.epochs(1).monitor(ValidationMonitor.minimize("score").saveBest(bestPath));
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.create(runtime, initial(runtime), train, val, firstPlan, new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime), train, val, firstPlan)) {
             runner.run();
         }
 
@@ -212,7 +212,7 @@ class MonitorRunnerTest {
         var plan = RunOptions.epochs(3).monitor(firstPlan.monitor().orElseThrow());
         var first = RunFiles.load(bestPath).withOptions(plan);
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, first, train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), first, train, val)) {
             runner.run();
             // The second improvement must use the token issued for the first improvement.
             assertEquals(2, RunFiles.load(bestPath).metrics().monitor().orElseThrow().bestEpoch().orElseThrow());
@@ -224,7 +224,7 @@ class MonitorRunnerTest {
         // A later reader sees only the old inode. Files.isSameFile can no longer identify the opened best.
         var detached = RunFiles.decode(Artifacts.load(alias)).orElseThrow().withOptions(plan);
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, detached, train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), detached, train, val)) {
             var before = train.snapshot();
             var exportFailure = assertThrows(IllegalStateException.class, runner::checkpoint);
             assertTrue(exportFailure.getMessage().contains("exact document version"), exportFailure::getMessage);
@@ -234,7 +234,7 @@ class MonitorRunnerTest {
         }
         var second = RunFiles.load(alias, RunCheckpointLimits.defaults()).withOptions(plan);
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, second, train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), second, train, val)) {
             var failure = assertThrows(IOException.class, runner::run);
             assertTrue(failure.getMessage().contains("changed on disk"), failure::getMessage);
             var pending = runner.checkpoint();
@@ -256,7 +256,7 @@ class MonitorRunnerTest {
         var firstPlan = RunOptions.epochs(1).monitor(policy);
         String firstVersion;
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.create(runtime, initial(runtime), train, val, firstPlan, new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime), train, val, firstPlan)) {
             runner.configuration(Map.of("policy.best-checkpoint", "@/best.synmodel"), bestPath);
             runner.run();
             firstVersion = Artifacts.versionToken(bestPath);
@@ -272,7 +272,7 @@ class MonitorRunnerTest {
 
         var contender = RunFiles.load(bestPath).withOptions(extended);
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, contender, train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), contender, train, val)) {
             runner.configuration(Map.of("owner", "contender"));
             runner.run();
         }
@@ -281,7 +281,7 @@ class MonitorRunnerTest {
         assertEquals(1, RunFiles.load(bestPath).metrics().monitor().orElseThrow().bestEpoch().orElseThrow());
 
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, latest, train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), latest, train, val)) {
             var failure = assertThrows(IOException.class, runner::run);
             assertTrue(failure.getMessage().contains("changed on disk"), failure::getMessage);
             assertEquals(firstVersion, runner.checkpoint().pendingBestSave().orElseThrow().expectedVersion().orElseThrow());
@@ -296,7 +296,7 @@ class MonitorRunnerTest {
         Path copyPath = Files.createDirectories(directory.resolve("copy/deeper")).resolve("copy.synmodel");
         var firstPlan = RunOptions.epochs(1).monitor(ValidationMonitor.minimize("score").saveBest(bestPath));
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.create(runtime, initial(runtime), train, val, firstPlan, new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime), train, val, firstPlan)) {
             runner.configuration(Map.of("training.data", "@/../" + data.train().getFileName()), bestPath);
             runner.run();
         }
@@ -311,7 +311,7 @@ class MonitorRunnerTest {
 
         var plan = RunOptions.epochs(2).monitor(firstPlan.monitor().orElseThrow());
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, copy.withOptions(plan), train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), copy.withOptions(plan), train, val)) {
             runner.run();
             assertEquals(1, RunFiles.load(bestPath).metrics().monitor().orElseThrow().bestEpoch().orElseThrow());
         }
@@ -320,7 +320,7 @@ class MonitorRunnerTest {
         assertNotEquals(original, winner);
         RunCheckpoint pending;
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, RunFiles.load(copyPath).withOptions(plan), train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), RunFiles.load(copyPath).withOptions(plan), train, val)) {
             var failure = assertThrows(IOException.class, runner::run);
             assertTrue(failure.getMessage().contains("changed on disk"), failure::getMessage);
             pending = runner.checkpoint();
@@ -330,7 +330,7 @@ class MonitorRunnerTest {
         var retryPath = directory.resolve("retargeted-pending-best.synmodel");
         var redirected = pending.withOptions(plan.monitor(plan.monitor().orElseThrow().saveBest(retryPath)));
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, redirected, train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), redirected, train, val)) {
             runner.retryBestSave();
             var retried = RunFiles.load(retryPath);
             assertEquals(pending.source(), retried.source());
@@ -346,7 +346,7 @@ class MonitorRunnerTest {
         Path newBest = directory.resolve("new-best.synmodel");
         var firstPlan = RunOptions.epochs(1).monitor(ValidationMonitor.minimize("score").saveBest(oldBest));
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.create(runtime, initial(runtime), train, val, firstPlan, new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime), train, val, firstPlan)) {
             runner.configuration(Map.of("policy.best-checkpoint", "@/old-best.synmodel"), oldBest);
             runner.run();
         }
@@ -355,7 +355,7 @@ class MonitorRunnerTest {
         var nextPlan = RunOptions.epochs(2).monitor(firstPlan.monitor().orElseThrow().saveBest(newBest));
         var retained = RunFiles.load(oldBest).withOptions(nextPlan);
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, retained, train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), retained, train, val)) {
             runner.run();
         }
         var best = RunFiles.load(newBest);
@@ -370,7 +370,7 @@ class MonitorRunnerTest {
         Path bestPath = directory.resolve("best.synmodel"), latest = directory.resolve("stale-latest.synmodel");
         var firstPlan = RunOptions.epochs(1).monitor(ValidationMonitor.minimize("score").saveBest(bestPath));
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.create(runtime, initial(runtime), train, val, firstPlan, new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime), train, val, firstPlan)) {
             runner.run();
         }
 
@@ -382,7 +382,7 @@ class MonitorRunnerTest {
                 RunFiles.encode(checkpoint.withConfiguration(Map.of("owner", "newer editor"))));
         RunCheckpoint pending;
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, checkpoint.withOptions(plan), train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), checkpoint.withOptions(plan), train, val)) {
             runner.authorizeBestReplacement(stale);
             assertThrows(IOException.class, runner::run);
             pending = runner.checkpoint();
@@ -394,7 +394,7 @@ class MonitorRunnerTest {
         assertEquals(current, Artifacts.open(bestPath).version());
 
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, RunFiles.load(latest), train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), RunFiles.load(latest), train, val)) {
             assertThrows(IOException.class, runner::run);
             assertEquals(pending.progress(), runner.checkpoint().progress());
             assertEquals(pending.validationSource(), runner.checkpoint().validationSource());
@@ -403,8 +403,8 @@ class MonitorRunnerTest {
         assertEquals(current, opened.version());
 
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
-             var runner = TrainingRunner.resume(runtime, RunFiles.decode(opened.artifact()).orElseThrow().withOptions(plan),
-                     train, val, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), RunFiles.decode(opened.artifact()).orElseThrow().withOptions(plan),
+                     train, val)) {
             runner.authorizeBestReplacement(opened);
             runner.run(); // Both epochs improve, so the second save must use the first save's new token.
             var best = RunFiles.load(bestPath);
@@ -427,7 +427,7 @@ class MonitorRunnerTest {
             BatchFiles.save(valPath, List.of(batch(input, empty ? 0 : 1)));
             var policy = ValidationMonitor.minimize("score").patience(2).saveBest(bestPath);
             try (var runtime = XlaBackend.open(); var train = BatchFiles.open(trainPath); var val = BatchFiles.open(valPath);
-                 var runner = TrainingRunner.create(runtime, initial(runtime), train, val, RunOptions.epochs(3).monitor(policy), new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime), train, val, RunOptions.epochs(3).monitor(policy))) {
                 runner.run();
                 var state = runner.snapshot().metrics().monitor().orElseThrow();
                 assertEquals(empty ? RunPhase.COMPLETED : RunPhase.EARLY_STOPPED, runner.snapshot().phase());

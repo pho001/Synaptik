@@ -5,7 +5,7 @@ import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunPhase;
 import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.execution.run.RunSnapshot;
-import io.github.pho001.synaptik.execution.run.RunTrace;
+import io.github.pho001.synaptik.trace.TraceStatistics;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -41,7 +41,7 @@ final class FakeRunSession implements RunSession {
     @Override public int exitCode() { return code; }
     @Override public String status() { return done ? "Completed" : ready ? "Ready" : "Running"; }
     @Override public List<String> details() { return details; }
-    @Override public List<RunTrace.PhaseStats> trace() { return List.of(); }
+    @Override public List<TraceStatistics.PhaseStats> trace() { return List.of(); }
     @Override public boolean ready() { return ready; }
     @Override public ArtifactInspection inspection() { return inspection; }
     @Override public PredictionProgress prediction() { return prediction; }

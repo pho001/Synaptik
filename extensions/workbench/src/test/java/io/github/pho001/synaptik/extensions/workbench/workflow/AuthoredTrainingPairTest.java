@@ -2,13 +2,13 @@ package io.github.pho001.synaptik.extensions.workbench.workflow;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunPhase;
-import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
@@ -73,7 +73,7 @@ class AuthoredTrainingPairTest {
                 @Override public void close() {}
             }
             var stop = new StopAfterFirstBatch();
-            try (var runner = TrainingRunner.create(runtime, initial, stop, null, RunOptions.epochs(1), new RunTrace())) {
+            try (var runner = TrainingRunner.create(Execution.on(runtime), initial, stop, null, RunOptions.epochs(1))) {
                 stop.runner = runner;
                 runner.run();
                 assertEquals(RunPhase.STOPPED, runner.snapshot().phase());
@@ -87,7 +87,7 @@ class AuthoredTrainingPairTest {
                 assertEquals(2, opened.progress().completedExamples());
                 assertEquals(1, opened.metrics().training().observedBatches());
                 try (var restored = BatchFiles.open(dataPath);
-                     var resumed = TrainingRunner.resume(runtime, opened, restored, null, new RunTrace())) {
+                     var resumed = TrainingRunner.resume(Execution.on(runtime), opened, restored, null)) {
                     assertEquals(boundary.source(), restored.snapshot());
                     assertEquals(-1L, nextInput.data().mismatch(restored.peek().inputs().getFirst().data()));
                 }

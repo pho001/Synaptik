@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.execution.run;
 
+import io.github.pho001.synaptik.trace.TraceStatistics;
 import io.github.pho001.synaptik.xla.XlaBackend;
 
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
@@ -78,7 +79,7 @@ class ValidationRunnerTest {
                 assertEquals(List.of(3f, 10f), totals);
             }
             try (var train = BatchFiles.open(training); var valid = new HookSource(BatchFiles.open(validation));
-                 var runner = TrainingRunner.create(runtime, model, train, valid, RunOptions.epochs(1), new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), model, train, valid, RunOptions.epochs(1))) {
                 // At acknowledgement the published total still belongs to the previous batch.
                 var beforeBatch = new ArrayList<Double>();
                 valid.onAdvance = () -> beforeBatch.add(runner.snapshot().metrics().validation().orElseThrow()
@@ -127,7 +128,7 @@ class ValidationRunnerTest {
                 batch(new double[]{2, 3, 4, 999}, new double[]{1, 1, 1, 0}),
                 batch(new double[]{999, 999, 999, 999}, new double[]{0, 0, 0, 0})));
         var model = Model.builder().input(DataType.FLOAT64, 4, 1).precision(PrecisionPolicy.FLOAT64).linear(1, false).build();
-        var trace = new RunTrace();
+        var trace = new TraceStatistics();
         try (var runtime = XlaBackend.open(trace.context());
              var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
              var runner = TrainingRunner.create(Execution.on(runtime, trace.context()).training(model)
@@ -217,7 +218,7 @@ class ValidationRunnerTest {
         BatchFiles.save(data, List.of(batch(new double[]{1, 2}, new double[]{1, 1})));
         RunCheckpoint completed;
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
-             var runner = TrainingRunner.create(runtime, artifact(runtime), train, validation, RunOptions.epochs(2), new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), artifact(runtime), train, validation, RunOptions.epochs(2))) {
             runner.run(); completed = runner.checkpoint();
         }
         RunFiles.save(saved, completed);
@@ -225,7 +226,7 @@ class ValidationRunnerTest {
         var extended = new RunCheckpoint(loaded.model(), RunOptions.epochs(4), loaded.source(), loaded.progress(),
                 loaded.metrics(), loaded.validationSource(), loaded.configuration());
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
-             var runner = TrainingRunner.resume(runtime, extended, train, validation, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), extended, train, validation)) {
             runner.run();
             var history = runner.snapshot().metrics().lossHistory();
             assertEquals(4, history.size());
@@ -247,7 +248,7 @@ class ValidationRunnerTest {
             var options = RunOptions.epochs(3);
             RunCheckpoint stopped;
             try (var train = BatchFiles.open(data); var validation = new HookSource(BatchFiles.open(data));
-                 var runner = TrainingRunner.create(runtime, initial, train, validation, options, new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), initial, train, validation, options)) {
                 validation.onAdvance = () -> {
                     if (validation.snapshot().position() == 1) runner.requestStopAfterEpoch();
                 };
@@ -262,13 +263,13 @@ class ValidationRunnerTest {
             }
             RunCheckpoint resumed;
             try (var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
-                 var runner = TrainingRunner.resume(runtime, stopped, train, validation, new RunTrace())) {
+                 var runner = TrainingRunner.resume(Execution.on(runtime), stopped, train, validation)) {
                 runner.run();
                 resumed = runner.checkpoint();
                 assertEquals(RunPhase.COMPLETED, runner.snapshot().phase());
             }
             try (var train = BatchFiles.open(data); var validation = BatchFiles.open(data);
-                 var runner = TrainingRunner.create(runtime, initial, train, validation, options, new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), initial, train, validation, options)) {
                 runner.run();
                 assertEquals(runner.snapshot().metrics().lossHistory(), resumed.metrics().lossHistory());
                 assertState(runner.modelArtifact().state(), resumed.model().state());
@@ -288,7 +289,7 @@ class ValidationRunnerTest {
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data, 31, true);
              var validation = BatchFiles.open(data, 47, true)) {
             initial = artifact(runtime);
-            try (var runner = TrainingRunner.create(runtime, initial, train, validation, RunOptions.epochs(3), new RunTrace())) {
+            try (var runner = TrainingRunner.create(Execution.on(runtime), initial, train, validation, RunOptions.epochs(3))) {
                 runner.run();
                 expected = runner.modelArtifact().state();
                 expectedReport = runner.snapshot();
@@ -298,7 +299,7 @@ class ValidationRunnerTest {
         }
         // A run without validation must follow the identical optimizer/BN/RNG/scaler trajectory.
         try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data, 31, true);
-             var runner = TrainingRunner.create(runtime, initial, train, null, RunOptions.epochs(3), new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), initial, train, null, RunOptions.epochs(3))) {
             runner.run();
             assertState(expected, runner.modelArtifact().state());
         }
@@ -306,7 +307,7 @@ class ValidationRunnerTest {
             Path saved = directory.resolve("partial-" + stopAt + ".synmodel");
             try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data, 31, true);
                  var validation = new HookSource(BatchFiles.open(data, 47, true));
-                 var runner = TrainingRunner.create(runtime, initial, train, validation, RunOptions.epochs(3), new RunTrace())) {
+                 var runner = TrainingRunner.create(Execution.on(runtime), initial, train, validation, RunOptions.epochs(3))) {
                 validation.onAdvance = () -> { if (validation.snapshot().position() == stopAt) runner.requestStop(); };
                 runner.run();
                 var checkpoint = runner.checkpoint();
@@ -324,7 +325,7 @@ class ValidationRunnerTest {
                     var validationBefore = validation.snapshot();
                     validation.rejectRestore = true;
                     assertThrows(UnsupportedOperationException.class, () ->
-                            TrainingRunner.resume(runtime, RunFiles.load(saved), train, validation, new RunTrace()));
+                            TrainingRunner.resume(Execution.on(runtime), RunFiles.load(saved), train, validation));
                     assertEquals(before, train.snapshot());
                     assertSame(current, train.peek());
                     assertEquals(validationBefore, validation.snapshot());
@@ -332,7 +333,7 @@ class ValidationRunnerTest {
             }
             try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data, -1, false);
                  var validation = BatchFiles.open(data, -2, false); var oracle = BatchFiles.open(data, 47, true);
-                 var runner = TrainingRunner.resume(runtime, RunFiles.load(saved), train, validation, new RunTrace())) {
+                 var runner = TrainingRunner.resume(Execution.on(runtime), RunFiles.load(saved), train, validation)) {
                 for (int consumed = 0; consumed < stopAt; consumed++) {
                     oracle.peek();
                     oracle.advance();
@@ -380,7 +381,7 @@ class ValidationRunnerTest {
                 assertEquals(Long.MAX_VALUE, checkpoint.metrics().validation().orElseThrow().metrics().totals().getFirst().count());
                 assertEquals(RunPhase.FAILED, runner.snapshot().phase());
                 assertThrows(IllegalArgumentException.class,
-                        () -> TrainingRunner.resume(runtime, checkpoint, train, null, new RunTrace()));
+                        () -> TrainingRunner.resume(Execution.on(runtime), checkpoint, train, null));
             }
         }
     }
@@ -407,7 +408,7 @@ class ValidationRunnerTest {
         }
     }
 
-    private static long downloadBytes(RunTrace trace) {
+    private static long downloadBytes(TraceStatistics trace) {
         return trace.snapshot().stream().filter(s -> s.phase() == TracePhase.DEVICE_TO_HOST).findFirst().orElseThrow().bytes();
     }
 

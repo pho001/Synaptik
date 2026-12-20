@@ -1,12 +1,4 @@
-package io.github.pho001.synaptik.execution.run;
-
-import io.github.pho001.synaptik.trace.TraceCacheStatus;
-import io.github.pho001.synaptik.trace.TraceContext;
-import io.github.pho001.synaptik.trace.TraceEvent;
-import io.github.pho001.synaptik.trace.TraceOutcome;
-import io.github.pho001.synaptik.trace.TracePayload;
-import io.github.pho001.synaptik.trace.TracePhase;
-import io.github.pho001.synaptik.trace.TraceSink;
+package io.github.pho001.synaptik.trace;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -15,13 +7,11 @@ import java.util.Objects;
 /**
  * Synchronous, allocation-free event aggregation. Phase durations overlap; they are not wall time.
  *
- * <p>Install {@link #context()} both on runtime creation and on {@link io.github.pho001.synaptik.execution.Execution#on(io.github.pho001.synaptik.runtime.DeviceRuntime, io.github.pho001.synaptik.trace.TraceContext)}. Sinks run synchronously and must not reenter native mutation. Outcome rejection differs from a loss-scaling optimizer skip. Nested phase durations overlap; their sum is not run wall time.</p>
+ * <p>Pass the same context to all producers whose events should be counted together.</p>
  *
  * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="tracing"}
- *
- * @see io.github.pho001.synaptik.execution.run.TrainingRunner
  */
-public final class RunTrace implements TraceSink {
+public final class TraceStatistics implements TraceSink {
     private static final TracePhase[] PHASES = TracePhase.values();
     private final TraceContext context = TraceContext.of(this);
     private final long[] counts = new long[PHASES.length];

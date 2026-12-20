@@ -9,7 +9,6 @@ import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
-import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
@@ -190,7 +189,7 @@ class OnnxAffineParametersTest {
         var path = directory.resolve("renamed.synmodel");
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var batches = BatchSources.from(data).batchSize(1).lastBatch(LastBatch.DROP).ordered().build();
-             var runner = TrainingRunner.create(runtime, prepared, batches, null, RunOptions.epochs(1), new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), prepared, batches, null, RunOptions.epochs(1))) {
             runner.run();
             var progress = runner.checkpoint().withOptions(RunOptions.epochs(2));
             var revision = ModelRevision.open(RunFiles.encode(progress));
@@ -210,7 +209,7 @@ class OnnxAffineParametersTest {
             assertEquals(progress.source(), reopened.source());
             assertEquals(.5f, reopened.model().state().data(w).get(ValueLayout.JAVA_FLOAT_UNALIGNED, 0));
             try (var again = BatchSources.from(data).batchSize(1).lastBatch(LastBatch.DROP).ordered().build();
-                 var resumed = TrainingRunner.resume(runtime, reopened, again, null, new RunTrace())) {
+                 var resumed = TrainingRunner.resume(Execution.on(runtime), reopened, again, null)) {
                 resumed.run();
                 assertEquals(2, resumed.checkpoint().progress().completedBatches());
                 assertEquals(-.25f, resumed.modelArtifact().state().data(w).get(ValueLayout.JAVA_FLOAT_UNALIGNED, 0));

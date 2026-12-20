@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.execution.run.RunSnapshot;
-import io.github.pho001.synaptik.execution.run.RunTrace;
+import io.github.pho001.synaptik.trace.TraceStatistics;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -9,7 +9,7 @@ import java.util.concurrent.CompletableFuture;
 
 /** Run presentation state and commands. No terminal reads, rendering, dialogs or native execution. */
 final class RunController {
-    record View(RunSnapshot snapshot, List<RunTrace.PhaseStats> trace, String status,
+    record View(RunSnapshot snapshot, List<TraceStatistics.PhaseStats> trace, String status,
                 List<String> details, boolean ready, boolean done, String notice, int pendingExports,
                 PredictionProgress prediction, List<RunExport> exports, List<RunExport> automaticExports, int exitCode) {
         View {

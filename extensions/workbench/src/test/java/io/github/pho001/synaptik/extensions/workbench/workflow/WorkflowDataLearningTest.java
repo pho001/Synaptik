@@ -16,7 +16,6 @@ import io.github.pho001.synaptik.execution.RuntimeOptimization;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
-import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.ValidationMonitor;
@@ -930,7 +929,7 @@ class WorkflowDataLearningTest {
 
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
-             var runner = TrainingRunner.create(runtime, model, train, valid, RunOptions.epochs(1).monitor(monitor), new RunTrace())) {
+             var runner = TrainingRunner.create(Execution.on(runtime), model, train, valid, RunOptions.epochs(1).monitor(monitor))) {
             runner.configuration(Map.of("training.data", "@/batches.synbatches"), best);
             RunFiles.save(best, runner.checkpoint());
             var ordinary = WorkflowRun.evaluate(graph.snapshot(), directory, Map.of()).get(saver.id());
@@ -969,7 +968,7 @@ class WorkflowDataLearningTest {
         var resumed = WorkflowModels.read(workflowCopy).checkpoint().withOptions(RunOptions.epochs(2).monitor(monitor));
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
-             var runner = TrainingRunner.resume(runtime, resumed, train, valid, new RunTrace())) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), resumed, train, valid)) {
             runner.run();
         }
         assertEquals(1, RunFiles.load(best).metrics().monitor().orElseThrow().bestEpoch().orElseThrow());
@@ -1085,7 +1084,7 @@ class WorkflowDataLearningTest {
                 }
                 var fallback = WorkflowCompiler.training(block, context, artifact, train, valid, 1, corrupted);
                 var file = temp.resolve("target-only.synmodel");
-                try (var runner = TrainingRunner.create(runtime, artifact, train, valid, RunOptions.epochs(1), new RunTrace())) {
+                try (var runner = TrainingRunner.create(Execution.on(runtime), artifact, train, valid, RunOptions.epochs(1))) {
                     RunFiles.save(file, runner.checkpoint().withConfiguration(fallback.provenance()));
                 }
                 var saved = RunFiles.load(file).configuration();

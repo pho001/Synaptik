@@ -16,7 +16,6 @@ import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunPhase;
 import io.github.pho001.synaptik.execution.run.RunProgress;
-import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.ValidationMonitor;
@@ -1578,7 +1577,7 @@ class StudioWorkflowTest {
 
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var data = BatchFiles.open(directory.resolve("authored-training.synbatches"));
-             var resumed = TrainingRunner.resume(runtime, RunFiles.load(checkpointPath), data, null, new RunTrace())) {
+             var resumed = TrainingRunner.resume(Execution.on(runtime), RunFiles.load(checkpointPath), data, null)) {
             assertEquals(boundary.source(), data.snapshot());
             assertEquals(-1L, HostValue.longs(Shape.of(3), 2, 4, 2).data().mismatch(data.peek().inputs().get(1).data()));
         }
@@ -1773,7 +1772,7 @@ class StudioWorkflowTest {
                 var path = directory.resolve("copy-" + link + ".synmodel");
                 var options = RunOptions.epochs(1).monitor(ValidationMonitor.minimize("loss").saveBest(best));
                 try (var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
-                     var runner = TrainingRunner.create(runtime, prepared, train, valid, options, new RunTrace())) {
+                     var runner = TrainingRunner.create(Execution.on(runtime), prepared, train, valid, options)) {
                     RunFiles.save(best, runner.checkpoint());
                 }
                 var token = Artifacts.versionToken(best);
@@ -1787,7 +1786,7 @@ class StudioWorkflowTest {
                 var reopened = RunFiles.load(path);
                 assertEquals(token, reopened.bestDestinationVersion().orElseThrow());
                 try (var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
-                     var runner = TrainingRunner.resume(runtime, reopened, train, valid, new RunTrace())) {
+                     var runner = TrainingRunner.resume(Execution.on(runtime), reopened, train, valid)) {
                     runner.run();
                     assertEquals(1, runner.checkpoint().progress().completedBatches());
                 }
@@ -2021,7 +2020,7 @@ class StudioWorkflowTest {
                 @Override public void close() {}
             }
             var stop = new StopAfterFirstBatch();
-            try (var runner = TrainingRunner.create(runtime, initial, stop, null, RunOptions.epochs(2), new RunTrace())) {
+            try (var runner = TrainingRunner.create(Execution.on(runtime), initial, stop, null, RunOptions.epochs(2))) {
                 stop.runner = runner;
                 runner.run();
                 assertEquals(RunPhase.STOPPED, runner.snapshot().phase());
@@ -2154,7 +2153,7 @@ class StudioWorkflowTest {
              var before = Execution.on(runtime).load(reopened.model()).compileInference();
              var after = Execution.on(runtime).load(saved).compileInference();
              var data = BatchFiles.open(batches);
-             var resumed = TrainingRunner.resume(runtime, reopened, data, null, new RunTrace())) {
+             var resumed = TrainingRunner.resume(Execution.on(runtime), reopened, data, null)) {
             assertTrue(before.run(List.of(input)).getFirst().toFloatArray()[0] < 0);
             assertArrayEquals(new float[]{0}, after.run(List.of(input)).getFirst().toFloatArray());
             assertEquals(boundary.source(), data.snapshot());
