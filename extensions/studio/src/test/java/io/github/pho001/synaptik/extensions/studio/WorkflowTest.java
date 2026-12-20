@@ -109,8 +109,8 @@ class WorkflowTest {
 
     @Test void predictsWithTheImageArtifactAndOriginalBatch() throws Exception {
         var model = Path.of(getClass().getResource("/image/model.synmodel").toURI());
-        var data = Path.of(getClass().getResource("/legacy/image-v14-input.synbatches").toURI());
-        var reference = Path.of(getClass().getResource("/legacy/image-v14-prediction.synbatches").toURI());
+        var data = Path.of(getClass().getResource("/image/input.synbatches").toURI());
+        var reference = Path.of(getClass().getResource("/image/prediction.synbatches").toURI());
         assertTrue(Artifacts.load(model).program().structuredInference().isPresent());
         for (var provider : List.of("xla", "iree")) {
             var output = directory.resolve(provider + "-historical-image.synbatches");

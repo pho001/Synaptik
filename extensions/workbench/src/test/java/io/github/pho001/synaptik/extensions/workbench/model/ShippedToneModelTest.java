@@ -1,7 +1,6 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
 import io.github.pho001.synaptik.artifact.ArtifactLimits;
-import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelRevision;
@@ -35,11 +34,9 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ShippedToneModelTest {
     private static final Path SHIPPED = Path.of("examples/audio-classification/tone-classifier.synmodel");
-    private static final Path GOLDEN = Path.of("src/test/resources/legacy/tone-classifier-v22.synmodel");
 
     @Test
     void shipsNativeSourceWithFrozenPhasesAndStateAfterAnEdit(@TempDir Path temp) throws IOException {
-        var golden = ArtifactMigration.load(GOLDEN).model();
         ModelArtifact shipped;
         try (var input = new DataInputStream(new BufferedInputStream(Files.newInputStream(SHIPPED)))) {
             input.mark(Long.BYTES + Integer.BYTES);
@@ -48,7 +45,6 @@ class ShippedToneModelTest {
             input.reset();
             shipped = Artifacts.readFrom(input, Files.size(SHIPPED), ArtifactLimits.defaults());
         }
-        assertFrozenContent(golden, shipped);
         assertEquals(List.of("features"), shipped.program().inputNames());
         assertEquals(List.of(batchPort(12)), shipped.program().inputTypes());
         assertEquals(List.of("prediction"), shipped.program().outputNames());
@@ -73,7 +69,7 @@ class ShippedToneModelTest {
         assertEquals(activation.useId(), renamed.useId());
         assertEquals(source.computation(), editedSource.computation());
         assertEquals(shipped.program().phaseOrigins(), edited.program().phaseOrigins());
-        assertFrozenContent(golden, edited);
+        assertFrozenContent(shipped, edited);
     }
 
     @ParameterizedTest

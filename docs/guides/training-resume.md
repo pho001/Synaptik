@@ -16,7 +16,7 @@ Saving the current model is not the same as saving your place in a run. Decide w
 | Move values into a separately constructed program | `Checkpoint.save(path, snapshot)` with a model-only or full `StateSnapshot` | Exact named values only; no graph/configuration or source position. The receiving schema must match exactly. |
 | Deploy for inference | Inference-only `.synmodel` from an inference export | Inference program and its required state; no training/evaluation program or optimizer history. This does not open as a training session. |
 
-A best checkpoint is a resumable `.synmodel` from a selected completed-validation boundary, not a pointer to current weights. Keep it separate from the latest full run save. Use `RunFiles.load` to verify that a V24 document has a valid continuation; a header match alone is insufficient. Convert a V22 continuation to a new file with `RunMigration.migrateModel(oldPath, newPath)` first. A V24 continuation saved with the previous properties-pipeline identity needs `RunMigration.migratePipeline(oldPath, newPath)` instead. See [persistence boundaries](persistence.md#choose-the-correct-persistence-boundary).
+A best checkpoint is a resumable `.synmodel` from a selected completed-validation boundary, not a pointer to current weights. Keep it separate from the latest full run save. Use `RunFiles.load` to verify that a V24 document has a valid continuation; a header match alone is insufficient. A V24 continuation saved with the previous properties-pipeline identity needs `RunMigration.migratePipeline(oldPath, newPath)`. See [persistence boundaries](persistence.md#choose-the-correct-persistence-boundary).
 
 ## Reopen the exact saved run
 

@@ -35,15 +35,6 @@ import java.util.*;
 
 /** Closed wire vocabulary. IDs are permanent: append entries, never renumber or reuse an ID. */
 final class WireTypes {
-    static final int STRUCTURED_GRAPH_ID = 880;
-    static final int STATEFUL_TRAINING_ID = 903;
-    static final int VALUE_STEP_ID = 907;
-    static final int STORED_INPUT_ID = 908;
-    static final int RUNTIME_GRID_SAMPLE_ID = 914;
-    static final int RUNTIME_GRID_SAMPLE_VJP_ID = 917;
-    static final int FOURIER_ID = 918;
-    static final int FIRST_DOCUMENT_ID = 919;
-    static final int V24_DESCRIPTIONS_ID = 936;
     static final Map<Integer, Entry> BY_ID = new HashMap<>();
     static final Map<Class<?>, Entry> BY_CLASS = new HashMap<>();
 
@@ -54,9 +45,9 @@ final class WireTypes {
                               Optional<ModelMetadata> metadata, List<ModelProgram.InputDefault> inputDefaults,
                               Optional<GraphAnnotations> annotations, Optional<StructuredGraph> structuredInference,
                               Optional<StatefulTraining> statefulTraining) {
-        static ProgramRoot of(ModelProgram program, Optional<ModelStructure> hierarchy) {
+        static ProgramRoot of(ModelProgram program) {
             return new ProgramRoot(program.tensorInference(), program.training(), program.dimensions(),
-                    program.evaluation(), hierarchy, program.portNames(), program.metadata(), program.inputDefaults(),
+                    program.evaluation(), Optional.empty(), program.portNames(), program.metadata(), program.inputDefaults(),
                     program.annotations(), program.structuredInference(), program.statefulTraining());
         }
 
@@ -65,57 +56,6 @@ final class WireTypes {
                     inputDefaults, annotations, structuredInference, statefulTraining);
         }
     }
-
-    // Freeze prior layouts independently of the current record definitions.
-    private record V1Model(StatefulGraph inference, Optional<TrainingStep> training,
-                           Map<Dimension, Long> dimensions) {}
-    private record V4Model(StatefulGraph inference, Optional<TrainingStep> training,
-                           Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation) {}
-    private record V5Model(StatefulGraph inference, Optional<TrainingStep> training,
-                           Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                           Optional<ModelStructure> structure) {}
-    private record V6Model(StatefulGraph inference, Optional<TrainingStep> training,
-                           Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                           Optional<ModelStructure> structure, Optional<ModelProgram.PortNames> portNames) {}
-    private record V7Model(StatefulGraph inference, Optional<TrainingStep> training,
-                           Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                           Optional<ModelStructure> structure, Optional<ModelProgram.PortNames> portNames,
-                           Optional<ModelMetadata> metadata) {}
-    private record V8Model(StatefulGraph inference, Optional<TrainingStep> training,
-                           Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                           Optional<ModelStructure> structure, Optional<ModelProgram.PortNames> portNames,
-                           Optional<ModelMetadata> metadata, List<ModelProgram.InputDefault> inputDefaults) {}
-    private record V9Model(StatefulGraph inference, Optional<TrainingStep> training,
-                           Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                           Optional<ModelStructure> structure, Optional<ModelProgram.PortNames> portNames,
-                           Optional<ModelMetadata> metadata, List<ModelProgram.InputDefault> inputDefaults,
-                           Optional<GraphAnnotations> annotations) {}
-    private record V10Model(Optional<StatefulGraph> tensorInference, Optional<TrainingStep> training,
-                            Map<Dimension, Long> dimensions, Optional<EvaluationProgram> evaluation,
-                            Optional<ModelStructure> structure, Optional<ModelProgram.PortNames> portNames,
-                            Optional<ModelMetadata> metadata, List<ModelProgram.InputDefault> inputDefaults,
-                            Optional<GraphAnnotations> annotations, Optional<StructuredGraph> structuredInference) {}
-    private record V11Algorithm(String name, Optional<StatefulTraining.Step> initialization,
-                                Optional<StatefulTraining.Step> update) {}
-    private record V12StatefulTraining(StateSchema schema, Map<String, String> resetSources,
-                                       List<StatefulTraining.Algorithm> algorithms) {}
-    private record V13Step(StatefulGraph graph, List<String> inputs, List<String> outputs,
-                           Map<Integer, String> inferenceOutputs) {}
-    private record V13Annotations(Map<Integer, GraphAnnotations.Node> nodes,
-                                  List<GraphAnnotations.DeviceConfiguration> configurations) {}
-    private record V13Block(List<StructuredGraph.Port> inputs, List<StructuredGraph.Step> steps,
-                            List<StructuredGraph.Port> outputs) {}
-    private record V14Block(List<StructuredGraph.Port> inputs, List<StructuredGraph.Step> steps,
-                            List<StructuredGraph.Port> outputs, Optional<GraphAnnotations.Region> description) {}
-    private record V1Training(StatefulGraph graph, StateSchema modelSchema, Optimizer optimizer,
-                              List<String> parameters, Optional<LossScaling> lossScaling) {}
-    private record V2Training(StatefulGraph graph, StateSchema modelSchema, Optimizer optimizer,
-                              List<String> parameters, Optional<LossScaling> lossScaling,
-                              List<String> metrics) {}
-    private record V3Training(StatefulGraph graph, StateSchema modelSchema, Optimizer optimizer,
-                              List<String> parameters, Optional<LossScaling> lossScaling,
-                              List<String> metrics, Optional<LearningRateSchedule> learningRate) {}
-    private record OldSgd(double learningRate, double momentum, double weightDecay) {}
 
     static {
         register(1, String.class);
@@ -391,7 +331,7 @@ final class WireTypes {
         register(877, GraphAnnotations.Sharding.class);
         register(878, GraphAnnotations.Axis.class);
         register(879, GraphAnnotations.Split.class);
-        register(STRUCTURED_GRAPH_ID, StructuredGraph.class);
+        register(880, StructuredGraph.class);
         register(881, StructuredGraph.Block.class);
         register(882, StructuredGraph.Port.class);
         register(883, StructuredGraph.Kernel.class);
@@ -414,23 +354,23 @@ final class WireTypes {
         register(900, StructuredGraph.ValueKind.class);
         register(901, ValueType.SparseSpecial.class);
         register(902, StructuredGraph.Scan.class);
-        register(STATEFUL_TRAINING_ID, StatefulTraining.class);
+        register(903, StatefulTraining.class);
         register(904, StatefulTraining.Algorithm.class);
         register(905, StatefulTraining.Step.class);
         register(906, StructuredGraph.Annotated.class);
-        register(VALUE_STEP_ID, StatefulTraining.ValueStep.class);
-        register(STORED_INPUT_ID, StructuredGraph.StoredInput.class);
+        register(907, StatefulTraining.ValueStep.class);
+        register(908, StructuredGraph.StoredInput.class);
         register(909, StoredValue.Text.class);
         register(910, StoredValue.Sparse.class);
         register(911, StoredValue.Bytes.class);
         register(912, GraphAnnotations.Region.class);
         register(913, GraphAnnotations.Quantization.class);
-        register(RUNTIME_GRID_SAMPLE_ID, Operation.RuntimeGridSample.class);
+        register(914, Operation.RuntimeGridSample.class);
         register(915, GridSampleOps.Mode.class);
         register(916, GridSampleOps.Padding.class);
-        register(RUNTIME_GRID_SAMPLE_VJP_ID, Operation.RuntimeGridSampleVjp.class);
-        register(FOURIER_ID, LinearOperation.Fourier.class);
-        register(FIRST_DOCUMENT_ID, GraphOperation.Alias.class);
+        register(917, Operation.RuntimeGridSampleVjp.class);
+        register(918, LinearOperation.Fourier.class);
+        register(919, GraphOperation.Alias.class);
         register(920, UUID.class);
         register(921, PrecisionPolicy.class);
         register(922, Model.DataInput.class);
@@ -444,9 +384,10 @@ final class WireTypes {
         register(930, ProgramSections.Inference.class);
         register(931, ProgramSections.Training.class);
         register(932, ProgramSections.Evaluation.class);
-        register(933, ProgramSections.Descriptions.class);
+        // ID 933 is retired.
         register(934, ProgramSections.Values.class);
-        register(V24_DESCRIPTIONS_ID, ProgramSections.DescriptionsV24.class);
+        // ID 935 is retired.
+        register(936, ProgramSections.DescriptionsV24.class);
         for (Entry entry : BY_ID.values())
             for (RecordComponent component : entry.components) requireDeclaredType(component.getGenericType());
     }
@@ -519,34 +460,6 @@ final class WireTypes {
         final Method[] accessors;
         final Constructor<?> constructor;
         final byte[] fingerprint;
-        final byte[] legacyFingerprint;
-        final Type[] legacyComponentTypes;
-        final byte[] v2Fingerprint;
-        final Type[] v2ComponentTypes;
-        final byte[] v3Fingerprint;
-        final Type[] v3ComponentTypes;
-        final byte[] v4Fingerprint;
-        final Type[] v4ComponentTypes;
-        final byte[] v5Fingerprint;
-        final Type[] v5ComponentTypes;
-        final byte[] v6Fingerprint;
-        final Type[] v6ComponentTypes;
-        final byte[] v7Fingerprint;
-        final Type[] v7ComponentTypes;
-        final byte[] v8Fingerprint;
-        final Type[] v8ComponentTypes;
-        final byte[] v9Fingerprint;
-        final Type[] v9ComponentTypes;
-        final byte[] v10Fingerprint;
-        final Type[] v10ComponentTypes;
-        final byte[] v11Fingerprint;
-        final Type[] v11ComponentTypes;
-        final byte[] v13Fingerprint;
-        final Type[] v13ComponentTypes;
-        final byte[] v14BlockFingerprint;
-        final Type[] v14BlockComponentTypes;
-        final byte[] legacyStructureFingerprint;
-        final Type[] legacyStructureComponentTypes;
         final Map<String, Object> enumValues;
 
         Entry(int id, Class<?> type) {
@@ -557,23 +470,6 @@ final class WireTypes {
             components = type == TensorDescriptor.class ? Arrays.copyOf(declared, 2) : declared;
             componentTypes = new Type[components.length];
             accessors = new Method[components.length];
-            boolean programRoot = type == ProgramRoot.class;
-            RecordComponent[] legacy = programRoot ? V1Model.class.getRecordComponents()
-                    : id == 41 ? V1Training.class.getRecordComponents()
-                    : id == 42 ? OldSgd.class.getRecordComponents() : components;
-            legacyComponentTypes = Arrays.stream(legacy).map(RecordComponent::getGenericType).toArray(Type[]::new);
-            RecordComponent[] v2 = programRoot ? V4Model.class.getRecordComponents()
-                    : id == 41 ? V2Training.class.getRecordComponents()
-                    : id == 42 ? OldSgd.class.getRecordComponents() : components;
-            v2ComponentTypes = Arrays.stream(v2).map(RecordComponent::getGenericType).toArray(Type[]::new);
-            RecordComponent[] v3 = programRoot ? V4Model.class.getRecordComponents()
-                    : id == 41 ? V3Training.class.getRecordComponents()
-                    : id == 42 ? OldSgd.class.getRecordComponents() : components;
-            v3ComponentTypes = Arrays.stream(v3).map(RecordComponent::getGenericType).toArray(Type[]::new);
-            RecordComponent[] v4 = programRoot ? V4Model.class.getRecordComponents() : components;
-            v4ComponentTypes = Arrays.stream(v4).map(RecordComponent::getGenericType).toArray(Type[]::new);
-            RecordComponent[] v5 = programRoot ? V5Model.class.getRecordComponents() : components;
-            v5ComponentTypes = Arrays.stream(v5).map(RecordComponent::getGenericType).toArray(Type[]::new);
             Class<?>[] arguments = new Class<?>[components.length];
             for (int i = 0; i < components.length; i++) {
                 var component = components[i];
@@ -584,74 +480,6 @@ final class WireTypes {
             try {
                 constructor = type.isRecord() ? type.getConstructor(arguments) : null;
                 fingerprint = recordFingerprint(type, components);
-                if (type == ModelStructure.class) {
-                    var legacyStructure = Arrays.copyOf(components, 3);
-                    legacyStructureFingerprint = recordFingerprint(type, legacyStructure);
-                    legacyStructureComponentTypes = Arrays.stream(legacyStructure)
-                            .map(RecordComponent::getGenericType).toArray(Type[]::new);
-                } else {
-                    legacyStructureFingerprint = fingerprint;
-                    legacyStructureComponentTypes = componentTypes;
-                }
-                legacyFingerprint = recordFingerprint(type, legacy);
-                v2Fingerprint = recordFingerprint(type, v2);
-                v3Fingerprint = recordFingerprint(type, v3);
-                v4Fingerprint = recordFingerprint(type, v4);
-                v5Fingerprint = recordFingerprint(type, v5);
-                if (programRoot) {
-                    var v6 = V6Model.class.getRecordComponents();
-                    v6ComponentTypes = Arrays.stream(v6).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    v6Fingerprint = recordFingerprint(type, v6);
-                    var v7 = V7Model.class.getRecordComponents();
-                    v7ComponentTypes = Arrays.stream(v7).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    v7Fingerprint = recordFingerprint(type, v7);
-                    var v8 = V8Model.class.getRecordComponents();
-                    v8ComponentTypes = Arrays.stream(v8).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    v8Fingerprint = recordFingerprint(type, v8);
-                    var v9 = V9Model.class.getRecordComponents();
-                    v9ComponentTypes = Arrays.stream(v9).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    v9Fingerprint = recordFingerprint(type, v9);
-                    var v10 = V10Model.class.getRecordComponents();
-                    v10ComponentTypes = Arrays.stream(v10).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    v10Fingerprint = recordFingerprint(type, v10);
-                } else {
-                    v6ComponentTypes = componentTypes;
-                    v6Fingerprint = fingerprint;
-                    v7ComponentTypes = componentTypes;
-                    v7Fingerprint = fingerprint;
-                    v8ComponentTypes = componentTypes;
-                    v8Fingerprint = fingerprint;
-                    v9ComponentTypes = componentTypes;
-                    v9Fingerprint = fingerprint;
-                    v10ComponentTypes = componentTypes;
-                    v10Fingerprint = fingerprint;
-                }
-                if (type == StatefulTraining.Algorithm.class || type == StatefulTraining.class) {
-                    var v11 = (type == StatefulTraining.class
-                            ? V12StatefulTraining.class : V11Algorithm.class).getRecordComponents();
-                    v11ComponentTypes = Arrays.stream(v11).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    v11Fingerprint = recordFingerprint(type, v11);
-                } else {
-                    v11ComponentTypes = componentTypes;
-                    v11Fingerprint = fingerprint;
-                }
-                if (type == StatefulTraining.Step.class || type == GraphAnnotations.class || type == StructuredGraph.Block.class) {
-                    var v13 = (type == GraphAnnotations.class ? V13Annotations.class
-                            : type == StructuredGraph.Block.class ? V13Block.class : V13Step.class).getRecordComponents();
-                    v13ComponentTypes = Arrays.stream(v13).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    v13Fingerprint = recordFingerprint(type, v13);
-                } else {
-                    v13Fingerprint = fingerprint;
-                    v13ComponentTypes = componentTypes;
-                }
-                if (type == StructuredGraph.Block.class) {
-                    var v14 = V14Block.class.getRecordComponents();
-                    v14BlockComponentTypes = Arrays.stream(v14).map(RecordComponent::getGenericType).toArray(Type[]::new);
-                    v14BlockFingerprint = recordFingerprint(type, v14);
-                } else {
-                    v14BlockFingerprint = fingerprint;
-                    v14BlockComponentTypes = componentTypes;
-                }
             } catch (ReflectiveOperationException | NoSuchAlgorithmException exception) {
                 throw new ExceptionInInitializerError(exception);
             }
@@ -659,54 +487,6 @@ final class WireTypes {
             if (type.isEnum())
                 for (Object value : type.getEnumConstants()) values.put(((Enum<?>) value).name(), value);
             enumValues = Map.copyOf(values);
-        }
-
-        byte[] fingerprint(int version) {
-            if (version < ProgramCodec.SECTIONED_VERSION && type == ModelStructure.class) return legacyStructureFingerprint;
-            if (version < ProgramCodec.PHASE_SHAPES_VERSION
-                    && (type == StatefulTraining.Step.class || type == GraphAnnotations.class || type == StructuredGraph.Block.class))
-                return v13Fingerprint;
-            if (version < ProgramCodec.QUANTIZATION_ANNOTATIONS_VERSION && type == StructuredGraph.Block.class)
-                return v14BlockFingerprint;
-            return switch (version) {
-                case 1 -> legacyFingerprint;
-                case 2 -> v2Fingerprint;
-                case 3 -> v3Fingerprint;
-                case 4 -> v4Fingerprint;
-                case ProgramCodec.UNNAMED_VERSION -> v5Fingerprint;
-                case ProgramCodec.NAMED_VERSION -> v6Fingerprint;
-                case ProgramCodec.METADATA_VERSION -> v7Fingerprint;
-                case ProgramCodec.INPUT_DEFAULTS_VERSION -> v8Fingerprint;
-                case ProgramCodec.ANNOTATIONS_VERSION -> v9Fingerprint;
-                case ProgramCodec.STRUCTURED_VERSION -> v10Fingerprint;
-                case ProgramCodec.STATEFUL_TRAINING_VERSION -> v11Fingerprint;
-                case ProgramCodec.VALUE_TRAINING_VERSION -> type == StatefulTraining.class ? v11Fingerprint : fingerprint;
-                default -> fingerprint;
-            };
-        }
-
-        Type[] componentTypes(int version) {
-            if (version < ProgramCodec.SECTIONED_VERSION && type == ModelStructure.class) return legacyStructureComponentTypes;
-            if (version < ProgramCodec.PHASE_SHAPES_VERSION
-                    && (type == StatefulTraining.Step.class || type == GraphAnnotations.class || type == StructuredGraph.Block.class))
-                return v13ComponentTypes;
-            if (version < ProgramCodec.QUANTIZATION_ANNOTATIONS_VERSION && type == StructuredGraph.Block.class)
-                return v14BlockComponentTypes;
-            return switch (version) {
-                case 1 -> legacyComponentTypes;
-                case 2 -> v2ComponentTypes;
-                case 3 -> v3ComponentTypes;
-                case 4 -> v4ComponentTypes;
-                case ProgramCodec.UNNAMED_VERSION -> v5ComponentTypes;
-                case ProgramCodec.NAMED_VERSION -> v6ComponentTypes;
-                case ProgramCodec.METADATA_VERSION -> v7ComponentTypes;
-                case ProgramCodec.INPUT_DEFAULTS_VERSION -> v8ComponentTypes;
-                case ProgramCodec.ANNOTATIONS_VERSION -> v9ComponentTypes;
-                case ProgramCodec.STRUCTURED_VERSION -> v10ComponentTypes;
-                case ProgramCodec.STATEFUL_TRAINING_VERSION -> v11ComponentTypes;
-                case ProgramCodec.VALUE_TRAINING_VERSION -> type == StatefulTraining.class ? v11ComponentTypes : componentTypes;
-                default -> componentTypes;
-            };
         }
     }
 }

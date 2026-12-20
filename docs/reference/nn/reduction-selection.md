@@ -79,7 +79,7 @@ interpret an explicit empty `axes` list as an empty contributor domain.
 The current builder records each of the ten axis reductions as a logical use in an authored
 [V24 model artifact](../persistence/artifacts.md#artifacts-all-io-and-identity-calls). After
 `ModelRevision.open(Artifacts.load(path))`, find the reduction in `revision.definition()` and
-check that both `useId()` and `anchor()` are present. Migrate older files explicitly.
+check that both `useId()` and `anchor()` are present.
 An unanchored reduction cannot be edited this way.
 
 Call `revision.withReductionAxes(useId, axes, keepDimensions)` with the use's UUID. The new

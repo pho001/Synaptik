@@ -9,7 +9,6 @@ import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.graph.ir.*;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -1137,39 +1136,6 @@ public final class ProgramValidation {
     private static void requireInference(GraphVisit visit) {
         if (visit.training())
             throw new IllegalArgumentException("Runtime control flow is inference-only");
-    }
-
-    public static void validateLegacyHierarchy(ModelProgram program, ModelStructure structure) {
-        if (program.source().isPresent() || program.structuredInference().isPresent())
-            throw new IllegalArgumentException("A legacy hierarchy requires source-free tensor inference");
-        var inference = program.inference();
-        Graph graph = inference.graph().graph();
-        var stateInputs = new BitSet(graph.inputs().size());
-        for (var binding : inference.bindings()) stateInputs.set(binding.inputIndex());
-        var inputs = new ArrayList<TensorDescriptor>(graph.inputs().size() - stateInputs.cardinality());
-        for (int i = 0; i < graph.inputs().size(); i++) {
-            if (!stateInputs.get(i)) inputs.add(descriptor(graph, graph.inputs().get(i)));
-        }
-        if (!structure.layer().inputs().equals(inputs)) {
-            throw new IllegalArgumentException("Structure root inputs differ from public inference inputs");
-        }
-        var outputs = descriptors(graph, inference.graph().forwardOutputs()
-                .subList(0, inference.forwardOutputCount()));
-        if (!structure.layer().outputs().equals(outputs)) {
-            throw new IllegalArgumentException("Structure root outputs differ from public inference outputs");
-        }
-        var schema = program.schema();
-        var pending = new ArrayDeque<ModelStructure>();
-        var visited = Collections.newSetFromMap(new IdentityHashMap<ModelStructure, Boolean>());
-        pending.push(structure);
-        while (!pending.isEmpty()) {
-            ModelStructure current = pending.pop();
-            if (!visited.add(current)) continue;
-            if (current.useId().isPresent())
-                throw new IllegalArgumentException("Cannot use authored node " + current.layer().name() + " as legacy model inspection");
-            for (String name : current.layer().stateNames()) schema.entry(name);
-            for (ModelStructure child : current.children()) pending.push(child);
-        }
     }
 
     private static List<TensorDescriptor> descriptors(Graph graph, List<ValueId> values) {

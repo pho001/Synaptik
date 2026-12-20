@@ -29,11 +29,7 @@ import java.util.function.LongSupplier;
 
 /**
  * Run metadata only. The caller frames the section with its exact byte length and owns integrity checks.
- * Section V1 is a big-endian int version followed by the SYNAPRUN V7 metadata fields,
- * without the run-file header, embedded model or checksum. V2 additionally records a pending best
- * publication and its optional whole-document SHA-256 token. V3 marks a published best and
- * retains its original destination version when a copy has different document bytes.
- * V4 records the known best destination version in an ordinary checkpoint.
+ * The section tag selects the publication state and its optional destination version.
  * Neither method closes a borrowed stream.
  */
 final class RunSectionCodec {
@@ -41,7 +37,6 @@ final class RunSectionCodec {
     private static final int PENDING_BEST = 2;
     private static final int PUBLISHED_BEST = 3;
     private static final int KNOWN_BEST_DESTINATION = 4;
-    private static final int FIELD_LAYOUT = 7;
     private static final HexFormat HEX = HexFormat.of();
 
     private RunSectionCodec() {}
@@ -80,7 +75,7 @@ final class RunSectionCodec {
         int version = input.readInt();
         if (version < COMPLETE || version > KNOWN_BEST_DESTINATION) throw new IOException("Unsupported run section version");
         try {
-            var metadata = readMetadata(input, bounded::remaining, limits, FIELD_LAYOUT);
+            var metadata = readMetadata(input, bounded::remaining, limits);
             Optional<String> expected = Optional.empty();
             if (version == KNOWN_BEST_DESTINATION || (version != COMPLETE && readPresent(input))) {
                 byte[] digest = new byte[32];
@@ -155,9 +150,8 @@ final class RunSectionCodec {
         }
     }
 
-    /** Field layout versions are those of SYNAPRUN, not the standalone section. */
-    static Metadata readMetadata(DataInputStream input, LongSupplier remaining,
-                                 RunCheckpointLimits limits, int version) throws IOException {
+    private static Metadata readMetadata(DataInputStream input, LongSupplier remaining,
+                                 RunCheckpointLimits limits) throws IOException {
         var options = new RunOptions(input.readLong());
         var budget = new MetadataBudget(limits);
         var source = readSource(input, remaining, limits, budget);
@@ -167,9 +161,6 @@ final class RunSectionCodec {
         OptionalDouble loss = readOptionalDouble(input);
         var progress = new RunProgress(batches, examples, nanos, loss,
                 Double.longBitsToDouble(input.readLong()), input.readLong());
-        if (version == 1) {
-            return new Metadata(options, source, progress, RunMetrics.trainingOnly(), Optional.empty(), Map.of());
-        }
         RunStage stage = switch (input.readUnsignedByte()) {
             case 0 -> RunStage.TRAINING;
             case 1 -> RunStage.VALIDATION;
@@ -181,7 +172,7 @@ final class RunSectionCodec {
         Optional<BatchSourceState> validationSource = readPresent(input)
                 ? Optional.of(readSource(input, remaining, limits, budget)) : Optional.empty();
         Optional<MonitorState> monitor = Optional.empty();
-        if (version >= 3 && readPresent(input)) {
+        if (readPresent(input)) {
             String metric = readString(input, limits, remaining.getAsLong(), budget);
             MetricDirection direction = switch (input.readUnsignedByte()) {
                 case 0 -> MetricDirection.MIN;
@@ -200,68 +191,50 @@ final class RunSectionCodec {
             monitor = Optional.of(readHistory(input));
             options = options.monitor(policy);
         }
-        Optional<LearningRateState> learningRate = Optional.empty();
         Optional<PlateauState> plateau = Optional.empty();
-        if (version >= 4) {
-            learningRate = readPresent(input)
-                    ? Optional.of(new LearningRateState(input.readLong(),
-                    Double.longBitsToDouble(input.readLong()), Double.longBitsToDouble(input.readLong())))
-                    : Optional.empty();
-            if (readPresent(input)) {
-                String metric = readString(input, limits, remaining.getAsLong(), budget);
-                MetricDirection direction = switch (input.readUnsignedByte()) {
-                    case 0 -> MetricDirection.MIN;
-                    case 1 -> MetricDirection.MAX;
-                    default -> throw new IOException("Unknown plateau direction");
-                };
-                var policy = new ReduceLROnPlateau(metric, direction,
-                        Double.longBitsToDouble(input.readLong()), input.readLong(),
-                        Double.longBitsToDouble(input.readLong()), Double.longBitsToDouble(input.readLong()));
-                plateau = Optional.of(new PlateauState(readHistory(input), input.readLong()));
-                options = options.reduceOnPlateau(policy);
-            }
+        Optional<LearningRateState> learningRate = readPresent(input)
+                ? Optional.of(new LearningRateState(input.readLong(),
+                Double.longBitsToDouble(input.readLong()), Double.longBitsToDouble(input.readLong())))
+                : Optional.empty();
+        if (readPresent(input)) {
+            String metric = readString(input, limits, remaining.getAsLong(), budget);
+            MetricDirection direction = switch (input.readUnsignedByte()) {
+                case 0 -> MetricDirection.MIN;
+                case 1 -> MetricDirection.MAX;
+                default -> throw new IOException("Unknown plateau direction");
+            };
+            var policy = new ReduceLROnPlateau(metric, direction,
+                    Double.longBitsToDouble(input.readLong()), input.readLong(),
+                    Double.longBitsToDouble(input.readLong()), Double.longBitsToDouble(input.readLong()));
+            plateau = Optional.of(new PlateauState(readHistory(input), input.readLong()));
+            options = options.reduceOnPlateau(policy);
         }
-        Optional<AccumulationState> accumulation = Optional.empty();
-        if (version >= 5) {
-            options = options.accumulationSteps(input.readInt());
-            accumulation = readPresent(input)
-                    ? Optional.of(new AccumulationState(input.readLong(), input.readLong())) : Optional.empty();
+        options = options.accumulationSteps(input.readInt());
+        Optional<AccumulationState> accumulation = readPresent(input)
+                ? Optional.of(new AccumulationState(input.readLong(), input.readLong())) : Optional.empty();
+        var configuration = new LinkedHashMap<String, String>();
+        int count = input.readInt();
+        budget.elements(count);
+        if (count > 4096) throw new IOException("Run configuration exceeds entry limit");
+        for (int i = 0; i < count; i++) {
+            String key = readString(input, limits, remaining.getAsLong(), budget);
+            String value = readString(input, limits, remaining.getAsLong(), budget);
+            if (key.isBlank() || configuration.putIfAbsent(key, value) != null)
+                throw new IOException("Invalid or duplicate run configuration key");
         }
-        Map<String, String> configuration = Map.of();
-        if (version >= 6) {
-            int count = input.readInt();
-            budget.elements(count);
-            if (count > 4096) throw new IOException("Run configuration exceeds entry limit");
-            if (count != 0) configuration = new LinkedHashMap<>();
-            for (int i = 0; i < count; i++) {
-                String key = readString(input, limits, remaining.getAsLong(), budget);
-                String value = readString(input, limits, remaining.getAsLong(), budget);
-                if (key.isBlank() || configuration.putIfAbsent(key, value) != null)
-                    throw new IOException("Invalid or duplicate run configuration key");
-            }
-        }
-        List<LossPoint> history;
-        if (version >= 7) {
-            int count = input.readInt();
-            budget.elements(count);
-            if (count > RunMetrics.MAX_LOSS_HISTORY) throw new IOException("Loss history exceeds entry limit");
-            history = new ArrayList<>(count);
-            for (int i = 0; i < count; i++) history.add(new LossPoint(input.readLong(),
-                    readPresent(input) ? OptionalDouble.of(input.readDouble()) : OptionalDouble.empty(),
-                    readPresent(input) ? OptionalDouble.of(input.readDouble()) : OptionalDouble.empty()));
-        } else {
-            history = last.stream().map(LossPoint::from).toList();
-        }
+        int points = input.readInt();
+        budget.elements(points);
+        if (points > RunMetrics.MAX_LOSS_HISTORY) throw new IOException("Loss history exceeds entry limit");
+        var history = new ArrayList<LossPoint>(points);
+        for (int i = 0; i < points; i++) history.add(new LossPoint(input.readLong(),
+                readPresent(input) ? OptionalDouble.of(input.readDouble()) : OptionalDouble.empty(),
+                readPresent(input) ? OptionalDouble.of(input.readDouble()) : OptionalDouble.empty()));
         var metrics = new RunMetrics(stage, training, validation, last, monitor, learningRate, plateau, accumulation, history);
         return new Metadata(options, source, progress, metrics, validationSource, configuration);
     }
 
-    record Metadata(RunOptions options, BatchSourceState source, RunProgress progress, RunMetrics metrics,
+    private record Metadata(RunOptions options, BatchSourceState source, RunProgress progress, RunMetrics metrics,
                     Optional<BatchSourceState> validationSource, Map<String, String> configuration) {
-        RunCheckpoint attach(ModelArtifact model) {
-            return attach(model, Optional.empty(), false, Optional.empty());
-        }
-
         RunCheckpoint attach(ModelArtifact model, Optional<RunCheckpoint.PendingBestSave> pending,
                              boolean publishedBest, Optional<String> bestDestinationVersion) {
             return new RunCheckpoint(model, options, source, progress, metrics, validationSource, configuration,
@@ -513,7 +486,7 @@ final class RunSectionCodec {
         }
     }
 
-    static final class BoundedInput extends InputStream {
+    private static final class BoundedInput extends InputStream {
         private final InputStream source;
         private long remaining;
 

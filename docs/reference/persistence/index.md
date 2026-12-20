@@ -25,7 +25,7 @@ flowchart LR
 | Reopen a model for inference or restore a captured training program and its state | [`ModelArtifact` and `Artifacts`](artifacts.md) for a SYNMODEL file | A compatible runtime to execute the stored logical program. The artifact has no acknowledged source position. |
 | Continue a data-driven training run | [`RunCheckpoint` and `RunFiles`](runs.md) for a SYNMODEL file with continuation | Compatible sources and target runtime. The file adds acknowledged cursors and run/controller progress, not the dataset or its callbacks. |
 
-**Wire versions:** SYNSTATE writes V1. SYNMODEL writes V24 with or without a run section. See [formats](formats.md) and [run formats](runs.md#current-and-imported-formats) for explicit historical conversions.
+Synaptik stores state in [SYNSTATE V1](formats.md#synstate-v1-layout) and models in [SYNMODEL V24](formats.md#synmodel-v24). A model can include a [run continuation](runs.md#run-section).
 
 ## Related topics
 

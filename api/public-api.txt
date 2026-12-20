@@ -8,10 +8,6 @@ APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#maxRank:
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#maxStringBytes:int position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#maxTotalStringBytes:long position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactLimits#stateLimits:io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits position=7
-APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactMigration.Archive#hierarchy:java.util.Optional<io.github.pho001.synaptik.nn.model.ModelStructure> position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactMigration.Archive#model:io.github.pho001.synaptik.artifact.ModelArtifact position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactMigration.Opened#archive:io.github.pho001.synaptik.artifact.ArtifactMigration.Archive position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ArtifactMigration.Opened#versionToken:java.lang.String position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.Artifacts.Opened#artifact:io.github.pho001.synaptik.artifact.ModelArtifact position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.Artifacts.Opened#version:java.lang.String position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.CollectionAdjoints.GatherColumns#appendZero:boolean position=1
@@ -1414,8 +1410,6 @@ APPLICATION COMPONENT io.github.pho001.synaptik.training.schedule.LearningRateSt
 APPLICATION COMPONENT io.github.pho001.synaptik.training.schedule.LearningRateState#factor:double position=2
 APPLICATION COMPONENT io.github.pho001.synaptik.training.schedule.LearningRateState#updates:long position=0
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ArtifactLimits#<init>(long,int,int,int,long,int,int,io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits):void public
-APPLICATION CTOR io.github.pho001.synaptik.artifact.ArtifactMigration.Archive#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,java.util.Optional<io.github.pho001.synaptik.nn.model.ModelStructure>):void public
-APPLICATION CTOR io.github.pho001.synaptik.artifact.ArtifactMigration.Opened#<init>(io.github.pho001.synaptik.artifact.ArtifactMigration.Archive,java.lang.String):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.Artifacts.Opened#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,java.lang.String):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.CollectionAdjoints.GatherColumns#<init>(long[],boolean):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.CollectionAdjoints.ScatterColumns#<init>(long[],long):void public
@@ -2512,22 +2506,6 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#maxStringBy
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#maxTotalStringBytes():long public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#stateLimits():io.github.pho001.synaptik.artifact.checkpoint.CheckpointLimits public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactLimits#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#load(java.nio.file.Path):io.github.pho001.synaptik.artifact.ArtifactMigration.Archive public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#migrate(java.nio.file.Path,java.nio.file.Path):void public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#open(java.nio.file.Path,io.github.pho001.synaptik.artifact.ArtifactLimits):io.github.pho001.synaptik.artifact.ArtifactMigration.Opened public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#profileProgramFingerprint(io.github.pho001.synaptik.artifact.ArtifactMigration.Archive):java.lang.String public static
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#promoteDefinition(io.github.pho001.synaptik.artifact.ArtifactMigration.Archive):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration#readFrom(java.io.InputStream,long,io.github.pho001.synaptik.artifact.ArtifactLimits):io.github.pho001.synaptik.artifact.ArtifactMigration.Archive public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Archive#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Archive#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Archive#hierarchy():java.util.Optional<io.github.pho001.synaptik.nn.model.ModelStructure> public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Archive#model():io.github.pho001.synaptik.artifact.ModelArtifact public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Archive#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Opened#archive():io.github.pho001.synaptik.artifact.ArtifactMigration.Archive public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Opened#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Opened#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Opened#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Opened#versionToken():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactPaths#followsPublication(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactPaths#samePublicationPath(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactPaths#sameTarget(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
@@ -3850,16 +3828,7 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#toString()
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#training():io.github.pho001.synaptik.execution.run.MetricProgress public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#trainingOnly():io.github.pho001.synaptik.execution.run.RunMetrics public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMetrics#validation():java.util.Optional<io.github.pho001.synaptik.execution.run.ValidationProgress> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#load(java.nio.file.Path):io.github.pho001.synaptik.execution.run.RunMigration.AdmittedRun public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#load(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpointLimits):io.github.pho001.synaptik.execution.run.RunMigration.AdmittedRun public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#loadModel(java.nio.file.Path):io.github.pho001.synaptik.execution.run.RunMigration.AdmittedRun public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#loadModel(java.nio.file.Path,io.github.pho001.synaptik.execution.run.RunCheckpointLimits):io.github.pho001.synaptik.execution.run.RunMigration.AdmittedRun public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#migrate(java.nio.file.Path,java.nio.file.Path):void public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#migrateModel(java.nio.file.Path,java.nio.file.Path):void public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration#migratePipeline(java.nio.file.Path,java.nio.file.Path):void public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration.AdmittedRun#archive():io.github.pho001.synaptik.artifact.ArtifactMigration.Archive public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration.AdmittedRun#checkpoint():io.github.pho001.synaptik.execution.run.RunCheckpoint public
-APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunMigration.AdmittedRun#promoteDefinition():io.github.pho001.synaptik.execution.run.RunCheckpoint public throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunOptions#accumulationSteps():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunOptions#accumulationSteps(int):io.github.pho001.synaptik.execution.run.RunOptions public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunOptions#epochs():long public
@@ -8413,9 +8382,6 @@ APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.training.schedule.LearningRateState#updates():long public
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ArtifactLimits final public record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.artifact.ArtifactMigration final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.artifact.ArtifactMigration.Archive final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.artifact.ArtifactMigration.Opened final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ArtifactPaths final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.Artifacts final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.Artifacts.Opened final public static record extends java.lang.Record
@@ -8603,7 +8569,6 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunCheckpointLimits fin
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunFiles final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunMetrics final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunMigration final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunMigration.AdmittedRun final public static class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunOptions final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunPhase final public enum extends java.lang.Enum<io.github.pho001.synaptik.execution.run.RunPhase>
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunProgress final public record extends java.lang.Record

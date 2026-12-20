@@ -51,7 +51,7 @@ This preserves an INT64 value beyond double's exact integer range. The explicit 
 the checksum; the receiving schema is declared independently of the encoded metadata. The empty
 projection also demonstrates that projection is a declaration subset, not byte truncation.
 
-## SYNMODEL versions and historical admission
+## SYNMODEL V24
 
 The V24 block contains, in order:
 
@@ -63,26 +63,9 @@ The V24 block contains, in order:
 
 The V24 descriptions record (type ID `936`) contains, in order: authored structure, metadata, annotations, ports, declared dimensions and an optional presentation precision for captured tensor inference. That precision is separate from application metadata and does not change the stored graph.
 
-`ModelMetadata` stores portable `properties` and `graphProperties` alongside a separate `applicationProperties` map for local settings. The same key may have a different value in each map. All three maps count towards the same metadata limits. Application settings survive native saves and do not change phase identities or run continuation. ONNX exports only the two portable maps. The historical V22 record (type ID `933`) instead contains standalone legacy structure as its second field, and no separate precision field. V24 cannot write standalone legacy structure. Phase encodings, origin receipts, nested SYNSTATE V1, and program ABI, profile and run identities are unchanged from V22.
+`ModelMetadata` stores portable `properties` and `graphProperties` alongside a separate `applicationProperties` map for local settings. The same key may have a different value in each map. All three maps count towards the same metadata limits. Application settings survive native saves and do not change phase identities or run continuation. ONNX exports only the two portable maps.
 
-**Reader admission:** `Artifacts.load`, `open` and `readFrom` admit V24 only. `ArtifactMigration.load`, `open` and `readFrom` explicitly admit V1–V22 only, without conversion. The archive owns any detached historical hierarchy separately from the executable `ModelProgram`. `ArtifactMigration.migrate` preserves the frozen phases and exact named values and requires a new destination. For every historical version, a legacy NN hierarchy becomes editable source only when verified against the saved inference. Conversion rejects unverifiable declarations. Programs without NN declarations remain captured; this includes default raw Java `Custom` placeholders and canonical captured projections. V22 and V24 file reads associate the run section with the file's directory; stream reads do not. Use `RunMigration.migrateModel` to convert a document with a continuation, including exact resume from V22.
-
-Historical imports are deliberate frozen layouts, not “best effort” interpretation using today's record shapes:
-
-| Version | Import behavior |
-|---|---|
-| V1 | Frozen layout with empty metrics and no evaluation graph |
-| V2 | Metrics but no learning-rate metadata |
-| V3 | Scheduled training, no parameter groups/accumulation |
-| V4 | Frozen model layout without frontend structure metadata |
-| V5 | Optional detached frontend structure and default inference port names |
-| V6 | Adds explicit public inference port names |
-| V21 | Monolithic program encoding supporting aliased publications |
-| V22 | Sectioned encoding with optional run continuation and a separate legacy structure field |
-
-V1–V3 use the historical explicit three-field SGD layout with zero dampening and no Nesterov. V1–V4 lack frontend structure. Loading does not invent missing construction callbacks or native executables. Program objects/collections/strings/depth/rank are bounded by `ArtifactLimits`, and embedded state by its nested `CheckpointLimits`.
-
-Historical SYNAPRUN V1–V7 files are expressly converted by `RunMigration`. V22 and V24 store run continuation alongside (not around a duplicate of) the model and state. See the [run reference](runs.md).
+`Artifacts.load`, `open` and `readFrom` accept only V24. File reads associate the run section with the file's directory. Stream reads require an explicit base for relative paths. A [run continuation](runs.md) shares the model and state in the same document.
 
 ## Atomic file publication
 

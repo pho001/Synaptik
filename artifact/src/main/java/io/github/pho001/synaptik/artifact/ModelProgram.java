@@ -27,7 +27,6 @@ import java.util.stream.IntStream;
 /**
  * Tensor-free logical inference program, optional training program and shape specialization.
  * A hierarchy is available only as part of an authored source. Captured inference has neither.
- * Standalone historical descriptions belong to {@link ArtifactMigration.Archive}, not to the executable program.
  * The graph and its state/publication bindings define the positional inference ABI. Optional names
  * label those positions. Defaulted inputs expose read-only state bindings without changing that ABI.
  * Optional source metadata describes the original model and graph.

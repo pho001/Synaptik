@@ -57,7 +57,7 @@ enum StudioArtifact {
         Path document = Experiment.open(path);
         var kind = named(document);
         if (kind == ONNX_MODEL) throw new IOException("Use Import ONNX to open this model: " + document);
-        if (kind != MODEL_FILE) throw new IOException("Choose a .synmodel model file. Migrate older native files before opening them: " + document);
+        if (kind != MODEL_FILE) throw new IOException("Choose a current .synmodel file: " + document);
         return document;
     }
 

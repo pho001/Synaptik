@@ -1,6 +1,5 @@
 package io.github.pho001.synaptik.artifact;
 
-import io.github.pho001.synaptik.artifact.internal.LegacyV22Fixture;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
@@ -9,9 +8,7 @@ import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.layers.recurrent.RecurrentInitialState;
 import io.github.pho001.synaptik.nn.layers.recurrent.SequenceLengths;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -24,17 +21,12 @@ import java.lang.foreign.ValueLayout;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AuthoredRecurrentFactoriesTest {
     @Test void acceptsExternallyProvidedParameterWithoutInventingAnInitializer(@TempDir Path temp) throws IOException {
@@ -69,55 +61,6 @@ class AuthoredRecurrentFactoriesTest {
         var revision = ModelRevision.open(Artifacts.load(path));
         assertEquals(37L, revision.build(true).artifact().state().data(name).get(ValueLayout.JAVA_LONG_UNALIGNED, 0));
         assertEquals(0L, revision.build(false).artifact().state().data(name).get(ValueLayout.JAVA_LONG_UNALIGNED, 0));
-    }
-
-    @ParameterizedTest
-    @EnumSource(value = PrecisionPolicy.class, names = {"FLOAT32", "FLOAT16", "BFLOAT16", "MIXED_FLOAT16", "MIXED_BFLOAT16"})
-    void infersMissingHistoricalRecurrentPrecisionAndKeepsTheFrozenPhase(PrecisionPolicy policy, @TempDir Path temp)
-            throws IOException {
-        boolean cell = policy != PrecisionPolicy.FLOAT32;
-        var input = new TensorDescriptor(policy.parameterType(), cell ? Shape.of(1, 3) : Shape.of(2, 1, 3));
-        var initialization = InitializationOptions.defaults(23);
-        var original = cell ? Recurrent.rnnCell("cell", input, 2, policy, initialization)
-                : Recurrent.bidirectionalLstm("stack", input, 2, RecurrentInitialState.INPUT, SequenceLengths.SHARED_INPUT,
-                        policy, initialization);
-        var slot = original.parameters().getFirst();
-        var bytes = original.initialState().data(slot).toArray(ValueLayout.JAVA_BYTE);
-        bytes[0] ^= 1;
-        var learned = original.initialState(Map.of(slot, bytes));
-        var captured = ModelPreparation.inference(original, learned);
-        var boundary = new LayerInfo(cell ? "cell" : "stack", cell ? "RNNCell" : "BidirectionalLSTM",
-                original.inputDescriptors(), original.outputDescriptors(), original.parameters());
-        var attributes = cell
-                ? Map.of("hiddenSize", "2", "initialState", "INPUT", "bias", "true", "direction", "FORWARD")
-                : Map.of("hiddenSize", "2", "initialState", "INPUT", "bias", "true", "lengthAware", "true");
-        var detached = new ModelStructure(boundary, List.of(), attributes);
-        var graph = captured.program().inference();
-        var historical = new ModelProgram(graph, Optional.empty(), Map.of());
-        var path = temp.resolve("recurrent-v22.synmodel");
-        LegacyV22Fixture.save(path, new ArtifactMigration.Archive(new ModelArtifact(historical, learned), Optional.of(detached)));
-
-        var archive = ArtifactMigration.load(path);
-        var saved = archive.model();
-        assertTrue(saved.program().source().isEmpty());
-        assertFalse(archive.hierarchy().orElseThrow().attributes().containsKey("precision"));
-        var promoted = ArtifactMigration.promoteDefinition(archive);
-        assertEquals(graph, promoted.program().inference());
-        assertEquals(saved.program().inputNames(), promoted.program().inputNames());
-        assertEquals(saved.program().outputNames(), promoted.program().outputNames());
-        var current = temp.resolve("recurrent.synmodel");
-        Artifacts.save(current, promoted);
-        var revision = ModelRevision.open(Artifacts.load(current));
-        assertEquals(cell ? "RNNCell" : "BidirectionalLSTM", revision.definition().layer().kind());
-        var reopened = revision.build(true);
-        var model = reopened.model().orElseThrow();
-        assertEquals(policy, model.precision());
-        assertEquals(original.inputDescriptors(), model.inputDescriptors());
-        assertEquals(original.outputDescriptors(), model.outputDescriptors());
-        assertEquals(original.schema().entries(), reopened.retained());
-        assertEquals(graph, reopened.artifact().program().inference());
-        for (var entry : original.schema().entries())
-            assertEquals(-1L, learned.data(entry.name()).mismatch(reopened.artifact().state().data(entry.name())), entry.name());
     }
 
     @Test void distinctDirectionsRetainTheirOwnersAndSeedsAfterReopening(@TempDir Path temp) throws IOException {

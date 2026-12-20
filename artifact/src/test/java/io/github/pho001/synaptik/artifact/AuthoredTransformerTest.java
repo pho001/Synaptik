@@ -10,8 +10,6 @@ import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -19,34 +17,17 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AuthoredTransformerTest {
-    @Test void promotesFrozenV22DecoderWithMaskedTargetAndMemory(@TempDir Path temp) throws IOException {
-        // The V22 SDK's BLOCKS and TRANSFORMERS traces produced identical bytes for
-        // dec: 2 heads, FFN width 6, FLOAT32, seed 19, both padding masks, RMS_NORM.
-        var archive = temp.resolve("decoder-mask-rms-v22.synmodel");
-        try (var fixture = getClass().getResourceAsStream("/legacy/" + archive.getFileName())) {
-            assertNotNull(fixture);
-            Files.copy(fixture, archive);
-        }
-        assertEquals(22, ByteBuffer.wrap(Files.readAllBytes(archive)).getInt(Long.BYTES));
-        var historical = ArtifactMigration.load(archive);
-        var saved = historical.model();
-        assertTrue(saved.program().source().isEmpty());
-        assertEquals("TransformerDecoder", historical.hierarchy().orElseThrow().layer().kind());
-
-        var current = temp.resolve("promoted-decoder.synmodel");
-        ArtifactMigration.migrate(archive, current);
-        var promoted = Artifacts.load(current);
-        assertEquals(saved.program().inference(), promoted.program().inference());
-        assertEquals(saved.program().inputNames(), promoted.program().inputNames());
-        assertEquals(saved.program().outputNames(), promoted.program().outputNames());
-        assertEquals(saved.state().schema(), promoted.state().schema());
-        for (var entry : saved.state().schema().entries())
-            assertEquals(-1L, saved.state().data(entry.name()).mismatch(promoted.state().data(entry.name())), entry.name());
-        var revision = ModelRevision.open(promoted);
+    @Test void reopensDecoderWithMaskedTargetAndMemory(@TempDir Path temp) throws IOException {
+        var data = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 4));
+        var decoder = TransformerDecoder.create("dec", data, data.withShape(Shape.of(1, 3, 6)),
+                TransformerDecoder.Options.defaults(2, 6, PrecisionPolicy.FLOAT32, 19)
+                        .paddingMask(true).normalization(TransformerNormalization.RMS_NORM));
+        var path = temp.resolve("decoder.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(decoder, decoder.initialState()));
+        var revision = ModelRevision.open(Artifacts.load(path));
         var source = revision.authoredSource().orElseThrow();
         assertEquals("TransformerDecoder", source.structure().layer().kind());
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2, 4));

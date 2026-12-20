@@ -1,6 +1,5 @@
 package io.github.pho001.synaptik.execution;
 
-import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.Model;
@@ -21,7 +20,6 @@ import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.IOException;
 import java.lang.foreign.MemorySegment;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,7 +30,6 @@ import static java.lang.foreign.ValueLayout.JAVA_DOUBLE_UNALIGNED;
 import static java.lang.foreign.ValueLayout.JAVA_LONG_UNALIGNED;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class TrainingStepPersistenceTest {
     private static final Shape MATRIX = Shape.of(1, 1);
@@ -44,22 +41,12 @@ class TrainingStepPersistenceTest {
     Path directory;
 
     @Test
-    void explicitlyMigratedV21FixtureKeepsItsProgramAndPendingUpdate() throws Exception {
-        // Pre-cutover SDK c555030a2c wrote this file after ACCUMULATE on [1], target [0].
-        var path = directory.resolve("original.synmodel");
-        try (var fixture = getClass().getResourceAsStream("training-partial-v21.synmodel")) {
+    void reopensPartialAccumulationWithTheExactPendingUpdate() throws Exception {
+        var path = directory.resolve("partial.synmodel");
+        try (var fixture = getClass().getResourceAsStream("training-partial.synmodel")) {
             Files.copy(fixture, path);
         }
-        assertThrows(IOException.class, () -> Artifacts.load(path));
-        var archive = ArtifactMigration.load(path);
-        var legacy = archive.model();
-        assertEquals("1f165b3ac717039dcb3d7ff75e1113718ce5617d7e342e50d9af7a532a5b544d",
-                ArtifactMigration.profileProgramFingerprint(archive));
-        var rewritten = directory.resolve("migrated.synmodel");
-        ArtifactMigration.migrate(path, rewritten);
-        var frozen = Artifacts.load(rewritten);
-        assertEquals(Artifacts.programFingerprint(legacy.program()), Artifacts.programFingerprint(frozen.program()));
-        assertState(legacy.state(), frozen.state());
+        var frozen = Artifacts.load(path);
 
         var model = Model.builder().inputExact(F64).precision(PrecisionPolicy.FLOAT64)
                 .named("projection").linear(1, true).build();
@@ -74,8 +61,8 @@ class TrainingStepPersistenceTest {
                          .optimizer(new Sgd(.125, .5, 0)).parameterGroup(new ParameterGroup(List.of(WEIGHT),
                                  new Adam(.125, .5, .75, .5, .25)))
                          .learningRate(LearningRateSchedule.warmupCosine(2, 4)).gradientAccumulation().compile();
-                 var reopened = execution.load(rewritten).compileTraining();
-                 var cleared = execution.load(rewritten).compileTraining();
+                 var reopened = execution.load(path).compileTraining();
+                 var cleared = execution.load(path).compileTraining();
                  var input = runtime.upload(F64, value(2).data());
                  var target = runtime.upload(F64, value(.5).data())) {
                 uninterrupted.run(List.of(value(1), value(0)), GradientMode.ACCUMULATE);

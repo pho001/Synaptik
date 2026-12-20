@@ -26,9 +26,6 @@ class ModelInspectorTest {
         var oldName = directory.resolve("old-name.model");
         Files.copy(file, oldName);
         assertThrows(IOException.class, () -> ArtifactInspection.open(oldName));
-        var legacy = Path.of(getClass().getResource("/legacy/run-v4.synrun").toURI());
-        var renamed = Files.copy(legacy, directory.resolve("renamed-legacy.synmodel"));
-        assertThrows(IOException.class, () -> ArtifactInspection.open(renamed));
         var checkpoint = ExperimentFixture.checkpoint(directory);
         var run = ArtifactInspection.open(checkpoint);
         assertEquals(checkpoint, run.options().run());

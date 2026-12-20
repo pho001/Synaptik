@@ -3,8 +3,6 @@ package io.github.pho001.synaptik.artifact.internal;
 import io.github.pho001.synaptik.artifact.*;
 import io.github.pho001.synaptik.graph.capture.*;
 import io.github.pho001.synaptik.graph.ir.*;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.*;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -84,24 +82,16 @@ class ProgramCodecTest {
         assertThrows(IllegalArgumentException.class, () -> ProgramValidation.validate(program(invalid)));
     }
 
-    @Test void runtimeRankGridSampleRequiresItsOwnWireVersion() throws Exception {
+    @Test void preservesRuntimeRankGridSample() throws Exception {
         var data = new TensorDescriptor(DataType.FLOAT32, Shape.unranked());
         var sample = new Operation.RuntimeGridSample(GridSampleOps.Mode.CUBIC, GridSampleOps.Padding.REFLECTION, false);
         var original = program(new Graph(List.of(value(0, data), value(1, data), value(2, data)),
                 List.of(node(0, sample, List.of(id(0), id(1)), List.of(id(2)))),
                 List.of(id(0), id(1)), List.of(id(2))));
-        int version = ProgramCodec.version(original);
-        assertEquals(18, version);
-        byte[] encoded = encode(original);
-        var restored = ProgramCodec.read(new ByteArrayInputStream(encoded), LIMITS, encoded.length, version);
-        assertEquals(sample, primitive(restored));
-        assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(encoded), LIMITS, encoded.length,
-                ProgramCodec.STATE_ONLY_KERNEL_VERSION));
-        assertThrows(IOException.class, () -> ProgramCodec.writeWithValues(new ByteArrayOutputStream(), original, Map.of(),
-                LIMITS, ProgramCodec.STATE_ONLY_KERNEL_VERSION));
+        assertEquals(sample, primitive(roundTrip(original)));
     }
 
-    @Test void runtimeRankGridSampleVjpRequiresV19EvenAfterForwardSampling() throws Exception {
+    @Test void preservesRuntimeRankGridSampleVjpAfterForwardSampling() throws Exception {
         var unranked = new TensorDescriptor(DataType.FLOAT32, Shape.unranked());
         var sample = new Operation.RuntimeGridSample(GridSampleOps.Mode.CUBIC, GridSampleOps.Padding.REFLECTION, true);
         var vjp = new Operation.RuntimeGridSampleVjp(sample);
@@ -111,47 +101,28 @@ class ProgramCodecTest {
                         node(1, vjp, List.of(id(0), id(1), id(2)), List.of(id(3), id(4)))),
                 List.of(id(0), id(1)), List.of(id(3), id(4)));
         var original = program(graph);
-        var legacy = single(new Operation.Full(Shape.scalar(), ScalarValue.float32(1)), F32);
-        assertEquals(5, ProgramCodec.version(legacy));
-        assertEquals(primitive(legacy), primitive(roundTrip(legacy)));
-        int version = ProgramCodec.version(original);
-        assertEquals(19, version);
         assertEquals(917, WireTypes.entry(vjp).id);
-        byte[] encoded = encode(original);
-        var restored = ProgramCodec.read(new ByteArrayInputStream(encoded), LIMITS, encoded.length, version);
+        var restored = roundTrip(original);
         ProgramValidation.validate(restored);
         assertEquals(graph, restored.inference().graph().graph());
-        assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(encoded), LIMITS, encoded.length,
-                ProgramCodec.RUNTIME_GRID_SAMPLE_VERSION));
-        assertThrows(IOException.class, () -> ProgramCodec.writeWithValues(new ByteArrayOutputStream(), original, Map.of(),
-                LIMITS, ProgramCodec.RUNTIME_GRID_SAMPLE_VERSION));
     }
 
-    @Test void staticFourierRequiresV20AndPreservesOddInverseLength() throws Exception {
+    @Test void staticFourierPreservesOddInverseLength() throws Exception {
         var input = new TensorDescriptor(DataType.FLOAT64, Shape.of(129, 2));
         var fft = new LinearOperation.Fourier(257, true, true);
         var output = OperationInference.infer(fft, List.of(input)).getFirst();
         assertEquals(Shape.of(257, 1), output.shape());
         var original = program(new Graph(List.of(value(0, input), value(1, output)),
                 List.of(node(0, fft, List.of(id(0)), List.of(id(1)))), List.of(id(0)), List.of(id(1))));
-        assertEquals(20, ProgramCodec.version(original));
         assertEquals(fft, primitive(roundTrip(original)));
-        byte[] encoded = encode(original);
-        assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(encoded), LIMITS, encoded.length, 19));
-        assertThrows(IOException.class, () -> ProgramCodec.writeWithValues(new ByteArrayOutputStream(), original, Map.of(), LIMITS, 19));
     }
 
-    @Test void repeatedLogicalPublicationsRequireV21WithoutChangingV6ForIndependentOutputs() throws Exception {
+    @Test void preservesRepeatedLogicalPublications() throws Exception {
         var graph = new Graph(List.of(value(0, F32)), List.of(), List.of(id(0)), List.of(id(0)));
-        assertEquals(6, ProgramCodec.version(program(graph).withPortNames(List.of("x"), List.of("out"))));
         var aliased = new CapturedGraph(graph, List.of(id(0), id(0)), List.of());
         var stateful = new StatefulGraph(aliased, new StateSchema(List.of()), List.of(), 2);
         var named = new ModelProgram(stateful, Optional.empty(), Map.of()).withPortNames(List.of("x"), List.of("a", "b"));
-        assertEquals(21, ProgramCodec.version(named));
         assertEquals(named, roundTrip(named));
-        byte[] encoded = encode(named);
-        assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(encoded), LIMITS, encoded.length, 20));
-        assertThrows(IOException.class, () -> ProgramCodec.writeWithValues(new ByteArrayOutputStream(), named, Map.of(), LIMITS, 20));
     }
 
     @Test void retainsExecutablePrimitiveMetadataAndNumericalValues() throws Exception {
@@ -370,23 +341,6 @@ class ProgramCodecTest {
                 Artifacts.programFingerprint(equivalent.withDimensions(Map.of(axis, 8L))));
     }
 
-    @Test void historicalProfileKeepsReferencesBetweenTheGraphAndDetachedHierarchy() throws Exception {
-        var graph = new Graph(List.of(value(0, F32)), List.of(), List.of(id(0)), List.of(id(0)));
-        var program = program(graph);
-        var hierarchy = new ModelStructure(new LayerInfo("identity", "Identity", List.of(F32), List.of(F32),
-                List.of()), List.of(), Map.of());
-        var bytes = new ByteArrayOutputStream();
-        ProgramCodec.writeHistoricalProfile(new DataOutputStream(bytes), program, Optional.of(hierarchy), LIMITS);
-        var in = new DataInputStream(new ByteArrayInputStream(bytes.toByteArray()));
-        int version = in.readInt();
-        var restored = ProgramCodec.readWithValues(in, LIMITS, bytes.size() - Integer.BYTES, version);
-        assertEquals(program, restored.program());
-        var restoredHierarchy = restored.hierarchy().orElseThrow();
-        assertEquals(hierarchy, restoredHierarchy);
-        var decoded = restored.program().inference().graph().graph();
-        assertSame(decoded.value(decoded.inputs().getFirst()).descriptor(), restoredHierarchy.layer().inputs().getFirst());
-    }
-
     @Test void preservesMultipleLongDeviceGroupKeysWithoutChangingTheProfile() throws Exception {
         var graph = new Graph(List.of(value(0, F32), value(1, F32)),
                 List.of(node(0, new Operation.Neg(), List.of(id(0)), List.of(id(1)))), List.of(id(0)), List.of(id(1)));
@@ -525,18 +479,16 @@ class ProgramCodecTest {
         assertThrows(IllegalArgumentException.class, () -> ProgramValidation.validate(invalid));
         assertThrows(IllegalArgumentException.class, () -> new ModelArtifact(invalid,
                 StateSnapshot.of(new StateSchema(List.of()), Map.of())));
-        assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(encode(valid)),
-                LIMITS, encode(valid).length, 1));
     }
 
     @Test void readsExactlyOneProgramAndBorrowsBothStreams() throws Exception {
         var output = new BorrowedOutput();
         ModelProgram original = single(new Operation.Full(Shape.scalar(), ScalarValue.float32(3)), F32);
-        ProgramCodec.write(output, original, LIMITS);
+        write(output, original, LIMITS);
         output.write(0x6b);
         assertFalse(output.closed);
         var input = new BorrowedInput(output.toByteArray());
-        assertEquals(original, ProgramCodec.read(input, LIMITS, output.size()));
+        assertEquals(original, read(input, LIMITS, output.size() - 1));
         assertEquals(0x6b, input.read());
         assertFalse(input.closed);
     }
@@ -602,10 +554,10 @@ class ProgramCodecTest {
                 limits(LIMITS.maxObjects(), LIMITS.maxCollectionElements(), LIMITS.maxTotalStringBytes(), 2, LIMITS.maxRank()),
                 limits(LIMITS.maxObjects(), LIMITS.maxCollectionElements(), LIMITS.maxTotalStringBytes(), LIMITS.maxDepth(), 1));
         for (ArtifactLimits limit : restricted) {
-            assertThrows(IOException.class, () -> ProgramCodec.write(new ByteArrayOutputStream(), original, limit));
-            assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(encoded), limit, encoded.length));
+            assertThrows(IOException.class, () -> write(new ByteArrayOutputStream(), original, limit));
+            assertThrows(IOException.class, () -> read(new ByteArrayInputStream(encoded), limit, encoded.length));
         }
-        assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(encoded), LIMITS, encoded.length - 1));
+        assertThrows(IOException.class, () -> read(new ByteArrayInputStream(encoded), LIMITS, encoded.length - 1));
     }
 
     @Test void backwardReferencesCannotBypassExpandedGraphDepthLimits() throws Exception {
@@ -621,8 +573,8 @@ class ProgramCodecTest {
         byte[] encoded = encode(program);
         ArtifactLimits shallow = limits(LIMITS.maxObjects(), LIMITS.maxCollectionElements(),
                 LIMITS.maxTotalStringBytes(), 16, LIMITS.maxRank());
-        assertThrows(IOException.class, () -> ProgramCodec.write(new ByteArrayOutputStream(), program, shallow));
-        assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(encoded), shallow, encoded.length));
+        assertThrows(IOException.class, () -> write(new ByteArrayOutputStream(), program, shallow));
+        assertThrows(IOException.class, () -> read(new ByteArrayInputStream(encoded), shallow, encoded.length));
     }
 
     @Test void validatesLongFlatGraphsWithoutRecursiveGraphTraversal() {
@@ -641,7 +593,7 @@ class ProgramCodecTest {
         byte[] encoded = encode(single(new Operation.Full(Shape.scalar(), ScalarValue.float32(3)), F32));
         for (int size = 0; size < encoded.length; size++) {
             byte[] truncated = Arrays.copyOf(encoded, size);
-            assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(truncated), LIMITS, truncated.length));
+            assertThrows(IOException.class, () -> read(new ByteArrayInputStream(truncated), LIMITS, truncated.length));
         }
     }
 
@@ -728,17 +680,28 @@ class ProgramCodecTest {
     private static Operation primitive(ModelProgram program) {
         return ((GraphOperation.Primitive) program.inference().graph().graph().nodes().getFirst().operation()).operation();
     }
+    private static void write(OutputStream stream, ModelProgram program, ArtifactLimits limits) throws IOException {
+        ProgramCodec.writePart(stream, WireTypes.ProgramRoot.of(program), WireTypes.ProgramRoot.class,
+                new ProgramCodec.Budget(limits), new ProgramCodec.Extents(), false, false, false);
+    }
+
+    private static ModelProgram read(InputStream stream, ArtifactLimits limits, long size) throws IOException {
+        var root = (WireTypes.ProgramRoot) ProgramCodec.readPart(stream, WireTypes.ProgramRoot.class, size,
+                new ProgramCodec.Budget(limits), new ProgramCodec.Extents(), false);
+        return root.program();
+    }
+
     private static byte[] encode(ModelProgram program) throws IOException {
         var output = new ByteArrayOutputStream();
-        ProgramCodec.write(output, program, LIMITS);
+        write(output, program, LIMITS);
         return output.toByteArray();
     }
     private static ModelProgram roundTrip(ModelProgram program) throws IOException {
         byte[] bytes = encode(program);
-        return ProgramCodec.read(new ByteArrayInputStream(bytes), LIMITS, bytes.length, ProgramCodec.version(program));
+        return read(new ByteArrayInputStream(bytes), LIMITS, bytes.length);
     }
     private static void assertDecodeFails(byte[] bytes) {
-        assertThrows(IOException.class, () -> ProgramCodec.read(new ByteArrayInputStream(bytes), LIMITS, bytes.length));
+        assertThrows(IOException.class, () -> read(new ByteArrayInputStream(bytes), LIMITS, bytes.length));
     }
     private static void putInt(byte[] bytes, int offset, int value) { ByteBuffer.wrap(bytes).putInt(offset, value); }
     private static int find(byte[] bytes, byte[] pattern) {

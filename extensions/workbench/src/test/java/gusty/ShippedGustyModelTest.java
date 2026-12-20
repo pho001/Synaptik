@@ -1,6 +1,5 @@
 package gusty;
 
-import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelRevision;
@@ -28,31 +27,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ShippedGustyModelTest {
     private static final Path SHIPPED = Path.of("examples/gusty/forecast.synmodel");
-    // The pre-promotion V22 delivery decoded to exactly the same program and state as this V5 archive.
-    private static final Path ARCHIVE = Path.of("src/test/resources/legacy/gusty-forecast-v5.synmodel");
 
-    @Test void nativeDeliveryRetainsExactFrozenProgramAndState() throws IOException {
-        var archived = ArtifactMigration.load(ARCHIVE).model();
+    @Test void forecastHeadCanBeEditedWithoutChangingState() throws IOException {
         var shipped = Artifacts.load(SHIPPED);
-        var rejected = assertThrows(IOException.class, () -> ArtifactMigration.load(SHIPPED));
-        assertTrue(rejected.getMessage().contains("V24") || rejected.getMessage().contains("version 24"), rejected::getMessage);
-        var old = archived.program();
-        var current = shipped.program();
         assertSignature(shipped, 4);
-        assertEquals(old.tensorInference(), current.tensorInference());
-        assertEquals(old.structuredInference(), current.structuredInference());
-        assertEquals(old.training(), current.training());
-        assertEquals(old.statefulTraining(), current.statefulTraining());
-        assertEquals(old.evaluation(), current.evaluation());
-        // Promotion makes the implicit V5 port names explicit without changing the public signature.
-        assertEquals(old.inputNames(), current.inputNames());
-        assertEquals(old.outputNames(), current.outputNames());
-        assertEquals(old.dimensions(), current.dimensions());
-        assertEquals(old.metadata(), current.metadata());
-        assertEquals(old.inputDefaults(), current.inputDefaults());
-        assertEquals(old.annotations(), current.annotations());
-        assertEquals(archived.runSection(), shipped.runSection());
-        assertSameState(archived, shipped);
 
         var revision = ModelRevision.open(shipped);
         var source = revision.authoredSource().orElseThrow();

@@ -12,7 +12,6 @@ import io.github.pho001.synaptik.training.optimizer.Optimizer;
 import io.github.pho001.synaptik.training.optimizer.ParameterGroup;
 import io.github.pho001.synaptik.training.optimizer.Sgd;
 import io.github.pho001.synaptik.training.schedule.*;
-import java.io.IOException;
 import java.lang.foreign.ValueLayout;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -51,42 +50,6 @@ class GroupedAccumulationArtifactTest {
                 assertArrayEquals(expected.data(entry.name()).toArray(ValueLayout.JAVA_BYTE), reset.state().data(entry.name()).toArray(ValueLayout.JAVA_BYTE), entry.name());
             }
             assertEquals(new AccumulationState(100, 3), AccumulationState.from(trained.state(), optimizer));
-        }
-    }
-
-    @Test void genuineV3SgdAndScheduledAdamWUseExplicitPriorLayoutsAndRewriteAsV24() throws Exception {
-        for (String name : List.of("model-v3-sgd.synmodel", "model-v3-adamw.synmodel")) {
-            Path path = directory.resolve(name);
-            try (var input = getClass().getResourceAsStream("/legacy/" + name)) {
-                assertNotNull(input);
-                Files.copy(input, path);
-            }
-            assertEquals(3, ByteBuffer.wrap(Files.readAllBytes(path)).getInt(8));
-            var archive = ArtifactMigration.load(path);
-            assertTrue(archive.hierarchy().isEmpty());
-            var imported = archive.model();
-            var training = imported.program().training().orElseThrow();
-            assertTrue(training.parameterGroups().isEmpty());
-            assertTrue(training.accumulationClear().isEmpty());
-            if (name.contains("sgd")) {
-                var sgd = assertInstanceOf(Sgd.class, training.optimizer());
-                assertEquals(0, sgd.dampening());
-                assertFalse(sgd.nesterov());
-            } else {
-                assertInstanceOf(AdamW.class, training.optimizer());
-                assertTrue(training.learningRate().isPresent());
-                LearningRateState.from(imported.state(), training.optimizer());
-            }
-            var converted = directory.resolve("converted-" + name);
-            ArtifactMigration.migrate(path, converted);
-            assertEquals(24, ByteBuffer.wrap(Files.readAllBytes(converted)).getInt(Long.BYTES));
-            var restored = Artifacts.load(converted);
-            assertEquals(imported.program(), restored.program());
-            assertRawEquals(imported.state(), restored.state());
-            byte[] mislabeled = Files.readAllBytes(converted);
-            ByteBuffer.wrap(mislabeled).putInt(Long.BYTES, 3);
-            Files.write(converted, resign(mislabeled));
-            assertThrows(IOException.class, () -> ArtifactMigration.load(converted));
         }
     }
 

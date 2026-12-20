@@ -1,7 +1,6 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
 import io.github.pho001.synaptik.artifact.ArtifactLimits;
-import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
@@ -575,28 +574,19 @@ class ModelEditorTest {
         }
     }
 
-    @Test void migratesArchivedGustyV5WithoutLosingPortsWeightsPredictionOrEditing(@TempDir Path temp) throws Exception {
-        var legacy = Path.of("src/test/resources/legacy/gusty-forecast-v5.synmodel");
-        var migrated = temp.resolve("forecast.synmodel");
-        assertThrows(IOException.class, () -> ModelEditor.readSource(legacy, false));
-        var old = ArtifactMigration.load(legacy).model();
-        ArtifactMigration.migrate(legacy, migrated);
-        var loaded = ModelFixtures.load(migrated);
+    @Test void editingGustyPreservesPortsWeightsAndPrediction(@TempDir Path temp) throws Exception {
+        var inputFile = Files.copy(Path.of("examples/gusty/forecast.synmodel"), temp.resolve("forecast.synmodel"));
+        var old = Artifacts.load(inputFile);
+        var loaded = ModelFixtures.load(inputFile);
         var opened = loaded.artifact();
-        assertEquals(old.program().inputNames(), opened.program().inputNames());
-        assertEquals(old.program().outputNames(), opened.program().outputNames());
-        assertEquals(old.program().inputTypes(), opened.program().inputTypes());
-        assertEquals(old.program().outputTypes(), opened.program().outputTypes());
-        assertEquals(old.state().schema(), opened.state().schema());
-        for (var entry : old.state().schema().entries())
-            assertEquals(-1L, old.state().data(entry.name()).mismatch(opened.state().data(entry.name())), entry.name());
+        assertSnapshot(old.state(), opened.state());
         assertEquals("Wired", loaded.definition().layer().kind());
         assertTrue(ModelFixtures.hasDiagramNodes(loaded.definition()));
 
         var edited = temp.resolve("edited.synmodel");
         var direction = modelDirection(opened) == Direction.RIGHT ? Direction.DOWN : Direction.RIGHT;
         SwingUtilities.invokeAndWait(() -> {
-            var editor = new ModelEditor(migrated, loaded, () -> {});
+            var editor = new ModelEditor(inputFile, loaded, () -> {});
             try {
                 assertTrue(editor.editable());
                 control(editor.view(), JToggleButton.class, direction == Direction.RIGHT ? "Arrange →" : "Arrange ↓").doClick(0);
@@ -625,14 +615,17 @@ class ModelEditorTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void insertsOnAnAdmittedV6ToneConnectionWithoutRebuildingTheUneditedFile(boolean atPublication, @TempDir Path temp)
+    void insertsOnAToneConnectionWithoutRebuildingTheUneditedFile(boolean atPublication, @TempDir Path temp)
             throws Exception {
-        var archive = Path.of("src/test/resources/legacy/tone-classifier-v6.synmodel");
-        var migrated = temp.resolve("tone.synmodel");
+        var inputFile = temp.resolve("tone.synmodel");
+        var model = Model.builder().input(DataType.FLOAT32, 4, 12).named("hidden").linear(8)
+                .named("activation").tanh().named("head").linear(2).build();
+        var prepared = ModelPreparation.inference(model, model.initialState());
+        var program = prepared.program().withPortNames(List.of("features"), List.of("prediction"));
+        Artifacts.save(inputFile, new ModelArtifact(program, prepared.state()));
         var unchanged = temp.resolve("tone-copy.synmodel");
         var edited = temp.resolve("tone-edited.synmodel");
-        ArtifactMigration.migrate(archive, migrated);
-        var opened = ModelFixtures.load(migrated);
+        var opened = ModelFixtures.load(inputFile);
         var original = authored(opened.artifact());
         assertEquals("Sequential", original.structure().layer().kind());
         var producer = atPublication ? original.structure().children().getLast() : original.structure().children().getFirst();
@@ -640,7 +633,7 @@ class ModelEditorTest {
         assertEquals("Tanh", activation.layer().kind());
 
         SwingUtilities.invokeAndWait(() -> {
-            var editor = new ModelEditor(migrated, opened, () -> {});
+            var editor = new ModelEditor(inputFile, opened, () -> {});
             try {
                 var tree = layoutCatalog(editor, "leaky");
                 tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.LEAKY_RELU));
@@ -2099,9 +2092,9 @@ class ModelEditorTest {
     }
 
     @Test void reconnectsAPromotedPrimitiveInletFromTheCanvas(@TempDir Path temp) throws Exception {
-        var source = temp.resolve("promoted-concat.synmodel");
+        var source = temp.resolve("wired-concat.synmodel");
         var target = temp.resolve("rewired-concat.synmodel");
-        Artifacts.save(source, promotedConcat(false));
+        Artifacts.save(source, wiredConcat(false));
         var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
 
         SwingUtilities.invokeAndWait(() -> {
@@ -2124,9 +2117,9 @@ class ModelEditorTest {
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void reconnectsWiredOutputFromTheCanvasWithoutRenamingTheSlot(boolean multiple, @TempDir Path temp) throws Exception {
-        var source = temp.resolve("promoted-concat.synmodel");
+        var source = temp.resolve("wired-concat.synmodel");
         var target = temp.resolve("rewired-output.synmodel");
-        var original = promotedConcat(multiple);
+        var original = wiredConcat(multiple);
         Artifacts.save(source, original);
         var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
         SwingUtilities.invokeAndWait(() -> {
@@ -2898,7 +2891,7 @@ class ModelEditorTest {
     void catalogDragInsertsAtTheChosenNativeInletOrPublication(int operand, @TempDir Path temp) throws Exception {
         var source = temp.resolve("markerless-concat.synmodel");
         var target = temp.resolve("catalog-inserted.synmodel");
-        Artifacts.save(source, markerlessConcat(promotedConcat(true)));
+        Artifacts.save(source, markerlessConcat(wiredConcat(true)));
         var opened = (ModelEditor.Loaded) ModelEditor.readSource(source, false);
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(source, opened, () -> {});
@@ -3249,24 +3242,8 @@ class ModelEditorTest {
         for (var child : root.getComponents()) if (child instanceof Container container) layoutComponents(container);
     }
 
-    private static ModelArtifact promotedConcat(boolean multiple) throws IOException {
-        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
-        var output = input.withShape(Shape.of(1, 4));
-        var model = Model.define(PrecisionPolicy.FLOAT32, List.of(input, input), new StateSchema(List.of()), Map.of(),
-                (data, state, mode) -> {
-                    var joined = Tensor.concat(1, data.getFirst(), multiple ? data.getFirst() : data.getLast());
-                    return multiple ? new ForwardResult(List.of(joined, data.getLast()), Map.of()) : ForwardResult.of(joined);
-                });
-        var raw = ModelPreparation.inference(model, model.initialState());
-        var concat = new ModelStructure(new LayerInfo("concat", "Concat", List.of(input, input), List.of(output), List.of()),
-                List.of(), Map.of("axis", "1", "input/0", "in:0", "input/1", multiple ? "in:0" : "in:1"));
-        var wired = new ModelStructure(new LayerInfo("model", "Wired", List.of(input, input), model.outputDescriptors(), List.of()),
-                List.of(concat), multiple ? Map.of("output/0", "out:0:concat", "output/1", "in:1") : Map.of("output/0", "out:0:concat"));
-        var aliases = new ModelProgram.PortNames(List.of("left", "right"), multiple ? List.of("features", "passthrough") : List.of("features"));
-        var program = new ModelProgram(raw.program().inference(), Optional.empty(), Map.of(), Optional.empty(),
-                Optional.of(aliases));
-        var archive = new ArtifactMigration.Archive(new ModelArtifact(program, raw.state()), Optional.of(wired));
-        return ArtifactMigration.promoteDefinition(archive);
+    private static ModelArtifact wiredConcat(boolean multiple) throws IOException {
+        return Artifacts.load(Path.of("src/test/resources", multiple ? "concat-two.synmodel" : "concat.synmodel"));
     }
 
     @Test void authoredMixedPrecisionLinearShowsOnlyItsRealDataInlet(@TempDir Path temp) throws Exception {

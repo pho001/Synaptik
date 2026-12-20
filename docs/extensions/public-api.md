@@ -78,9 +78,9 @@ The following example captures a logical constant program and constructs a `Mode
 
 <ApiExample file="ExtensionExamples.java" region="detachedArtifact" />
 
-`ModelArtifact.program()` is a Tensor-free `ModelProgram`: inference graph, optional frozen training/evaluation programs, dimension bindings and optional authored source. Standalone historical descriptions are available only in `ArtifactMigration.Archive`. `state()` is a detached exact `StateSnapshot`. Constructors validate compatibility; the artifact is not a persisted Java object graph. `inferenceOnly()` drops training, evaluation and run continuation while retaining inference and authored model state. `resetTrainingState()` starts a new training phase with exact model bits and freshly initialized captured optimizer/scaler/schedule state; it is not exact continuation.
+`ModelArtifact.program()` is a Tensor-free `ModelProgram`: inference graph, optional frozen training/evaluation programs, dimension bindings and optional authored source. `state()` is a detached exact `StateSnapshot`. Constructors validate compatibility; the artifact is not a persisted Java object graph. `inferenceOnly()` drops training, evaluation and run continuation while retaining inference and authored model state. `resetTrainingState()` starts a new training phase with exact model bits and freshly initialized captured optimizer/scaler/schedule state; it is not exact continuation.
 
-**Identify, then validate.** `Artifacts.hasHeader(path)` checks magic, not version, payload, checksums, EOF or whether a model has a run section. Use `Artifacts.load(...)` for actual admission and `RunFiles.decode(...)` before using a run. Limit-bearing overloads bound admission. `ArtifactMigration` and `RunMigration` deliberately convert historical formats instead of opening them as current files.
+**Identify, then validate.** `Artifacts.hasHeader(path)` checks magic, not version, payload, checksums, EOF or whether a model has a run section. Use `Artifacts.load(...)` for actual admission and `RunFiles.decode(...)` before using a run. Limit-bearing overloads bound admission. Only V24 model documents are supported.
 
 <ApiExample file="ExtensionExamples.java" region="coldRoundTrip" />
 

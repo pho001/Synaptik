@@ -24,30 +24,6 @@ import static org.junit.jupiter.api.Assertions.*;
 class LearningRateArtifactTest {
     @TempDir Path directory;
 
-    @Test void genuineV2ImportsMetricsWithoutInventingRuntimeLearningRate() throws Exception {
-        Path old = directory.resolve("v2.synmodel");
-        try (var input = getClass().getResourceAsStream("/legacy/model-v2.synmodel")) {
-            assertNotNull(input);
-            Files.copy(input, old);
-        }
-        assertEquals(2, ByteBuffer.wrap(Files.readAllBytes(old)).getInt(8));
-        var archive = ArtifactMigration.load(old);
-        assertTrue(archive.hierarchy().isEmpty());
-        var imported = archive.model();
-        var training = imported.program().training().orElseThrow();
-        assertTrue(training.learningRate().isEmpty());
-        assertEquals(List.of("loss"), training.metrics());
-        assertInstanceOf(AdamW.class, training.optimizer());
-        assertTrue(training.lossScaling().isPresent());
-        assertTrue(imported.program().evaluation().isPresent());
-        Path current = directory.resolve("v24.synmodel");
-        ArtifactMigration.migrate(old, current);
-        assertEquals(24, ByteBuffer.wrap(Files.readAllBytes(current)).getInt(Long.BYTES));
-        ModelArtifact restored = Artifacts.load(current);
-        assertEquals(imported.program(), restored.program());
-        assertRawEquals(imported.state(), restored.state());
-    }
-
     @Test void roundTripsBothPoliciesRuntimeRawValuesAndNativeTrigVocabulary() throws Exception {
         for (LearningRateSchedule schedule : List.of(LearningRateSchedule.constant(),
                 LearningRateSchedule.warmupCosine(3, 17).minRatio(.12))) {

@@ -337,7 +337,7 @@ final class WorkbenchWindow {
 
     private void open() {
         files.setDialogTitle("Open Workbench Document");
-        files.setFileFilter(new FileNameExtensionFilter("Notebooks, workflows and models", "ipynb", "json", "synmodel", "synrun", "onnx"));
+        files.setFileFilter(new FileNameExtensionFilter("Notebooks, workflows and models", "ipynb", "json", "synmodel", "onnx"));
         var repair = new JCheckBox("Keep ONNX batch dynamic");
         files.setAccessory(repair);
         try {

@@ -146,10 +146,10 @@ For reusable graphs, place **Workflow Input** and **Workflow Output** markers, g
 
 Open [Gusty](gusty/Gusty.workflow.json). The **Model** block loads the included native `forecast.synmodel` with three editable input branches, a forecast head and a batch size of four. Keep the workflow, model and synthetic batches together when moving them. Double-click **Model** to inspect or edit the branches and forecast head; no conversion is needed for the included model.
 
-Workbench opens current V24 `.synmodel` files. To use weights from an older V5–V22 `gusty.synmodel`, run the standalone converter with `--legacy` from the Workbench distribution directory. It verifies the old computation, preserves its weights and buffers, and writes a new V24 file with an editable source. Then select that file in **Model → Parameters**. The optional final argument sets the fixed batch size; prepare input data with that same batch size. Forecasts whose batch normalization needs at least two examples reject a batch of one. To resize a V24 model such as the included forecast, omit `--legacy`.
+To resize the included V24 forecast, run the following command from the Workbench distribution directory. It preserves the weights and buffers in a new editable model. The optional final argument sets the fixed batch size, which must be at least two for training with batch normalization. Prepare input data with the same batch size.
 
 ```sh
-java -cp 'lib/*' examples/gusty/ConvertGusty.java --legacy /path/to/gusty.synmodel /path/to/converted.synmodel 4
+java -cp 'lib/*' examples/gusty/ConvertGusty.java examples/gusty/forecast.synmodel /path/to/resized.synmodel 8
 ```
 
 **Batch File** reads 16 synthetic examples. Each holds station history, weather-model history, a weather-model outlook and one observed target in that order. **Dataset Batch** uses groups of four and **Dataset Split** reserves four examples each for validation and test. Select **Run Workflow** to train the loaded model for six epochs with quantile loss. The **Train → Output** chart shows training and validation loss. **Inference** receives the three held-out inputs, and **Prediction View** shows the P10, P50 and P90 predictions.

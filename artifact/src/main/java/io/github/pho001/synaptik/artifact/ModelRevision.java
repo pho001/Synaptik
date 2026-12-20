@@ -56,8 +56,7 @@ import java.util.stream.IntStream;
  * <p>Authored models open directly from their source. A source-free tensor graph can
  * project its stored outputs ({@code captured:N}) or other saved logical values
  * ({@code value:N}), but does not have an editable NN definition or support preparing
- * new training. To author an independent replacement, use {@link #createNative(List, PrecisionPolicy)}.
- * To convert a historical inspection hierarchy, use {@link ArtifactMigration} first.</p>
+ * new training. To author an independent replacement, use {@link #createNative(List, PrecisionPolicy)}.</p>
  *
  * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="modelRevision"}
  */

@@ -1,28 +1,19 @@
 package io.github.pho001.synaptik.artifact.internal;
 
 import io.github.pho001.synaptik.artifact.ArtifactLimits;
-import io.github.pho001.synaptik.artifact.GraphAnnotations;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.StatefulTraining;
 import io.github.pho001.synaptik.artifact.StoredValue;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.internal.WireTypes.ProgramRoot;
-import io.github.pho001.synaptik.graph.capture.CapturedGraph;
-import io.github.pho001.synaptik.graph.capture.StatefulGraph;
-import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
-import io.github.pho001.synaptik.graph.ir.GraphRegion;
 import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.nn.model.Model;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.state.*;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.*;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
-import io.github.pho001.synaptik.tensor.operation.LinearOperation;
-import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.shape.*;
-import io.github.pho001.synaptik.training.TrainingStep;
 import java.io.*;
 import java.lang.foreign.MemorySegment;
 import java.lang.reflect.*;
@@ -34,41 +25,21 @@ import java.util.*;
 
 /** Self-delimiting, closed-vocabulary logical program encoding. Streams remain borrowed. */
 public final class ProgramCodec {
-    public static final int UNNAMED_VERSION = 5;
-    public static final int NAMED_VERSION = 6;
-    public static final int METADATA_VERSION = 7;
-    public static final int INPUT_DEFAULTS_VERSION = 8;
-    public static final int ANNOTATIONS_VERSION = 9;
-    public static final int STRUCTURED_VERSION = 10;
-    public static final int STATEFUL_TRAINING_VERSION = 11;
-    public static final int VALUE_TRAINING_VERSION = 12;
-    public static final int STORED_VALUES_VERSION = 13;
-    public static final int PHASE_SHAPES_VERSION = 14;
-    public static final int QUANTIZATION_ANNOTATIONS_VERSION = 15;
-    public static final int PACKED_TAPE_VERSION = 16;
-    public static final int STATE_ONLY_KERNEL_VERSION = 17;
-    public static final int RUNTIME_GRID_SAMPLE_VERSION = 18;
-    public static final int RUNTIME_GRID_SAMPLE_VJP_VERSION = 19;
-    public static final int FOURIER_VERSION = 20;
-    public static final int ALIASED_PUBLICATIONS_VERSION = 21;
-    public static final int SECTIONED_VERSION = 22;
     public static final int DOCUMENT_VERSION = 24;
     private static final int REFERENCE = 0;
     private static final int DEFINITION = 1;
-    /** Reserved only in the Shape payload, where older programs always use a dimension-list value. */
+    /** An unranked shape has no dimension list. */
     private static final int UNRANKED_SHAPE_DIMENSIONS = 2;
     /** Reserved for omitted endpoints in EncodedCast only; its four-byte payload is zero. */
     private static final int ABSENT_CAST_ENDPOINT = 3;
     private static final Object PENDING = new Object();
-    private enum Encoding { WIRE, PROFILE, HISTORICAL_PROFILE, CONTINUATION }
+    private enum Encoding { WIRE, PROFILE, CONTINUATION }
     private record FieldTypes(List<Dimension> dimensions, Map<Dimension, Long> terms,
-                              List<StateEntry> entries, Optional<Dimension> maximum,
-                              Map<String, StoredValue> storedValues) {}
+                              List<StateEntry> entries, Optional<Dimension> maximum) {}
     private static final Type DIMENSIONS = FieldTypes.class.getRecordComponents()[0].getGenericType();
     private static final Type TERMS = FieldTypes.class.getRecordComponents()[1].getGenericType();
     private static final Type ENTRIES = FieldTypes.class.getRecordComponents()[2].getGenericType();
     private static final Type MAXIMUM = FieldTypes.class.getRecordComponents()[3].getGenericType();
-    private static final Type STORED_VALUES = FieldTypes.class.getRecordComponents()[4].getGenericType();
 
     private ProgramCodec() {}
 
@@ -117,13 +88,19 @@ public final class ProgramCodec {
 
     private static void writePart(OutputStream stream, Object part, Type type, Budget budget, Extents extents,
                                   boolean authored, boolean measure, Encoding encoding) throws IOException {
-        encode(stream, part, type, budget, DOCUMENT_VERSION, true, extents, authored, measure, encoding, null);
+        try {
+            new Encoder(stream, budget, extents, authored, measure, encoding).value(part, type, 0);
+        } catch (ReflectiveOperationException | RuntimeException exception) {
+            throw new IOException("Invalid logical program", exception);
+        } catch (StackOverflowError exception) {
+            throw new IOException("Logical program nesting exceeds available stack", exception);
+        }
     }
 
     static Object readPart(InputStream stream, Class<?> type, long bytes, Budget budget, Extents extents,
-                           boolean authored, int version) throws IOException {
+                           boolean authored) throws IOException {
         try {
-            var decoder = new Decoder(stream, budget, bytes, version, extents, authored);
+            var decoder = new Decoder(stream, budget, bytes, extents, authored);
             var part = decoder.value(type, 0);
             if (decoder.bytes.remaining != 0) throw new IOException("Trailing bytes in section");
             return part;
@@ -166,292 +143,22 @@ public final class ProgramCodec {
         }
     }
 
-    static int version(ModelProgram program) {
-        return version(program, true);
-    }
-
-    private static int version(ModelProgram program, boolean descriptions) {
-        int trainingVersion = Math.max(
-                program.tensorInference().map(ProgramCodec::graphVersion).orElse(0),
-                program.training().map(t -> Math.max(graphVersion(t.graph()),
-                        t.accumulationClear().map(ProgramCodec::graphVersion).orElse(0))).orElse(0));
-        trainingVersion = Math.max(trainingVersion, program.evaluation().map(e -> graphVersion(e.graph())).orElse(0));
-        if (descriptions) trainingVersion = Math.max(trainingVersion, exportGraphVersion(program.annotations()));
-        if (program.statefulTraining().isPresent()) {
-            var training = program.statefulTraining().orElseThrow();
-            trainingVersion = Math.max(trainingVersion,
-                    training.initialValues().isEmpty() ? STATEFUL_TRAINING_VERSION : STORED_VALUES_VERSION);
-            for (var algorithm : training.algorithms()) {
-                trainingVersion = Math.max(trainingVersion, Math.max(phaseVersion(algorithm.initialization(), descriptions),
-                        phaseVersion(algorithm.update(), descriptions)));
-            }
-        }
-        int structured = program.structuredInference().map(graph -> structuredVersion(graph.root(), descriptions)).orElse(0);
-        int required = Math.max(structured, trainingVersion);
-        if (required != 0) return required;
-        if (program.annotations().isPresent()) return ANNOTATIONS_VERSION;
-        if (!program.inputDefaults().isEmpty()) return INPUT_DEFAULTS_VERSION;
-        if (program.metadata().isPresent()) return METADATA_VERSION;
-        return program.portNames().isPresent() ? NAMED_VERSION : UNNAMED_VERSION;
-    }
-
-    private static int phaseVersion(Optional<StatefulTraining.Phase> phase, boolean descriptions) {
-        return switch (phase.orElse(null)) {
-            case StatefulTraining.Step tensor -> {
-                int version = graphVersion(tensor.graph());
-                if (descriptions) version = Math.max(version, exportGraphVersion(tensor.annotations()));
-                if (tensor.dimensions().isPresent() || hasDeferredStateWrites(tensor.graph())
-                        || descriptions && (tensor.description().isPresent() || tensor.annotations().isPresent()))
-                    version = Math.max(version, PHASE_SHAPES_VERSION);
-                yield version;
-            }
-            case StatefulTraining.ValueStep value ->
-                    Math.max(VALUE_TRAINING_VERSION, structuredVersion(value.graph().root(), descriptions));
-            case null -> 0;
-        };
-    }
-
-    private static boolean hasStateWrites(StatefulGraph graph) {
-        return graph.bindings().stream().anyMatch(binding -> binding.updateIndex().isPresent());
-    }
-
-    private static int exportGraphVersion(Optional<GraphAnnotations> annotations) {
-        return annotations.flatMap(GraphAnnotations::exportGraph)
-                .map(graph -> Math.max(PHASE_SHAPES_VERSION, graphVersion(graph))).orElse(0);
-    }
-
-    private static int graphVersion(StatefulGraph graph) {
-        int version = graphVersion(graph.graph().graph());
-        return hasAliasedPublications(graph.graph()) ? ALIASED_PUBLICATIONS_VERSION : version;
-    }
-
-    private static boolean hasAliasedPublications(CapturedGraph captured) {
-        var publications = captured.forwardOutputs();
-        var physical = captured.graph().outputs();
-        // CapturedGraph guarantees that distinct forward roles form the physical prefix.
-        return publications.size() > physical.size() || !physical.subList(0, publications.size()).equals(publications);
-    }
-
-    private static int graphVersion(Graph root) {
-        int version = 0;
-        var graphs = new ArrayDeque<Graph>();
-        var seen = Collections.newSetFromMap(new IdentityHashMap<Graph, Boolean>());
-        graphs.push(root);
-        while (!graphs.isEmpty()) {
-            var graph = graphs.pop();
-            if (!seen.add(graph)) continue;
-            for (var node : graph.nodes()) switch (node.operation()) {
-                case GraphOperation.RuntimeLoop loop -> {
-                    if (!loop.body().residuals().isEmpty()) version = Math.max(version, PACKED_TAPE_VERSION);
-                    graphs.push(loop.body().graph());
-                }
-                case GraphOperation.RuntimeIf branch -> {
-                    graphs.push(branch.whenTrue().graph());
-                    graphs.push(branch.whenFalse().graph());
-                }
-                case GraphOperation.If branch -> {
-                    graphs.push(branch.whenTrue().graph());
-                    graphs.push(branch.whenFalse().graph());
-                }
-                case GraphOperation.While loop -> {
-                    graphs.push(loop.condition().graph());
-                    graphs.push(loop.body().graph());
-                }
-                case GraphOperation.Scan scan -> graphs.push(scan.body().graph());
-                case GraphOperation.Alias ignored -> throw new IllegalArgumentException("Bind authored aliases before writing a program");
-                case GraphOperation.Primitive primitive -> {
-                    if (primitive.operation() instanceof LinearOperation.Fourier) return FOURIER_VERSION;
-                    if (primitive.operation() instanceof Operation.RuntimeGridSampleVjp)
-                        version = Math.max(version, RUNTIME_GRID_SAMPLE_VJP_VERSION);
-                    if (primitive.operation() instanceof Operation.RuntimeGridSample)
-                        version = Math.max(version, RUNTIME_GRID_SAMPLE_VERSION);
-                }
-            }
-        }
-        return version;
-    }
-
     private static boolean exportOnly(StructuredGraph.Step step) {
         return step instanceof StructuredGraph.Annotated annotation
                 && annotation.operation() instanceof StructuredGraph.Kernel kernel && kernel.outputs().isEmpty()
                 && kernel.graph().forwardOutputCount() != 0;
     }
 
-    private static boolean hasDeferredStateWrites(StatefulGraph graph) {
-        for (var binding : graph.bindings()) {
-            if (binding.updateIndex().isPresent() && !graph.graph().graph().value(graph.graph().forwardOutputs()
-                    .get(binding.updateIndex().getAsInt())).descriptor().shape().isFullyStatic()) return true;
-        }
-        return false;
-    }
-
-    private static int structuredVersion(StructuredGraph.Block root, boolean descriptions) {
-        int version = STRUCTURED_VERSION;
-        var pending = new ArrayDeque<StructuredGraph.Block>();
-        var seen = Collections.newSetFromMap(new IdentityHashMap<StructuredGraph.Block, Boolean>());
-        pending.push(root);
-        while (!pending.isEmpty()) {
-            var block = pending.pop();
-            if (!seen.add(block)) continue;
-            if (descriptions && !block.quantization().isEmpty()) version = Math.max(version, QUANTIZATION_ANNOTATIONS_VERSION);
-            if (descriptions && block.description().isPresent()) version = Math.max(version, PHASE_SHAPES_VERSION);
-            for (var declared : block.steps()) {
-                var step = declared;
-                if (declared instanceof StructuredGraph.Annotated annotated) {
-                    if (descriptions) version = Math.max(version, exportGraphVersion(Optional.of(annotated.descriptions())));
-                    if (exportOnly(annotated)) {
-                        if (descriptions) {
-                            var kernel = (StructuredGraph.Kernel) annotated.operation();
-                            version = Math.max(version, Math.max(PHASE_SHAPES_VERSION, graphVersion(kernel.graph())));
-                        }
-                        continue;
-                    }
-                    version = Math.max(version, STATEFUL_TRAINING_VERSION);
-                    step = annotated.operation();
-                }
-                switch (step) {
-                    case StructuredGraph.StoredInput ignored -> version = Math.max(version, STORED_VALUES_VERSION);
-                    case StructuredGraph.Kernel kernel -> {
-                        if (kernel.outputs().isEmpty() && kernel.graph().forwardOutputCount() == 0)
-                            version = Math.max(version, STATE_ONLY_KERNEL_VERSION);
-                        version = Math.max(version, graphVersion(kernel.graph()));
-                        if (hasStateWrites(kernel.graph())) version = Math.max(version, STORED_VALUES_VERSION);
-                    }
-                    case StructuredGraph.Builtin builtin when builtin.kind() == StructuredGraph.Kind.STATE_VALUE ->
-                            version = Math.max(version, VALUE_TRAINING_VERSION);
-                    case StructuredGraph.Builtin builtin when builtin.kind() == StructuredGraph.Kind.DEFAULT_INPUT ->
-                            version = Math.max(version, STATEFUL_TRAINING_VERSION);
-                    case StructuredGraph.ValueOperation op when op.kind() == StructuredGraph.ValueKind.ML_TEXT_ONE_HOT_ENCODER ->
-                            version = Math.max(version, STATEFUL_TRAINING_VERSION);
-                    case StructuredGraph.ValueOperation op when op.kind() == StructuredGraph.ValueKind.IMAGE_DECODE
-                            || op.kind() == StructuredGraph.ValueKind.COMPLEX_COL2IM
-                            || op.kind() == StructuredGraph.ValueKind.MAP_PACK
-                            || op.kind() == StructuredGraph.ValueKind.MAP_PROJECTION_INDICES
-                            || op.kind() == StructuredGraph.ValueKind.MAP_UNPACK_GRADIENT
-                            || op.kind() == StructuredGraph.ValueKind.SEQUENCE_PACK
-                            || op.kind() == StructuredGraph.ValueKind.SEQUENCE_ADDRESSES
-                            || op.kind() == StructuredGraph.ValueKind.SEQUENCE_UNPACK_GRADIENT
-                            || op.kind() == StructuredGraph.ValueKind.SEQUENCE_LAYOUT -> {
-                        version = Math.max(version, PHASE_SHAPES_VERSION);
-                    }
-                    case StructuredGraph.If branch -> {
-                        pending.push(branch.whenTrue());
-                        pending.push(branch.whenFalse());
-                    }
-                    case StructuredGraph.Loop loop -> pending.push(loop.body());
-                    case StructuredGraph.Scan scan -> pending.push(scan.body());
-                    case StructuredGraph.SequenceMap map -> pending.push(map.body());
-                    default -> { }
-                }
-            }
-        }
-        return version;
-    }
-
-    static void write(OutputStream stream, ModelProgram program, ArtifactLimits limits) throws IOException {
-        writeWithValues(stream, program, null, limits, version(program));
-    }
-
     public static void writeFingerprint(OutputStream stream, ModelProgram program, ArtifactLimits limits) throws IOException {
         // Profile identity follows the logical graph, not whichever immutable Java objects or
         // physical wire reference tables happened to be shared during capture or decoding.
-        writePart(stream, ProgramRoot.of(program, Optional.empty()), ProgramRoot.class, new Budget(limits),
+        writePart(stream, ProgramRoot.of(program), ProgramRoot.class, new Budget(limits),
                 new Extents(), false, false, Encoding.PROFILE);
-    }
-
-    /** Only for validating existing version-2 profiles during historical run conversion. */
-    public static void writeHistoricalProfile(DataOutputStream stream, ModelProgram program,
-                                              Optional<ModelStructure> hierarchy, ArtifactLimits limits) throws IOException {
-        Object root;
-        Type type = ProgramRoot.class;
-        int version = UNNAMED_VERSION;
-        if (program.statefulTraining().isPresent()) {
-            version = version(program, false);
-            // The historical profile stripped explicit aliases; structured programs then filled in
-            // their declared names. Reuse the other field objects to keep historical sharing.
-            var ports = program.structuredInference().map(graph -> new ModelProgram.PortNames(
-                    graph.root().inputs().stream().map(StructuredGraph.Port::name).toList(),
-                    graph.root().outputs().stream().map(StructuredGraph.Port::name).toList()));
-            root = new ProgramRoot(program.tensorInference(), program.training(), program.dimensions(),
-                    program.evaluation(), hierarchy, ports, Optional.empty(), List.of(), Optional.empty(),
-                    program.structuredInference(), program.statefulTraining());
-        } else if (program.structuredInference().isPresent()) {
-            var graph = program.structuredInference().orElseThrow();
-            root = graph;
-            type = StructuredGraph.class;
-            int required = structuredVersion(graph.root(), false);
-            version = required >= VALUE_TRAINING_VERSION ? required : STRUCTURED_VERSION;
-        } else {
-            root = ProgramRoot.of(program, hierarchy);
-        }
-        stream.writeInt(version);
-        encode(stream, root, type, new Budget(limits), version, true, null,
-                false, false, Encoding.HISTORICAL_PROFILE, null);
     }
 
     static void writeContinuationDimensions(OutputStream stream, Map<Dimension, Long> dimensions,
                                             Budget budget, Extents extents) throws IOException {
         writePart(stream, dimensions, TERMS, budget, extents, false, false, Encoding.CONTINUATION);
-    }
-
-    static void writeWithValues(OutputStream stream, ModelProgram program, Map<String, StoredValue> values,
-                                ArtifactLimits limits, int version) throws IOException {
-        Objects.requireNonNull(stream, "stream");
-        Objects.requireNonNull(limits, "limits");
-        encode(stream, ProgramRoot.of(program, Optional.empty()), ProgramRoot.class, new Budget(limits), version,
-                false, null, false, false, Encoding.WIRE, values);
-    }
-
-    private static void encode(OutputStream stream, Object root, Type type, Budget budget, int version,
-                               boolean canonical, Extents extents, boolean authored, boolean measure,
-                               Encoding encoding, Map<String, StoredValue> values) throws IOException {
-        try {
-            var encoder = new Encoder(stream, budget, version, canonical, extents, authored, measure, encoding);
-            encoder.value(root, type, 0);
-            if (values != null && version >= STORED_VALUES_VERSION) encoder.value(values, STORED_VALUES, 0);
-        } catch (ReflectiveOperationException | RuntimeException exception) {
-            throw new IOException("Invalid logical program", exception);
-        } catch (StackOverflowError exception) {
-            throw new IOException("Logical program nesting exceeds available stack", exception);
-        }
-    }
-
-    static ModelProgram read(InputStream stream, ArtifactLimits limits, long maximumBytes) throws IOException {
-        return read(stream, limits, maximumBytes, UNNAMED_VERSION);
-    }
-
-    /** Version selects an explicit historical record layout, never a fingerprint relaxation. */
-    static ModelProgram read(InputStream stream, ArtifactLimits limits, long maximumBytes,
-                             int version) throws IOException {
-        return read(stream, limits, maximumBytes, version, false).program();
-    }
-
-    public record DecodedProgram(ModelProgram program, Map<String, StoredValue> storedValues,
-                                 Optional<ModelStructure> hierarchy) {}
-
-    public static DecodedProgram readWithValues(InputStream stream, ArtifactLimits limits, long maximumBytes,
-                                               int version) throws IOException {
-        return read(stream, limits, maximumBytes, version, true);
-    }
-
-    private static DecodedProgram read(InputStream stream, ArtifactLimits limits, long maximumBytes,
-                                       int version, boolean readValues) throws IOException {
-        Objects.requireNonNull(stream, "stream");
-        Objects.requireNonNull(limits, "limits");
-        if (maximumBytes < 0) throw new IOException("Negative program byte budget");
-        if (version < 1 || version > ALIASED_PUBLICATIONS_VERSION) throw new IOException("Unsupported program version");
-        try {
-            var decoder = new Decoder(stream, limits, maximumBytes, version);
-            var root = (ProgramRoot) decoder.value(ProgramRoot.class, 0);
-            var program = root.program();
-            @SuppressWarnings("unchecked") var values = readValues && version >= STORED_VALUES_VERSION
-                    ? (Map<String, StoredValue>) decoder.value(STORED_VALUES, 0) : Map.<String, StoredValue>of();
-            return new DecodedProgram(program, values, root.structure());
-        } catch (ReflectiveOperationException | RuntimeException exception) {
-            throw new IOException("Invalid logical program", exception);
-        } catch (StackOverflowError exception) {
-            throw new IOException("Logical program nesting exceeds available stack", exception);
-        }
     }
 
     static final class Budget {
@@ -554,17 +261,14 @@ public final class ProgramCodec {
         final DepthTracker depths;
         final Set<Integer> schemas = new HashSet<>();
         final TypeChecks checks = new TypeChecks();
-        final int version;
-        final boolean canonical;
         final Encoding encoding;
         final boolean descriptions;
-        final boolean referenceSharing;
         final Extents extents;
         final boolean authored;
         final boolean measure;
         byte[] bytesChunk;
 
-        Encoder(OutputStream stream, Budget budget, int version, boolean canonical, Extents extents,
+        Encoder(OutputStream stream, Budget budget, Extents extents,
                 boolean authored, boolean measure, Encoding encoding) {
             out = new DataOutputStream(new OutputStream() {
                 long remaining = budget.limits.maxFileBytes();
@@ -581,11 +285,8 @@ public final class ProgramCodec {
             });
             this.budget = budget;
             depths = new DepthTracker(budget);
-            this.version = version;
-            this.canonical = canonical;
             this.encoding = encoding;
             this.descriptions = encoding == Encoding.WIRE;
-            this.referenceSharing = descriptions || encoding == Encoding.HISTORICAL_PROFILE;
             this.extents = extents;
             this.authored = authored;
             this.measure = measure;
@@ -595,7 +296,7 @@ public final class ProgramCodec {
             if (!descriptions && value instanceof StructuredGraph.Annotated annotated) value = annotated.operation();
             budget.depth(depth);
             requireType(value, expected);
-            Reference previous = referenceSharing ? references.get(value) : null;
+            Reference previous = descriptions ? references.get(value) : null;
             if (previous != null) {
                 if (previous.height < 0) throw new IOException("Cyclic logical program");
                 depths.complete(depth, previous.height);
@@ -608,20 +309,8 @@ public final class ProgramCodec {
             if (entry == null) throw new IOException("Unregistered logical program type: " + value.getClass().getName());
             if (value instanceof GraphOperation.Alias && !authored)
                 throw new IOException("Alias operation outside authored source");
-            if (version < SECTIONED_VERSION && entry.id >= WireTypes.FIRST_DOCUMENT_ID)
-                throw new IOException("Sectioned wire type in legacy program");
-            // Compiler fingerprints are not readable artifact payloads and keep their own layout policy.
-            if (descriptions && version < ALIASED_PUBLICATIONS_VERSION && value instanceof CapturedGraph captured
-                    && hasAliasedPublications(captured))
-                throw new IOException("Aliased forward publications require model version " + ALIASED_PUBLICATIONS_VERSION);
-            if (descriptions && version < FOURIER_VERSION && entry.id == WireTypes.FOURIER_ID)
-                throw new IOException("Static Fourier operation requires model version " + FOURIER_VERSION);
-            if (descriptions && version < RUNTIME_GRID_SAMPLE_VJP_VERSION && entry.id == WireTypes.RUNTIME_GRID_SAMPLE_VJP_ID)
-                throw new IOException("Runtime-rank GridSample VJP requires model version " + RUNTIME_GRID_SAMPLE_VJP_VERSION);
-            if (descriptions && version < RUNTIME_GRID_SAMPLE_VERSION && entry.id >= WireTypes.RUNTIME_GRID_SAMPLE_ID)
-                throw new IOException("Runtime-rank GridSample requires model version " + RUNTIME_GRID_SAMPLE_VERSION);
             budget.object();
-            Reference reference = referenceSharing ? new Reference(references.size()) : null;
+            Reference reference = descriptions ? new Reference(references.size()) : null;
             if (reference != null) references.put(value, reference);
             depths.start(depth);
             out.writeByte(DEFINITION);
@@ -633,16 +322,15 @@ public final class ProgramCodec {
                 value(dtype, Enum.class, depth + 1);
                 value(descriptor.shape(), Shape.class, depth + 1);
             } else if (entry.constructor != null) {
-                if (schemas.add(entry.id)) out.write(entry.fingerprint(version));
-                Type[] types = entry.componentTypes(version);
+                if (schemas.add(entry.id)) out.write(entry.fingerprint);
+                Type[] types = entry.componentTypes;
                 for (int i = 0; i < types.length; i++) {
                     // Only the positional ABI is compiled; exclude names, hierarchy, defaults and annotations.
                     if (encoding == Encoding.PROFILE && value instanceof ProgramRoot && i >= 4 && i <= 8) {
                         value(i == 7 ? List.of() : Optional.empty(), types[i], depth + 1);
                         continue;
                     }
-                    if ((encoding == Encoding.PROFILE || encoding == Encoding.HISTORICAL_PROFILE)
-                            && value instanceof StatefulTraining && i == 3) {
+                    if (encoding == Encoding.PROFILE && value instanceof StatefulTraining && i == 3) {
                         value(Map.of(), types[i], depth + 1);
                         continue;
                     }
@@ -656,12 +344,11 @@ public final class ProgramCodec {
                         value(Optional.empty(), types[i], depth + 1);
                         continue;
                     }
-                    if (!referenceSharing && value instanceof StructuredGraph.Block && i == 4) {
+                    if (!descriptions && value instanceof StructuredGraph.Block && i == 4) {
                         value(List.of(), types[i], depth + 1);
                         continue;
                     }
-                    Object field = value instanceof ProgramRoot root && version < STRUCTURED_VERSION && i == 0
-                            ? root.tensorInference().orElseThrow() : entry.accessors[i].invoke(value);
+                    Object field = entry.accessors[i].invoke(value);
                     if (field == null && value instanceof IndexOperation.EncodedCast && i < 3) {
                         budget.depth(depth + 1);
                         out.writeByte(ABSENT_CAST_ENDPOINT);
@@ -735,7 +422,7 @@ public final class ProgramCodec {
         }
 
         private Collection<? extends Map.Entry<?, ?>> entries(Map<?, ?> map) throws IOException {
-            if (!canonical || map.size() < 2) return map.entrySet();
+            if (map.size() < 2) return map.entrySet();
             var sorted = new ArrayList<Map.Entry<?, ?>>(map.entrySet());
             if (sorted.getFirst().getKey() instanceof String) {
                 sorted.sort(Comparator.comparing(entry -> (String) entry.getKey()));
@@ -775,7 +462,7 @@ public final class ProgramCodec {
                     case DimensionExpression.Unknown form -> {
                         // Equal bounds do not make distinct axes interchangeable. Semantic
                         // encodings use positional identity rather than object references.
-                        Integer id = referenceSharing ? null : extents.written.get(form);
+                        Integer id = descriptions ? null : extents.written.get(form);
                         yield "u" + form.minimum() + "/" + (id == null ? "" : id + "/")
                                 + form.maximum().map(this::dimensionKey).orElse("");
                     }
@@ -869,7 +556,7 @@ public final class ProgramCodec {
                     out.writeByte(5);
                     out.writeLong(unknown.minimum());
                     value(unknown.maximum(), MAXIMUM, depth + 1);
-                    if (extents != null) out.writeInt(extents.id(unknown));
+                    out.writeInt(extents.id(unknown));
                 }
                 case DimensionExpression.Broadcast broadcast -> {
                     out.writeByte(6);
@@ -912,16 +599,10 @@ public final class ProgramCodec {
         final DepthTracker depths;
         final Set<Integer> schemas = new HashSet<>();
         final TypeChecks checks = new TypeChecks();
-        final int version;
         final Extents extents;
         final boolean authored;
 
-        Decoder(InputStream stream, ArtifactLimits limits, long maximumBytes, int version) {
-            this(stream, new Budget(limits), maximumBytes, version, null, false);
-        }
-
-        Decoder(InputStream stream, Budget budget, long maximumBytes, int version, Extents extents, boolean authored) {
-            this.version = version;
+        Decoder(InputStream stream, Budget budget, long maximumBytes, Extents extents, boolean authored) {
             this.extents = extents;
             this.authored = authored;
             bytes = new ByteBudgetInput(stream, Math.min(maximumBytes, budget.limits.maxFileBytes()));
@@ -964,40 +645,8 @@ public final class ProgramCodec {
             if (tag != DEFINITION) throw new IOException("Unknown program value tag");
             WireTypes.Entry entry = WireTypes.BY_ID.get(id);
             if (entry == null) throw new IOException("Unknown program wire type: " + id);
-            if ((version < SECTIONED_VERSION && entry.id >= WireTypes.FIRST_DOCUMENT_ID)
-                    || (version < DOCUMENT_VERSION && entry.id == WireTypes.V24_DESCRIPTIONS_ID))
-                throw new IOException("Unknown program wire type for version " + version + ": " + id);
             if (!authored && entry.type == GraphOperation.Alias.class)
                 throw new IOException("Alias operation outside authored source");
-            if (version < FOURIER_VERSION && entry.id == WireTypes.FOURIER_ID)
-                throw new IOException("Static Fourier operation requires model version " + FOURIER_VERSION);
-            if (version < RUNTIME_GRID_SAMPLE_VJP_VERSION && entry.id == WireTypes.RUNTIME_GRID_SAMPLE_VJP_ID)
-                throw new IOException("Runtime-rank GridSample VJP requires model version " + RUNTIME_GRID_SAMPLE_VJP_VERSION);
-            if (version < RUNTIME_GRID_SAMPLE_VERSION && entry.id >= WireTypes.RUNTIME_GRID_SAMPLE_ID)
-                throw new IOException("Runtime-rank GridSample requires model version " + RUNTIME_GRID_SAMPLE_VERSION);
-            if (version == 1 && entry.id == 45) throw new IOException("Unknown V1 program wire type");
-            if (version < 3 && entry.id >= 808) throw new IOException("Unknown legacy program wire type");
-            if (version < 4 && entry.id >= 812) throw new IOException("Unknown legacy program wire type");
-            if (version < 5 && entry.id >= 817) throw new IOException("Unknown legacy program wire type");
-            if (version < NAMED_VERSION && entry.id == 46) throw new IOException("Unknown legacy program wire type");
-            if (version < UNNAMED_VERSION && (entry.id == 47 || entry.id == 48))
-                throw new IOException("Unknown legacy program wire type");
-            if (version < METADATA_VERSION && entry.id == 49) throw new IOException("Unknown legacy program wire type");
-            if (version < INPUT_DEFAULTS_VERSION && entry.type == ModelProgram.InputDefault.class)
-                throw new IOException("Unknown legacy program wire type");
-            if (version < ANNOTATIONS_VERSION && entry.id >= 873) throw new IOException("Unknown legacy program wire type");
-            if (version < STRUCTURED_VERSION && entry.id >= WireTypes.STRUCTURED_GRAPH_ID)
-                throw new IOException("Unknown legacy program wire type");
-            if (version < STATEFUL_TRAINING_VERSION && entry.id >= WireTypes.STATEFUL_TRAINING_ID)
-                throw new IOException("Unknown legacy program wire type");
-            if (version < VALUE_TRAINING_VERSION && entry.id == WireTypes.VALUE_STEP_ID)
-                throw new IOException("Unknown legacy program wire type");
-            if (version < STORED_VALUES_VERSION && entry.id >= WireTypes.STORED_INPUT_ID)
-                throw new IOException("Unknown legacy program wire type");
-            if (version < PHASE_SHAPES_VERSION && entry.type == GraphAnnotations.Region.class)
-                throw new IOException("Unknown legacy program wire type");
-            if (version < QUANTIZATION_ANNOTATIONS_VERSION && entry.type == GraphAnnotations.Quantization.class)
-                throw new IOException("Unknown legacy program wire type");
             requireClass(entry.type, expected);
             budget.object();
             int index = references.size();
@@ -1017,13 +666,13 @@ public final class ProgramCodec {
                 var shape = (Shape) value(Shape.class, depth + 1);
                 result = switch (dtype) {
                     case DataType carrier -> new TensorDescriptor(carrier, shape);
-                    case NarrowInteger narrow when version >= UNNAMED_VERSION -> new TensorDescriptor(narrow, shape);
-                    case EncodedDataType encoded when version >= UNNAMED_VERSION -> new TensorDescriptor(encoded, shape);
+                    case NarrowInteger narrow -> new TensorDescriptor(narrow, shape);
+                    case EncodedDataType encoded -> new TensorDescriptor(encoded, shape);
                     default -> throw new IOException("Invalid tensor descriptor format");
                 };
             } else if (entry.constructor != null) {
-                byte[] layout = entry.fingerprint(version);
-                Type[] types = entry.componentTypes(version);
+                byte[] layout = entry.fingerprint;
+                Type[] types = entry.componentTypes;
                 int fields = types.length;
                 if (schemas.add(entry.id)) {
                     bytes.require(layout.length);
@@ -1036,64 +685,7 @@ public final class ProgramCodec {
                 for (int i = 0; i < fields; i++)
                     arguments[i] = value(types[i], depth + 1, Integer.MAX_VALUE,
                             entry.type == IndexOperation.EncodedCast.class && i < 3);
-                if (version < PACKED_TAPE_VERSION && entry.type == GraphOperation.RuntimeLoop.class
-                        && !((GraphRegion) arguments[0]).residuals().isEmpty())
-                    throw new IOException("Packed runtime loop tape requires model version " + PACKED_TAPE_VERSION);
-                if (version < STATE_ONLY_KERNEL_VERSION && entry.type == StructuredGraph.Kernel.class
-                        && ((StatefulGraph) arguments[2]).forwardOutputCount() == 0)
-                    throw new IOException("State-only tensor kernel requires model version " + STATE_ONLY_KERNEL_VERSION);
-                if (entry.type == ProgramRoot.class) {
-                    if (version == 1) arguments[3] = Optional.empty();
-                    if (version < UNNAMED_VERSION) arguments[4] = Optional.empty();
-                    if (version < NAMED_VERSION) arguments[5] = Optional.empty();
-                    if (version < METADATA_VERSION) arguments[6] = Optional.empty();
-                    if (version < INPUT_DEFAULTS_VERSION) arguments[7] = List.of();
-                    if (version < ANNOTATIONS_VERSION) arguments[8] = Optional.empty();
-                    if (version < STRUCTURED_VERSION) {
-                        arguments[0] = Optional.of(arguments[0]);
-                        arguments[9] = Optional.empty();
-                    }
-                    if (version < STATEFUL_TRAINING_VERSION) arguments[10] = Optional.empty();
-                }
-                if (version < SECTIONED_VERSION && entry.type == ModelStructure.class) {
-                    arguments[3] = Optional.empty();
-                    arguments[4] = List.of();
-                    arguments[5] = Optional.empty();
-                }
-                if (version < STORED_VALUES_VERSION) {
-                    if (entry.type == StatefulTraining.class) arguments[3] = Map.of();
-                    if (entry.type == StructuredGraph.Kernel.class && hasStateWrites((StatefulGraph) arguments[2]))
-                        throw new IOException("Legacy structured kernel cannot update state");
-                }
-                if (version < PHASE_SHAPES_VERSION && entry.type == StatefulTraining.Step.class) {
-                    if (hasDeferredStateWrites((StatefulGraph) arguments[0]))
-                        throw new IOException("Legacy tensor training cannot change state from a dynamic result");
-                    arguments[4] = Optional.empty();
-                    arguments[5] = Optional.empty();
-                    arguments[6] = Optional.empty();
-                }
-                if (version < PHASE_SHAPES_VERSION && entry.type == GraphAnnotations.class)
-                    arguments[2] = Optional.empty();
-                if (version < PHASE_SHAPES_VERSION && entry.type == StructuredGraph.Block.class)
-                    arguments[3] = Optional.empty();
-                if (version < QUANTIZATION_ANNOTATIONS_VERSION && entry.type == StructuredGraph.Block.class)
-                    arguments[4] = List.of();
-                if (entry.type == TrainingStep.class) {
-                    if (version == 1) arguments[5] = List.of();
-                    if (version < 3) arguments[6] = Optional.empty();
-                    if (version < 4) {
-                        arguments[7] = List.of();
-                        arguments[8] = Optional.empty();
-                    }
-                }
-                if (version < 4 && entry.id == 42) {
-                    arguments[3] = 0.0;
-                    arguments[4] = false;
-                }
                 result = entry.constructor.newInstance(arguments);
-                if (version < ALIASED_PUBLICATIONS_VERSION && result instanceof CapturedGraph captured
-                        && hasAliasedPublications(captured))
-                    throw new IOException("Aliased forward publications require model version " + ALIASED_PUBLICATIONS_VERSION);
             } else if (entry.type == String.class) result = string();
             else if (entry.type == StoredValue.Bytes.class) result = rawBytes();
             else if (entry.type == UUID.class) result = new UUID(in.readLong(), in.readLong());
@@ -1105,18 +697,6 @@ public final class ProgramCodec {
             else if (entry.type.isEnum()) {
                 result = entry.enumValues.get(string());
                 if (result == null) throw new IOException("Unknown enum name");
-                if (version < VALUE_TRAINING_VERSION && result == StructuredGraph.Kind.STATE_VALUE)
-                    throw new IOException("Unknown legacy enum name");
-                if (version < PHASE_SHAPES_VERSION && (result == StructuredGraph.ValueKind.IMAGE_DECODE
-                        || result == StructuredGraph.ValueKind.COMPLEX_COL2IM
-                        || result == StructuredGraph.ValueKind.MAP_PACK
-                        || result == StructuredGraph.ValueKind.MAP_PROJECTION_INDICES
-                        || result == StructuredGraph.ValueKind.MAP_UNPACK_GRADIENT
-                        || result == StructuredGraph.ValueKind.SEQUENCE_PACK
-                        || result == StructuredGraph.ValueKind.SEQUENCE_ADDRESSES
-                        || result == StructuredGraph.ValueKind.SEQUENCE_UNPACK_GRADIENT
-                        || result == StructuredGraph.ValueKind.SEQUENCE_LAYOUT))
-                    throw new IOException("Unknown legacy enum name");
             } else if (entry.type == List.class) {
                 int count = count(1);
                 if (count > maxItems) throw new IOException("Program rank limit exceeded");
@@ -1236,24 +816,23 @@ public final class ProgramCodec {
             } else if (kind == 5) {
                 long minimum = in.readLong();
                 @SuppressWarnings("unchecked") var maximum = (Optional<Dimension>) value(MAXIMUM, depth + 1);
-                result = extents == null ? DimensionExpressions.unknown(minimum, maximum)
-                        : extents.resolve(in.readInt(), minimum, maximum);
-            } else if (kind == 6 && version >= UNNAMED_VERSION) {
+                result = extents.resolve(in.readInt(), minimum, maximum);
+            } else if (kind == 6) {
                 // Additive expression tag; v5/v6 programs that do not use it retain their layout.
                 Dimension left = (Dimension) value(Dimension.class, depth + 1);
                 Dimension right = (Dimension) value(Dimension.class, depth + 1);
                 result = DimensionExpressions.broadcast(left, right);
-            } else if (kind == 7 && version >= UNNAMED_VERSION) {
+            } else if (kind == 7) {
                 Dimension input = (Dimension) value(Dimension.class, depth + 1);
                 long offset = in.readLong();
                 if (offset >= 0) throw new IOException("Noncanonical clamped shift offset");
                 result = DimensionExpressions.clampedShift(input, offset);
-            } else if ((kind == 8 || kind == 9) && version >= UNNAMED_VERSION) {
+            } else if (kind == 8 || kind == 9) {
                 Dimension left = (Dimension) value(Dimension.class, depth + 1);
                 Dimension right = (Dimension) value(Dimension.class, depth + 1);
                 result = kind == 8 ? DimensionExpressions.exactDivide(left, right)
                         : DimensionExpressions.equalityCheck(left, right);
-            } else if (kind == 10 && version >= UNNAMED_VERSION) {
+            } else if (kind == 10) {
                 Dimension start = (Dimension) value(Dimension.class, depth + 1);
                 long startOffset = in.readLong();
                 Dimension limit = (Dimension) value(Dimension.class, depth + 1);

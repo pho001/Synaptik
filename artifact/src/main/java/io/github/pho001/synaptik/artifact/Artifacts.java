@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.artifact;
 import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
 import io.github.pho001.synaptik.artifact.internal.ProgramCodec;
 import io.github.pho001.synaptik.artifact.internal.ProgramSections;
-import io.github.pho001.synaptik.nn.model.ModelStructure;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
@@ -33,7 +32,6 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.function.BiFunction;
 
 /**
  * Bounded, versioned logical SYNMODEL V24 artifacts. Program sections and selected phase origins
@@ -42,14 +40,14 @@ import java.util.function.BiFunction;
  * detect corruption, not malicious replacement by a party able to recompute them.
  *
  * <p>All managed path writers coordinate a forced, atomic publication; no non-atomic fallback or
- * parent-directory power-loss durability is promised. For older models use {@link ArtifactMigration}.
+ * parent-directory power-loss durability is promised.
  * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="artifactRoundTrip"}
  */
 public final class Artifacts {
-    static final long MAGIC = 0x53594e4d4f44454cL;
-    static final int HEADER_BYTES = Long.BYTES + Integer.BYTES;
-    static final int DIGEST_BYTES = 32;
-    static final int MIN_CHECKPOINT_BYTES = 16 + DIGEST_BYTES;
+    private static final long MAGIC = 0x53594e4d4f44454cL;
+    private static final int HEADER_BYTES = Long.BYTES + Integer.BYTES;
+    private static final int DIGEST_BYTES = 32;
+    private static final int MIN_CHECKPOINT_BYTES = 16 + DIGEST_BYTES;
     private static final int CHUNK_BYTES = 64 * 1024;
     private static final HexFormat HEX = HexFormat.of();
     private static final String WRITE_LOCK = ".synaptik-model-write.lock";
@@ -249,7 +247,7 @@ public final class Artifacts {
         }
     }
 
-    static Path canonicalPath(Path path) throws IOException {
+    private static Path canonicalPath(Path path) throws IOException {
         Path absolute = path.toAbsolutePath();
         var parent = absolute.getParent();
         if (parent == null) throw new IOException("Artifact path must name a file: " + path);
@@ -304,22 +302,12 @@ public final class Artifacts {
         if (input.readLong() != MAGIC) throw new IOException("Unknown artifact magic");
         int version = input.readInt();
         if (version != ProgramCodec.DOCUMENT_VERSION) {
-            if (version >= 1 && version <= ProgramCodec.SECTIONED_VERSION)
-                throw new IOException("Model format V" + version + " requires ArtifactMigration before opening as V24"
-                        + " (use RunMigration for an attached continuation)");
             throw new IOException("Unsupported artifact version " + version + " (expected V24)");
         }
-        return readSectioned(input, counted, digested, limits, directory, version, (artifact, hierarchy) -> artifact);
-    }
-
-    /** Reads the sectioned body after the caller has admitted its version and digested the header. */
-    static <T> T readSectioned(DataInputStream input, BoundedInputStream counted, DigestInputStream digested,
-                               ArtifactLimits limits, Path directory, int version,
-                               BiFunction<ModelArtifact, Optional<ModelStructure>, T> resultFactory) throws IOException {
         if (counted.remaining() < Long.BYTES + MIN_CHECKPOINT_BYTES + DIGEST_BYTES)
             throw new IOException("Truncated artifact");
         var decoded = ProgramSections.read(input,
-                () -> counted.remaining() - Long.BYTES - MIN_CHECKPOINT_BYTES - DIGEST_BYTES, limits, version);
+                () -> counted.remaining() - Long.BYTES - MIN_CHECKPOINT_BYTES - DIGEST_BYTES, limits);
         long runLength = input.readLong();
         long available = counted.remaining() - MIN_CHECKPOINT_BYTES - DIGEST_BYTES;
         if (runLength < -1 || runLength > available || runLength > Integer.MAX_VALUE - 8)
@@ -336,15 +324,14 @@ public final class Artifacts {
         try {
             if (run != null && directory != null) run = run.atDirectory(directory);
             var artifact = new ModelArtifact(decoded.program(), state, decoded.values(), Optional.ofNullable(run));
-            var result = resultFactory.apply(artifact, decoded.hierarchy());
             decoded.retainAdmittedDetails();
-            return result;
+            return artifact;
         } catch (IllegalArgumentException | NullPointerException failure) {
             throw new IOException("Invalid artifact program or state", failure);
         }
     }
 
-    static MessageDigest sha256() {
+    private static MessageDigest sha256() {
         try {
             return MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException impossible) {
@@ -377,7 +364,7 @@ public final class Artifacts {
         }
     }
 
-    static final class BoundedInputStream extends FilterInputStream {
+    private static final class BoundedInputStream extends FilterInputStream {
         private long remaining;
 
         BoundedInputStream(InputStream input, long maximum) {

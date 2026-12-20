@@ -69,14 +69,6 @@ public final class ProgramSections {
                                   Optional<GraphAnnotations> annotations, Optional<ModelProgram.PortNames> ports,
                                   Map<Dimension, Long> declaredDimensions, Optional<PrecisionPolicy> capturedPrecision) {}
 
-    /** Frozen V22 description layout; its record name participates in the wire fingerprint. */
-    public record Descriptions(Optional<ModelStructure> authoredStructure, Optional<ModelStructure> legacyStructure,
-                               Optional<ModelMetadata> metadata, Optional<GraphAnnotations> annotations,
-                               Optional<ModelProgram.PortNames> ports, Map<Dimension, Long> declaredDimensions) {
-        DescriptionsV24 current() {
-            return new DescriptionsV24(authoredStructure, metadata, annotations, ports, declaredDimensions, Optional.empty());
-        }
-    }
     public record Values(Map<String, StoredValue> stored) {}
 
     private record Selection(SourceData source, Inference inference, Training training, Evaluation evaluation,
@@ -163,22 +155,19 @@ public final class ProgramSections {
     public static final class Decoded {
         private final ModelProgram program;
         private final Map<String, StoredValue> values;
-        private final Optional<ModelStructure> hierarchy;
         private final Cached cache;
         private final Optional<PrecisionPolicy> capturedPrecision;
 
-        private Decoded(ModelProgram program, Map<String, StoredValue> values, Optional<ModelStructure> hierarchy,
+        private Decoded(ModelProgram program, Map<String, StoredValue> values,
                         Cached cache, Optional<PrecisionPolicy> capturedPrecision) {
             this.program = program;
             this.values = values;
-            this.hierarchy = hierarchy;
             this.cache = cache;
             this.capturedPrecision = capturedPrecision;
         }
 
         public ModelProgram program() { return program; }
         public Map<String, StoredValue> values() { return values; }
-        public Optional<ModelStructure> hierarchy() { return hierarchy; }
 
         public void retainAdmittedDetails() {
             if (cache != null) remember(program.phaseOrigins().orElseThrow(), cache);
@@ -186,7 +175,7 @@ public final class ProgramSections {
         }
     }
 
-    public static Decoded read(DataInputStream in, LongSupplier remaining, ArtifactLimits limits, int version) throws IOException {
+    public static Decoded read(DataInputStream in, LongSupplier remaining, ArtifactLimits limits) throws IOException {
         int flags = in.readUnsignedByte();
         if ((flags & ~SECTION_MASK) != 0) throw new IOException("Unknown program section selection");
         if ((flags & INFERENCE) == 0) throw new IOException("Missing inference declaration");
@@ -194,7 +183,7 @@ public final class ProgramSections {
         var origins = authored ? new ModelProgram.PhaseOrigins(readReceipt(in, "inference", true).orElseThrow(),
                 readReceipt(in, "training", (flags & TRAINING) != 0),
                 readReceipt(in, "evaluation", (flags & EVALUATION) != 0)) : null;
-        var reader = new Reader(in, remaining, limits, version);
+        var reader = new Reader(in, remaining, limits);
         var source = reader.part("source", SourceData.class, authored, authored);
         var inference = reader.part("inference", Inference.class, true, authored);
         if (authored) verify("inference", origins.inference(), source.bytes().hash, inference.bytes().hash);
@@ -205,18 +194,7 @@ public final class ProgramSections {
             verify("evaluation", origins.evaluation().orElseThrow(), source.bytes().hash, evaluation.bytes().hash);
         int originExtents = reader.extents.read.size();
         var stateful = reader.part("stateful training", StatefulTraining.class, (flags & STATEFUL) != 0, false).data();
-        Optional<ModelStructure> legacyStructure;
-        DescriptionsV24 descriptions;
-        if (version == ProgramCodec.SECTIONED_VERSION) {
-            var legacy = reader.part("descriptions", Descriptions.class, true, false).data();
-            legacyStructure = legacy.legacyStructure();
-            if (legacyStructure.isPresent() && legacy.authoredStructure().isPresent())
-                throw new IOException("Descriptions cannot contain both authored and historical hierarchies");
-            descriptions = legacy.current();
-        } else {
-            legacyStructure = Optional.empty();
-            descriptions = reader.part("descriptions", DescriptionsV24.class, true, false).data();
-        }
+        var descriptions = reader.part("descriptions", DescriptionsV24.class, true, false).data();
         var declared = descriptions.declaredDimensions();
         requireDimensions("inference", declared, inference.data().dimensions());
         if (training.data() != null) requireDimensions("training", declared, training.data().dimensions());
@@ -248,7 +226,7 @@ public final class ProgramSections {
                         List.copyOf(reader.extents.read.subList(0, originExtents)), inferenceExtentCount);
             }
             var values = reader.part("stored values", Values.class, true, false).data();
-            return new Decoded(program, values.stored(), legacyStructure, cache, descriptions.capturedPrecision());
+            return new Decoded(program, values.stored(), cache, descriptions.capturedPrecision());
         } catch (IllegalArgumentException | NullPointerException failure) {
             throw new IOException("Invalid stored phase selection or program bindings", failure);
         }
@@ -324,7 +302,7 @@ public final class ProgramSections {
     }
 
     private static byte[] trainingSourceHash(byte[] source, List<String> order) {
-        if (order.isEmpty()) return source;  // Canonical selections retain their existing V22 receipts.
+        if (order.isEmpty()) return source;
         var digest = sha256();
         digest.update("synmodel-training-order/v1\0".getBytes(StandardCharsets.US_ASCII));
         digest.update(source);
@@ -439,13 +417,11 @@ public final class ProgramSections {
         final DataInputStream in;
         final LongSupplier remaining;
         final ProgramCodec.Budget total;
-        final int version;
         final ProgramCodec.Extents extents = new ProgramCodec.Extents();
 
-        Reader(DataInputStream in, LongSupplier remaining, ArtifactLimits limits, int version) {
+        Reader(DataInputStream in, LongSupplier remaining, ArtifactLimits limits) {
             this.in = in;
             this.remaining = remaining;
-            this.version = version;
             total = new ProgramCodec.Budget(limits);
         }
 
@@ -460,7 +436,7 @@ public final class ProgramSections {
                 var captured = cache ? new Captured(length, budget) : null;
                 InputStream source = in;
                 if (captured != null) source = new DigestInputStream(captured.copyFrom(source), captured.digest);
-                var data = type.cast(ProgramCodec.readPart(source, type, length, budget, extents, type == SourceData.class, version));
+                var data = type.cast(ProgramCodec.readPart(source, type, length, budget, extents, type == SourceData.class));
                 total.add(budget);
                 if (captured != null) captured.hash = captured.digest.digest();
                 return new Part<>(data, captured);
