@@ -3,15 +3,25 @@ package io.github.pho001.synaptik.extensions.onnx;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.data.Datasets;
+import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.execution.run.RunFiles;
+import io.github.pho001.synaptik.execution.run.RunOptions;
+import io.github.pho001.synaptik.execution.run.RunTrace;
+import io.github.pho001.synaptik.execution.run.TrainingRunner;
+import io.github.pho001.synaptik.execution.run.data.BatchSources;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ModelProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.OperatorSetIdProto;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateRole;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.shape.Shape;
+import io.github.pho001.synaptik.training.optimizer.Sgd;
+import java.lang.foreign.ValueLayout;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -131,6 +141,88 @@ class OnnxAffineParametersTest {
                     .getFirst().toFloatArray());
             assertArrayEquals(new float[]{6}, session.run(inputs).getFirst().toFloatArray());
         }
+    }
+
+    private static ModelArtifact training(ModelRevision revision) {
+        return revision.build(true).prepareTraining(0, OnnxTensor.FLOAT32.descriptor(MATRIX), (output, target) -> {
+            var error = output.sub(target);
+            return error.mul(error).mul(ScalarValue.float32(.5f));
+        }, new Sgd(.125));
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"xla", "iree"})
+    void oneUpdateForBothConsumersSurvivesRestartAndLeavesTheBiasFrozen(String backend) throws Exception {
+        var original = read(pair(true, false));
+        var w = slot(original, 0, 0);
+        var b = slot(original, 0, 1);
+        var prepared = training(ModelRevision.open(original).withParameters(Map.of(w, true, b, false)));
+        var step = prepared.program().training().orElseThrow();
+        assertEquals(List.of(w), step.parameters());
+        assertTrue(step.graph().bindings().get(step.schema().indexOf(w)).updateIndex().isPresent());
+        assertTrue(step.graph().bindings().get(step.schema().indexOf(b)).updateIndex().isEmpty());
+        assertEquals(original.program().annotations().orElseThrow(), prepared.program().annotations().orElseThrow());
+        var batch = List.of(HostValue.floats(MATRIX, 1), HostValue.floats(MATRIX, 0));
+        var checkpoint = directory.resolve("step.synmodel");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+             var session = Execution.on(runtime).load(prepared).compileTraining()) {
+            assertArrayEquals(new float[]{18}, session.run(batch).toFloatArray());
+            assertEquals(.5f, session.snapshot().data(w).get(ValueLayout.JAVA_FLOAT_UNALIGNED, 0));
+            session.save(checkpoint);
+            var expected = session.run(batch);
+            assertEquals(-.25f, session.snapshot().data(w).get(ValueLayout.JAVA_FLOAT_UNALIGNED, 0));
+            try (var resumed = Execution.on(runtime).load(checkpoint).compileTraining()) {
+                assertArrayEquals(expected.toByteArray(), resumed.run(batch).toByteArray());
+                var restored = resumed.snapshot();
+                for (var entry : step.schema().entries())
+                    assertEquals(-1L, session.snapshot().data(entry.name()).mismatch(restored.data(entry.name())));
+                assertEquals(-1L, original.state().data(b).mismatch(restored.data(b)));
+            }
+        }
+    }
+
+    @Test void renamingPreservesTheNextBatchButChangingRolesOrWiringEndsTheRun() throws Exception {
+        var original = read(pair(true, false));
+        var w = slot(original, 0, 0);
+        var b = slot(original, 0, 1);
+        var prepared = training(ModelRevision.open(original).withParameters(Map.of(w, true)));
+        var data = Datasets.indexed(1, "affine", (_, _) -> List.of(HostValue.floats(Shape.of(1), 1),
+                HostValue.floats(Shape.of(1), 0)));
+        var path = directory.resolve("renamed.synmodel");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var batches = BatchSources.from(data).batchSize(1).lastBatch(LastBatch.DROP).ordered().build();
+             var runner = TrainingRunner.create(runtime, prepared, batches, null, RunOptions.epochs(1), new RunTrace())) {
+            runner.run();
+            var progress = runner.checkpoint().withOptions(RunOptions.epochs(2));
+            var revision = ModelRevision.open(RunFiles.encode(progress));
+            var first = revision.definition().children().getFirst();
+            var renamed = revision.withUseName(first.useId().orElseThrow(), "encoder").build(true).artifact();
+            Artifacts.save(path, renamed);
+            var converted = revision.withParameters(Map.of(b, false)).build(true).artifact();
+            var rewired = revision.withPublication(0, first.anchor().orElseThrow()).build(true).artifact();
+            for (var edited : List.of(converted, rewired)) {
+                assertTrue(edited.runSection().isEmpty());
+                assertTrue(edited.program().training().isEmpty());
+                assertTrue(edited.program().evaluation().isEmpty());
+            }
+            var reopened = RunFiles.load(path);
+            assertEquals("encoder", ModelRevision.open(reopened.model()).definition().children().getFirst().layer().name());
+            assertEquals(1, reopened.progress().completedBatches());
+            assertEquals(progress.source(), reopened.source());
+            assertEquals(.5f, reopened.model().state().data(w).get(ValueLayout.JAVA_FLOAT_UNALIGNED, 0));
+            try (var again = BatchSources.from(data).batchSize(1).lastBatch(LastBatch.DROP).ordered().build();
+                 var resumed = TrainingRunner.resume(runtime, reopened, again, null, new RunTrace())) {
+                resumed.run();
+                assertEquals(2, resumed.checkpoint().progress().completedBatches());
+                assertEquals(-.25f, resumed.modelArtifact().state().data(w).get(ValueLayout.JAVA_FLOAT_UNALIGNED, 0));
+            }
+        }
+    }
+
+    @Test void trainingRetainsPublicOverridesAndGraphAnnotations() throws Exception {
+        var original = read(pair(true, true));
+        var prepared = training(ModelRevision.open(original).withParameters(Map.of(slot(original, 0, 0), true)));
+        assertEquals(original.program().inputDefaults(), prepared.program().inputDefaults());
+        assertEquals(original.program().annotations().orElseThrow(), prepared.program().annotations().orElseThrow());
     }
 
     @Test void rejectsAWeightAlsoUsedOutsideTheAffineComputation() throws Exception {
