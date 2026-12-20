@@ -1,5 +1,7 @@
 package io.github.pho001.synaptik.extensions.onnx;
 
+import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
@@ -26,10 +28,84 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OnnxBatchNormalizationTest {
     private static final List<String> INPUTS = List.of("x", "scale", "bias", "mean", "variance");
     @TempDir Path directory;
+
+    @Test void importedStatisticsStayReadOnlyAcrossRenameSaveAndInference() throws Exception {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(1, 1, 2));
+        var graph = GraphProto.newBuilder().setName("frozen").addInput(port("x", type)).addOutput(port("y", type))
+                .addNode(batch("y").setName("norm").addAttribute(floating("epsilon", 1))
+                        .addAttribute(floating("momentum", .25f)));
+        float[] parameters = {2, 1, 3, 3};
+        for (int i = 0; i < parameters.length; i++)
+            graph.addInitializer(OnnxQuantizedTest.tensor(INPUTS.get(i + 1), OnnxTensor.FLOAT32, Shape.of(1))
+                    .addFloatData(parameters[i]));
+        var file = directory.resolve("frozen.onnx");
+        Files.write(file, ModelProto.newBuilder().setIrVersion(8).setGraph(graph)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(18)).build().toByteArray());
+        var original = Onnx.read(file);
+        var revision = ModelRevision.open(original);
+        var use = revision.authoredSource().orElseThrow().structure().children().getFirst();
+        assertEquals("running", use.attributes().get("statistics"));
+        assertEquals("1.0", use.attributes().get("epsilon"));
+        assertNull(use.attributes().get("previousWeight"));
+        assertEquals(List.of("scale", "bias", "runningMean", "runningVariance"),
+                use.stateUses().stream().map(role -> role.role()).toList());
+        var id = use.useId().orElseThrow();
+        assertThrows(IllegalArgumentException.class, () -> revision.withBatchNormMomentum(id, .1));
+        var path = directory.resolve("norm.synmodel");
+        Artifacts.save(path, revision.withUseName(id, "fixed").build(true).artifact());
+        var saved = Artifacts.load(path);
+        assertEquals("fixed", saved.program().source().orElseThrow().structure().children().getFirst().layer().name());
+        assertEquals(0, saved.program().inference().bindings().stream().filter(b -> b.updateIndex().isPresent()).count());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(saved).compileInference()) {
+            var data = HostValue.floats(type.shape(), 5, 9);
+            for (int step = 0; step < 2; step++)
+                assertArrayEquals(new float[]{3, 7}, session.run(List.of(data)).getFirst().toFloatArray());
+            for (var entry : original.state().schema().entries())
+                assertEquals(-1L, original.state().data(entry.name()).mismatch(session.snapshot().data(entry.name())));
+        }
+    }
+
+    @Test void privateStatisticsDoNotReintroducePrunedInitializers() throws Exception {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(2, 1, 2));
+        var graph = GraphProto.newBuilder().setName("partial").addInput(port("x", type)).addOutput(port("y", type))
+                .addNode(batch("y", "newMean", "newVariance").addAttribute(integer("training_mode", 1)));
+        for (String name : INPUTS.subList(1, INPUTS.size()))
+            graph.addInitializer(OnnxQuantizedTest.tensor(name, OnnxTensor.FLOAT32, Shape.of(1)).addFloatData(1));
+        var file = directory.resolve("partial.onnx");
+        for (int published = 0; published <= 1; published++) {
+            if (published == 1) graph.addOutput(port("newMean", OnnxTensor.FLOAT32.descriptor(Shape.of(1))));
+            Files.write(file, ModelProto.newBuilder().setIrVersion(8).setGraph(graph)
+                    .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(18)).build().toByteArray());
+            var program = Onnx.read(file).program();
+            assertEquals(2 + published, program.inference().schema().entries().size());
+            assertEquals(1 + published, program.outputNames().size());
+            assertTrue(program.source().isEmpty());
+        }
+    }
+
+    @Test void publishingOnlyLayerStatisticsDoesNotRequireTheUnusedScaleAndBias() throws Exception {
+        var graph = GraphProto.newBuilder().setName("moments")
+                .addInput(port("x", OnnxTensor.FLOAT32.descriptor(Shape.of(2, 1, 2))))
+                .addNode(NodeProto.newBuilder().setOpType("LayerNormalization")
+                        .addAllInput(List.of("x", "scale", "bias")).addAllOutput(List.of("y", "mean", "inv")));
+        for (String name : List.of("scale", "bias"))
+            graph.addInitializer(OnnxQuantizedTest.tensor(name, OnnxTensor.FLOAT32, Shape.of(2))
+                    .addFloatData(1).addFloatData(2));
+        for (String name : List.of("mean", "inv"))
+            graph.addOutput(port(name, OnnxTensor.FLOAT32.descriptor(Shape.of(2, 1, 1))));
+        var file = directory.resolve("moments.onnx");
+        Files.write(file, ModelProto.newBuilder().setIrVersion(8).setGraph(graph)
+                .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(18)).build().toByteArray());
+        var program = Onnx.read(file).program();
+        assertTrue(program.schema().entries().isEmpty());
+        assertEquals(List.of("mean", "inv"), program.outputNames());
+    }
 
     @Test void legacyNonSpatialNormalizesEachFeatureAndPreservesSavedStatsInTheirSlots() throws Exception {
         var data = Shape.of(2, 1, 2);
@@ -103,6 +179,14 @@ class OnnxBatchNormalizationTest {
         Files.write(source, ModelProto.newBuilder().setIrVersion(opset == 1 ? 3 : 8).setGraph(graph)
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(opset)).build().toByteArray());
         var artifact = Onnx.read(source);
+        var declaration = artifact.program().source().orElseThrow().structure().children().getFirst();
+        if (!nativeInference) {
+            assertEquals("batch", declaration.attributes().get("statistics"));
+            assertEquals("0.25", declaration.attributes().get("previousWeight"));
+            assertEquals(opset == 7 ? List.of("output", "runningMean", "batchMean", "batchVariance")
+                            : List.of("output", "runningVariance"),
+                    declaration.children().stream().map(child -> child.attributes().get("outputRole")).toList());
+        }
         var exported = directory.resolve("roundtrip.onnx");
         Onnx.write(exported, artifact);
         var outputGraph = ModelProto.parseFrom(Files.readAllBytes(exported)).getGraph();

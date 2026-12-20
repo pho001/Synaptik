@@ -41,6 +41,8 @@ import java.util.UUID;
 
 /** Adds logical block boundaries to the completed public graph. The inference graph has no aliases. */
 final class OnnxAuthoring {
+    private static final Set<String> NORMALIZATIONS = Set.of("BatchNormalization", "GroupNormalization",
+            "InstanceNormalization", "LayerNormalization", "RMSNormalization");
     private static final Set<String> SPATIAL = Set.of("Conv", "ConvTranspose", "MaxPool", "AveragePool",
             "GlobalMaxPool", "GlobalAveragePool");
     private static final Set<String> ARITHMETIC = Set.of("Add", "Sub", "Mul", "Div", "Pow");
@@ -71,7 +73,7 @@ final class OnnxAuthoring {
                             case "Gemm", "Relu", "Sigmoid", "Tanh", "Gelu", "Elu", "LeakyRelu", "Softplus",
                                     "Softmax", "LogSoftmax", "Cast", "Identity", "Dropout", "Concat", "Gather", "TopK", "Clip" -> true;
                             default -> TRANSFORMS.contains(node.getOpType()) || ARITHMETIC.contains(node.getOpType())
-                                    || SPATIAL.contains(node.getOpType());
+                                    || SPATIAL.contains(node.getOpType()) || NORMALIZATIONS.contains(node.getOpType());
                         });
     }
 
@@ -103,10 +105,14 @@ final class OnnxAuthoring {
             }
             var inputs = operands.stream().filter(port -> !port.isEmpty())
                     .map(port -> captured.get(tensors.get(port))).toList();
-            if (SPATIAL.contains(node.getOpType())) {
+            if (SPATIAL.contains(node.getOpType()) || NORMALIZATIONS.contains(node.getOpType())) {
                 var results = node.getOutputList().stream().filter(port -> !port.isEmpty())
                         .map(port -> captured.get(tensors.get(port))).toList();
                 if (!author.verifiedPorts(inputs, results)) return imported;
+                if (NORMALIZATIONS.contains(node.getOpType())) {
+                    author.normalization(node, name, inputs, results, plan);
+                    continue;
+                }
                 var convolution = node.getOpType().startsWith("Conv");
                 // Native ConvTranspose has a different stride recipe and requires a data inlet.
                     var kind = node.getOpType().equals("ConvTranspose") ? "TransposedConvolution" : node.getOpType();
@@ -119,8 +125,7 @@ final class OnnxAuthoring {
                     || author.descriptor(output).hasLogicalFormat() || author.descriptor(inputs.getFirst()).hasLogicalFormat())
                 return imported;
             if (ARITHMETIC.contains(node.getOpType()) || node.getOpType().equals("Clip")) {
-                var data = inputs.stream().filter(id -> !author.state.containsKey(id)).toList();
-                if (data.stream().distinct().count() != data.size()) return imported;
+                if (!author.distinctInlets(inputs)) return imported;
                 var roles = node.getOpType().equals("Clip") ? List.of("data", "lower", "upper") : List.of("left", "right");
                 author.block(node, name, node.getOpType(), inputs, roles, List.of(output), List.of("output"), Map.of());
                 continue;
@@ -192,11 +197,54 @@ final class OnnxAuthoring {
         return labels;
     }
 
+    private boolean distinctInlets(List<ValueId> inputs) {
+        var seen = new java.util.HashSet<ValueId>();
+        for (var input : inputs) if (!state.containsKey(input) && !seen.add(input)) return false;
+        return true;
+    }
+
     private boolean verifiedPorts(List<ValueId> inputs, List<ValueId> outputs) {
         return !outputs.isEmpty() && inputs.stream().noneMatch(id -> id == null || descriptor(id).hasLogicalFormat())
-                && inputs.stream().distinct().count() == inputs.size()
+                && distinctInlets(inputs)
                 && outputs.stream().noneMatch(id -> id == null || descriptor(id).hasLogicalFormat() || inputs.contains(id))
                 && outputs.stream().distinct().count() == outputs.size();
+    }
+
+    private void normalization(NodeProto node, String name, List<ValueId> inputs, List<ValueId> results,
+                               OnnxImport.NativeInvocation invocation) {
+        var attrs = new LinkedHashMap<String, String>();
+        var roles = List.of("data", "scale", "bias");
+        var outputs = List.of("output");
+        switch (invocation.operation()) {
+            case OnnxBatchNormalization.Plan batch -> {
+                roles = List.of("data", "scale", "bias", "runningMean", "runningVariance");
+                outputs = List.of("output", "runningMean", "runningVariance", "batchMean", "batchVariance");
+                attrs.put("epsilon", Float.toString(batch.epsilon()));
+                attrs.put("statistics", batch.training() ? "batch" : "running");
+                attrs.put("layout", batch.layout().name());
+                // Returned averages are explicit results. No mode or mutable state update is implied.
+                if (batch.training() && (present(node, 1) || present(node, 2)))
+                    attrs.put("previousWeight", Float.toString(batch.momentum()));
+            }
+            case OnnxAxisNormalization.Plan axis -> {
+                attrs.put("epsilon", Float.toString(axis.epsilon()));
+                attrs.put("axis", Long.toString(axis.axis()));
+                attrs.put("accumulationType", axis.stash().name());
+                outputs = List.of("output", "mean", "inverseStdDev");
+            }
+            case OnnxChannelNormalization.GroupPlan group -> {
+                attrs.put("epsilon", Float.toString(group.epsilon()));
+                attrs.put("groups", Long.toString(group.groups()));
+                if (group.stash() != null) attrs.put("accumulationType", group.stash().name());
+            }
+            case OnnxChannelNormalization.InstancePlan instance -> attrs.put("epsilon", Float.toString(instance.epsilon()));
+            default -> throw new IllegalStateException("Missing normalization plan");
+        }
+        block(node, name, node.getOpType(), inputs, roles, results, outputs, attrs);
+    }
+
+    private static boolean present(NodeProto node, int output) {
+        return output < node.getOutputCount() && !node.getOutput(output).isEmpty();
     }
 
     private static Map<String, String> spatialOptions(OnnxImport.NativeInvocation invocation) {
@@ -272,7 +320,9 @@ final class OnnxAuthoring {
         attrs.put("blockBoundary", "true");
         var names = states.stream().map(ModelStructure.StateUse::slot).toList();
         var primary = new LayerInfo(name, kind, data, List.of(descriptor(outputs.getFirst())), names);
-        if (outputs.size() > 1) attrs.put("outputRole", outputRoles.getFirst());
+        var selected = new ArrayList<Integer>();
+        for (int i = 0; i < node.getOutputCount(); i++) if (present(node, i)) selected.add(i);
+        attrs.put("outputRole", outputRoles.get(selected.getFirst()));
         var first = use(primary, inlets, attrs, owner, states, outputs.getFirst());
         if (outputs.size() == 1) {
             uses.add(first);
@@ -281,7 +331,7 @@ final class OnnxAuthoring {
         var children = new ArrayList<ModelStructure>();
         children.add(first);
         for (int i = 1; i < outputs.size(); i++) {
-            var role = outputRoles.get(i);
+            var role = outputRoles.get(selected.get(i));
             var port = new LayerInfo(name + "/" + role, "BlockOutput", List.of(), List.of(descriptor(outputs.get(i))), List.of());
             children.add(use(port, List.of(), Map.of("outputRole", role), UUID.randomUUID(), List.of(), outputs.get(i)));
         }

@@ -582,6 +582,12 @@ final class OnnxImport {
                     }
                 }
             }
+            // A private sibling can depend on an initializer pruned from the public program.
+            // Keep the original program in that case, without resurrecting state solely for editing.
+            if (!extra.isEmpty() && !closedOverInputs(extra, live, orderedInputs)) {
+                author = false;
+                extra.clear();
+            }
             if (extendAnnotations) {
                 for (var value : projection.selected()) if (!captured.containsKey(value)) extra.add(value);
             }
@@ -686,6 +692,20 @@ final class OnnxImport {
 
     private static IOException contextual(String context, IOException failure) {
         return new IOException(context + ": " + failure.getMessage(), failure);
+    }
+
+    private static boolean closedOverInputs(Set<Tensor> extra, Set<Tensor> live, List<Tensor> inputs) {
+        var seen = Collections.newSetFromMap(new IdentityHashMap<Tensor, Boolean>());
+        seen.addAll(inputs);
+        var pending = new ArrayDeque<>(extra);
+        while (!pending.isEmpty()) {
+            var value = pending.pop();
+            if (live.contains(value) || !seen.add(value)) continue;
+            var expression = value.provenance();
+            if (expression.isEmpty()) return false;
+            pending.addAll(expression.get().producer().inputs());
+        }
+        return true;
     }
 
     private static String nodeLabel(int index, NodeProto node) {
