@@ -187,8 +187,19 @@ class OnnxTest {
                 session.step(0, input);
                 Artifacts.save(updated, session.artifact());
             }
-            try (var resumed = execution.statefulTraining(Artifacts.load(updated))) {
+            var trained = Artifacts.load(updated);
+            try (var resumed = execution.statefulTraining(trained)) {
                 assertArrayEquals(new float[]{9, 10}, resumed.predict(input).getFirst().toFloatArray());
+                resumed.step(0, input);
+                assertArrayEquals(new float[]{15, 16}, resumed.predict(input).getFirst().toFloatArray());
+            }
+            try (var inference = execution.load(trained).compileInference()) {
+                inference.save(prediction);
+            }
+            var projected = Artifacts.load(prediction);
+            assertTrue(projected.program().statefulTraining().isEmpty());
+            try (var inference = execution.load(projected).compileInference()) {
+                assertArrayEquals(new float[]{9, 10}, inference.run(input).getFirst().toFloatArray());
             }
         }
     }

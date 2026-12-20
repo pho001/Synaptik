@@ -1,12 +1,8 @@
 package io.github.pho001.synaptik.artifact.internal;
 
-import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.artifact.StoredValue;
-import io.github.pho001.synaptik.state.StateSnapshot;
 import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Optional;
 
 /** A packaged editor source describes the saved phases, bindings and exact stored values. */
@@ -34,27 +30,5 @@ public final class PackagedSource {
     public static boolean present(Optional<ModelMetadata> metadata) {
         var description = metadata.orElse(null);
         return description != null && description.properties().containsKey(PREFIX + "size");
-    }
-
-    // Only sessions carrying a package need to retain the original immutable snapshot.
-    public static ModelArtifact originalIfPresent(ModelArtifact artifact) {
-        return present(artifact.program().metadata()) ? artifact : null;
-    }
-
-    public static ModelArtifact snapshot(ModelArtifact original, ModelProgram program, StateSnapshot state,
-                                         Map<String, StoredValue> storedValues) {
-        if (original != null && (!storedValues.equals(original.storedValues()) || !matches(original.state(), state)))
-            program = without(program);
-        return new ModelArtifact(program, state, storedValues);
-    }
-
-    private static boolean matches(StateSnapshot original, StateSnapshot state) {
-        if (original == state) return true;
-        if (!original.schema().equals(state.schema())) return false;
-        for (var entry : original.schema().entries()) {
-            var name = entry.name();
-            if (original.data(name).mismatch(state.data(name)) != -1) return false;
-        }
-        return true;
     }
 }

@@ -67,6 +67,8 @@ class ModelArtifactSessionTest {
         var model = weightedArtifactWithTrainingBuffer(weight, structured);
         var full = directory.resolve("full.synmodel");
         var exported = directory.resolve("prediction.synmodel");
+        var changed = directory.resolve("changed.synmodel");
+        var replacement = HostValue.floats(Shape.scalar(), -2.5f);
         Artifacts.save(full, model);
         var inputs = List.of(HostValue.floats(Shape.scalar(), 4));
         float expectedPrediction = Math.nextUp(7f);
@@ -74,7 +76,17 @@ class ModelArtifactSessionTest {
             var execution = Execution.on(runtime);
             try (var session = execution.load(full).compileInference()) {
                 assertEquals(expectedPrediction, session.run(inputs).getFirst().toFloatArray()[0]);
+                var original = session.snapshot();
+                session.restore(StateSnapshot.of(session.schema(), Map.of("weight", replacement.toByteArray())));
+                session.save(changed);
+                session.restore(original);
                 session.save(exported);
+            }
+            var modified = Artifacts.load(changed);
+            assertArrayEquals(replacement.toByteArray(), bytes(modified.state(), "weight"));
+            assertEquals(model.inferenceOnly().program(), modified.program());
+            try (var reopened = execution.load(modified).compileInference()) {
+                assertEquals(-10f, reopened.run(inputs).getFirst().toFloatArray()[0]);
             }
             var saved = Artifacts.load(exported);
             assertTrue(saved.program().statefulTraining().isEmpty());

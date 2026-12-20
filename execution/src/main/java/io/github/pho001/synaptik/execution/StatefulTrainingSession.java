@@ -5,7 +5,6 @@ import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.StatefulTraining;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
-import io.github.pho001.synaptik.artifact.internal.PackagedSource;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.runtime.DeviceBuffer;
@@ -32,7 +31,6 @@ public final class StatefulTrainingSession implements AutoCloseable {
     private static final int MAX_SPECIALIZATIONS = 8;
     private final DeviceRuntime runtime;
     private final ModelProgram program;
-    private final ModelArtifact packagedOriginal;
     private final StatefulTraining training;
     private final List<AlgorithmPlan> algorithms;
     private final Transition prediction;
@@ -50,7 +48,6 @@ public final class StatefulTrainingSession implements AutoCloseable {
     StatefulTrainingSession(Execution execution, ModelArtifact artifact) {
         runtime = execution.runtime();
         program = artifact.program();
-        packagedOriginal = PackagedSource.originalIfPresent(artifact);
         training = program.statefulTraining().orElseThrow(
                 () -> new IllegalStateException("Artifact contains no interchange training program"));
         shapes = new ShapeBindings(program.dimensions());
@@ -246,7 +243,7 @@ public final class StatefulTrainingSession implements AutoCloseable {
     public ModelArtifact artifact() {
         synchronized (runtime) {
             requireOpen();
-            return PackagedSource.snapshot(packagedOriginal, program, current.snapshot(), StoredValues.encode(storedValues));
+            return new ModelArtifact(program, current.snapshot(), StoredValues.encode(storedValues));
         }
     }
 

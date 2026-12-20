@@ -2,7 +2,6 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.artifact.internal.PackagedSource;
 import io.github.pho001.synaptik.runtime.StatefulFunction;
 import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -107,15 +106,13 @@ public final class ArtifactBuilder {
                 var state = initialization.get();
                 try {
                     return new InferenceSession(execution.runtime(), state, program, structured, inference.storedValues(),
-                            PackagedSource.originalIfPresent(inference), fixed, execution.trace(), maxSpecializations);
+                            fixed, execution.trace(), maxSpecializations);
                 } catch (RuntimeException | Error failure) {
                     Execution.closeOnFailure(state, failure);
                     throw failure;
                 }
             }
-            var configured = withConfiguredShapes(program);
-            return compileInference(execution, configured, initialization, retained,
-                    configured == program ? PackagedSource.originalIfPresent(inference) : null, fixed, maxSpecializations);
+            return compileInference(execution, withConfiguredShapes(program), initialization, retained, fixed, maxSpecializations);
         });
     }
 
@@ -149,15 +146,13 @@ public final class ArtifactBuilder {
     }
 
     static InferenceSession compileInference(Execution execution, ModelProgram program, Supplier<DeviceState> initialization,
-                                             StateSnapshot retained, ModelArtifact packagedOriginal,
-                                             ShapeBindings shapes, int maxSpecializations) {
+                                             StateSnapshot retained, ShapeBindings shapes, int maxSpecializations) {
         // The calling builder holds the runtime operation through capture, lowering, and compilation.
         var runtime = execution.runtime();
         if (StatefulSpecializations.needsSpecialization(program.inference(), shapes)) {
             var state = initialization.get();
             try {
-                return new InferenceSession(runtime, state, program, retained, packagedOriginal,
-                        shapes, execution.trace(), maxSpecializations);
+                return new InferenceSession(runtime, state, program, retained, shapes, execution.trace(), maxSpecializations);
             } catch (RuntimeException | Error failure) {
                 Execution.closeOnFailure(state, failure);
                 throw failure;
@@ -169,7 +164,7 @@ public final class ArtifactBuilder {
         try {
             function = runtime.compile(module);
             state = initialization.get();
-            return new InferenceSession(runtime, function, state, program, retained, packagedOriginal);
+            return new InferenceSession(runtime, function, state, program, retained);
         } catch (RuntimeException | Error failure) {
             Execution.closeOnFailure(state, failure);
             Execution.closeOnFailure(function, failure);

@@ -82,8 +82,16 @@ class OnnxPersistentTrainingTest {
                 var restored = Artifacts.load(saved);
                 assertEquals(checkpoint.storedValues(), restored.storedValues());
                 assertEquals(Artifacts.programFingerprint(artifact.program()), Artifacts.programFingerprint(restored.program()));
-                try (var inference = Execution.on(runtime).load(restored.inferenceOnly()).compileInference()) {
+                var prediction = directory.resolve(provider + "-prediction.synmodel");
+                try (var inference = Execution.on(runtime).load(restored).compileInference()) {
                     assertValues(inference.runValues(List.of()), updatedWord.strings().getFirst(), next);
+                    inference.save(prediction);
+                }
+                var projected = Artifacts.load(prediction);
+                assertTrue(projected.program().statefulTraining().isEmpty());
+                assertEquals(restored.inferenceOnly().storedValues(), projected.storedValues());
+                try (var reopened = Execution.on(runtime).load(projected).compileInference()) {
+                    assertValues(reopened.runValues(List.of()), updatedWord.strings().getFirst(), next);
                 }
                 var onnx = directory.resolve(provider + "-host.onnx");
                 var refused = assertThrows(java.io.IOException.class, () -> Onnx.write(onnx, restored, Onnx.WeightStorage.EXTERNAL));
