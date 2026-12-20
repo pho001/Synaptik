@@ -17,7 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
-/** Prepares real MNIST batches and an initial trainable CNN for Studio. */
+/** Prepares real MNIST batches and an initial trainable CNN. */
 public final class MnistCnn {
     private MnistCnn() {}
 
@@ -25,7 +25,7 @@ public final class MnistCnn {
         if (args.length == 0 || (args.length == 1 && args[0].equals("--help"))) {
             System.out.println("Usage: MnistCnn <prepare|prepare-data|prepare-model> <dataset-root>");
             System.out.println("Canonical MNIST gzip files belong in <dataset-root>/raw.");
-            System.out.println("Training and validation run through Studio, not this preparation command.");
+            System.out.println("Use the saved model and batches to start training and validation.");
             return;
         }
         if (args.length != 2) throw new IllegalArgumentException("Expected a command and dataset root; use --help");
@@ -53,7 +53,7 @@ public final class MnistCnn {
         Path path = root.resolve("synaptik/mnist-cnn.synmodel");
         if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalArgumentException("Initial model already exists; refusing to overwrite " + path
-                    + ". Load it in Studio, or choose a new dataset root. prepare-data remains independent.");
+                    + ". Load it or choose a new dataset root. prepare-data remains independent.");
         }
         return path;
     }
@@ -88,9 +88,9 @@ public final class MnistCnn {
         }
         System.out.println("Initial FLOAT32 CNN: seed=42, parameters=" + model.summary().parameterCount());
         System.out.println("Saved trainable model with loss/accuracy evaluation: " + path);
-        System.out.println("Studio training data: " + root.resolve("synaptik/train.synbatches"));
-        System.out.println("Studio validation data: " + root.resolve("synaptik/validation.synbatches"));
-        System.out.println("Use distinct Studio output paths, preserving the initial model:");
+        System.out.println("Training data: " + root.resolve("synaptik/train.synbatches"));
+        System.out.println("Validation data: " + root.resolve("synaptik/validation.synbatches"));
+        System.out.println("Use distinct output paths to preserve the initial model.");
         System.out.println("  resumable model: " + root.resolve("synaptik/mnist-cnn-training.synmodel"));
         System.out.println("  inference export: " + root.resolve("synaptik/mnist-cnn-inference.synmodel"));
     }

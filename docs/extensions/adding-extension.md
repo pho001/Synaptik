@@ -15,7 +15,7 @@ If your tool loads a file, displays tensors, launches training or publishes pred
 
 A new tensor operation belongs in the [operation guide](../development/adding-operation.md); a new NN block belongs in the [layer guide](../development/adding-layer.md); a new native compiler belongs in [adding a backend](../backends/adding-backend.md). Those changes must preserve the relevant graph/AD/state/runtime semantics. A separate application cannot extend sealed graph operations by adding an arbitrary opcode string to an artifact.
 
-Studio is the `:extensions:studio` Gradle application, with sources under `extensions/studio`, package `io.github.pho001.synaptik.extensions.studio`, and launcher `synaptik`. The parent `:extensions` project is a source-free grouping, not a generic plugin host. The framework does not require Studio to build or execute.
+Studio has its own Gradle project in `extensions/studio`, package `io.github.pho001.synaptik.extensions.studio` and launcher `synaptik`. Its build resolves the SDK and shared editor palette through Maven. The framework can build and execute without either application.
 
 ## 2. Keep compile-time contracts separate from installed providers
 
@@ -26,18 +26,18 @@ In a sibling Gradle application, the important dependency pattern is:
 ```kotlin
 plugins { application }
 
+val sdkVersion = providers.gradleProperty("synaptikVersion").getOrElse("0.1.0-SNAPSHOT")
 dependencies {
-    implementation(project(":execution"))
-    implementation(project(":artifact"))
-    implementation(project(":tensor"))
-    implementation(project(":state"))
-    // Add graph/nn/runtime/training/trace when directly importing their public contracts.
-    runtimeOnly(project(":backends:xla"))
-    runtimeOnly(project(":backends:iree"))
+    for (module in listOf("execution", "artifact", "tensor", "state")) {
+        implementation("io.github.pho001.synaptik:synaptik-$module:$sdkVersion")
+    }
+    // Example host platform. Other supported hosts use the corresponding platform suffix.
+    runtimeOnly("io.github.pho001.synaptik:synaptik-xla-linux-x86_64:$sdkVersion")
+    runtimeOnly("io.github.pho001.synaptik:synaptik-iree-linux-x86_64:$sdkVersion")
 }
 ```
 
-This example uses in-repository project dependencies. Follow [Build from source](../development/build-from-source.md) for the checkout's toolchain and distribution conventions, or [Install the SDK](../start/install-sdk.md) for Maven coordinates in an external project. The shared documentation fragments are methods, not one standalone `main` per operation.
+Follow [Build from source](../development/build-from-source.md#build-studio-and-workbench) to stage a local repository and run Studio independently, or [Install the SDK](../start/install-sdk.md) for SDK coordinates and repository configuration.
 
 `Runtimes.catalog()` includes providers discovered by `ServiceLoader` and providers added through [temporary registration](../backends/index.md#temporary-provider-registration). Installing an extension JAR does not register a UI page, a new operation, a new artifact class or a remotely trusted service. Java code in your process is not sandboxed. There is no documented hot-reload or untrusted-plugin isolation contract.
 
@@ -140,7 +140,7 @@ Studio's portable experiment directories add ordinary application metadata and i
 
 ## 8. Enforce the boundary and exercise a real consumer
 
-Keep your application from importing framework `.internal` packages. Studio's `checkExtensionBoundaries` protects that architectural separation. An independent extension should use an equivalent dependency/import check appropriate to its build, plus consumer-visible tests that exercise actual public behavior.
+Keep your application from importing framework `.internal` packages. Studio's `checkSdkBoundary` protects that architectural separation. An independent extension should use an equivalent dependency/import check appropriate to its build, plus consumer-visible tests that exercise actual public behavior.
 
 The shared `ExtensionExamples.verify()` is a small cold consumer scenario: it checks for the packaged provider IDs in the catalog, validates coherent metadata and rejects an inconsistent cursor, reads exact F32 state lanes, and saves/reloads a real artifact while checking its graph descriptor and fingerprint. It needs no fake UI, mock backend or native runtime. Native execution tests belong in addition to this when the application promises numerical workflows; cold tests alone cannot establish provider compatibility.
 

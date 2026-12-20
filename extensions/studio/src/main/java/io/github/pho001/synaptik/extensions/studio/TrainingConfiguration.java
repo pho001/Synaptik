@@ -77,7 +77,7 @@ final class TrainingConfiguration {
                     Integer.parseInt(saved.getOrDefault("runtime.device", "0")), providerOptions));
         }
         Path output = options.checkpoint() == null ? path(saved, "output.checkpoint", options.run()) : options.checkpoint();
-        if (options.command().equals("resume") && options.checkpoint() == null && saved.containsKey("studio.experiment.root"))
+        if (options.command().equals("resume") && options.checkpoint() == null && saved.containsKey(Experiment.ROOT_KEY))
             output = SnapshotFiles.suggest(options.run().toAbsolutePath().getParent(), epochs);
         if (options.command().equals("resume") && options.checkpoint() == null
                 && (output == null || absolute(output).equals(absolute(options.run())))) {
@@ -124,9 +124,14 @@ final class TrainingConfiguration {
         try { return RunFiles.resolvePath(values, key, checkpoint); }
         catch (IOException failure) { throw new IllegalArgumentException(failure.getMessage(), failure); }
     }
+    static java.util.Optional<RunCheckpoint> decode(Artifacts.Opened opened, Path document) throws IOException {
+        var run = RunFiles.decode(opened, document);
+        if (run.isPresent()) Experiment.validatePaths(run.get().configuration(), document);
+        return run;
+    }
     static RunCheckpoint load(Path file) throws IOException {
         Path document = StudioArtifact.modelPath(file);
-        return RunFiles.decode(Artifacts.open(document), document).orElseThrow(() -> noRun(file));
+        return decode(Artifacts.open(document), document).orElseThrow(() -> noRun(file));
     }
     static IOException noRun(Path file) {
         return new IOException("This model has no saved training run. Start a new run explicitly from its weights: " + file);
@@ -134,7 +139,7 @@ final class TrainingConfiguration {
     static Map<String, String> absoluteConfiguration(RunCheckpoint saved, Path source) {
         var values = new TreeMap<>(saved.configuration());
         for (String key : PATH_KEYS) { var path = path(saved.configuration(), key, source); if (path != null) values.put(key, path.toString()); }
-        values.remove("studio.experiment.root"); values.remove("studio.experiment");
+        values.remove(Experiment.ROOT_KEY); values.remove("studio.experiment");
         return values;
     }
     static ExperimentData.Source source(CliOptions options, boolean validation) throws IOException {
@@ -150,10 +155,19 @@ final class TrainingConfiguration {
                 path(checkpoint.configuration(), prefix + "pipeline", location), pipelineProperties(checkpoint, prefix));
     }
 
+    static void putPipeline(Map<String, String> values, String prefix, PipelineConfig pipeline) {
+        values.put(prefix + "pipeline", pipeline.configurationPath().toString());
+        // Escape a leading @ so RunFiles never rebases a literal pipeline property as a document path.
+        pipeline.configuration().forEach((key, value) ->
+                values.put(prefix + "property." + key, value.startsWith("@") ? "@" + value : value));
+    }
+
     private static Map<String, String> pipelineProperties(RunCheckpoint checkpoint, String prefix) {
         var frozen = new TreeMap<String, String>();
+        String property = prefix + "property.";
         checkpoint.configuration().forEach((key, value) -> {
-            if (key.startsWith(prefix + "property.")) frozen.put(key.substring((prefix + "property.").length()), value);
+            if (key.startsWith(property))
+                frozen.put(key.substring(property.length()), value.startsWith("@@") ? value.substring(1) : value);
         });
         return frozen;
     }

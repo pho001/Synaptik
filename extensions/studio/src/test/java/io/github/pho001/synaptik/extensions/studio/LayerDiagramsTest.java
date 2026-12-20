@@ -30,7 +30,9 @@ class LayerDiagramsTest {
     @Test void lstmShowsIfgoGatesAndBothCarryPathsAsOneActiveCellWithoutChangingStoredStructure() {
         var model = Model.builder().input(DataType.FLOAT32, 12, 4, 16).named("lstm").lstm(8).build();
         var layer = model.structure().children().getFirst();
-        assertTrue(layer.children().isEmpty());
+        var outputs = List.copyOf(layer.children());
+        assertEquals(List.of("finalHidden", "finalCell"),
+                outputs.stream().map(output -> output.attributes().get("outputRole")).toList());
         var diagram = LayerDiagrams.of(layer);
         assertTrue(diagram.note().contains("one active time step; time steps: 12"));
         assertEquals("[4,32]", value(diagram, "packed preactivations").shape());
@@ -46,7 +48,7 @@ class LayerDiagramsTest {
         assertEdge(diagram, "cell update", "cell activation");
         assertEdge(diagram, "output gate o", "hidden update");
         assertEquals("h = o * a", value(diagram, "hidden update").equation());
-        assertTrue(layer.children().isEmpty(), "logical expansion must not mutate stored NN children");
+        assertEquals(outputs, layer.children(), "logical expansion must preserve the declared LSTM results");
         assertCanvas(diagram);
     }
 

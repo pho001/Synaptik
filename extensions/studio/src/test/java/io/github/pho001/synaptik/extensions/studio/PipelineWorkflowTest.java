@@ -21,6 +21,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PipelineWorkflowTest {
@@ -82,7 +84,9 @@ class PipelineWorkflowTest {
         assertThrows(IllegalArgumentException.class, () -> best.validateOutputs(text.sourcePaths(), best.monitor()));
     }
 
-    @Test void nativeWorkerSavesPausedPipelineAndResumesAuthoritativeSourceState() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"rows.tsv", "@/rows.tsv", "@@/rows.tsv"})
+    void nativeWorkerSavesPausedPipelineAndResumesAuthoritativeSourceState(String manifest) throws Exception {
         Path modelFile = directory.resolve("model.synmodel");
         var model = Model.builder().input(DataType.FLOAT64, 1, 1)
                 .linear(Tensor.input(DataType.FLOAT64, Shape.of(1, 1))).build();
@@ -93,8 +97,10 @@ class PipelineWorkflowTest {
             training.save(modelFile);
         }
         Files.writeString(directory.resolve("sample.txt"), "3");
-        Files.writeString(directory.resolve("rows.tsv"), "sample.txt\t0\n");
-        Path config = Files.writeString(directory.resolve("pipeline.properties"), numeric() + "prefetch=2\nseed=19\nshuffle=true\n");
+        Files.createDirectories(directory.resolve(manifest).getParent());
+        Files.writeString(directory.resolve(manifest), "sample.txt\t0\n");
+        Path config = Files.writeString(directory.resolve("pipeline.properties"),
+                numeric().replace("rows.tsv", manifest) + "prefetch=2\nseed=19\nshuffle=true\n");
         Path run = directory.resolve("run.synmodel");
         Workflow worker = new Workflow(CliOptions.parse("train", "--model", modelFile.toString(), "--pipeline", config.toString(), "--epochs", "2", "--start-paused", "--checkpoint", run.toString()));
         worker.start();
@@ -110,7 +116,10 @@ class PipelineWorkflowTest {
         Files.writeString(config, Files.readString(config).replace("prefetch=2", "prefetch=0").replace("seed=19", "seed=999").replace("shuffle=true", "shuffle=false"));
         Path resumed = directory.resolve("resumed.synmodel");
         Files.delete(config); // Resume uses frozen properties, retaining the original base for relative sample paths.
-        Workflow continuation = new Workflow(CliOptions.parse("resume", "--run", run.toString(), "--checkpoint", resumed.toString(), "--headless"));
+        Path copy = Files.createDirectory(directory.resolve("copy")).resolve("run.synmodel");
+        RunFiles.save(copy, RunFiles.load(run));
+        assertEquals(manifest, TrainingConfiguration.savedSource(RunFiles.load(copy), copy, false).frozen().get("manifest"));
+        Workflow continuation = new Workflow(CliOptions.parse("resume", "--run", copy.toString(), "--checkpoint", resumed.toString(), "--headless"));
         continuation.start();
         try {
             await(continuation::done);

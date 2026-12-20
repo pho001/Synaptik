@@ -20,7 +20,6 @@ __pycache__/
 *.synbatches
 *.onnx
 !**/src/test/resources/**/*.synmodel
-!**/src/test/resources/**/*.synrun
 !**/src/test/resources/**/*.synbatches
 !**/src/test/resources/**/*.onnx
 !/extensions/workbench/examples/audio-classification/tone-classifier.synmodel
@@ -33,8 +32,7 @@ __pycache__/
 /extensions/onnx/SYNAPTIK-NATIVE-FRONTEND-PLAN.md
 /extensions/onnx/SYNAPTIK-FRONTEND-AUDIT.md
 
-# Private splash artwork and preview tooling (not required by Studio)
-/extensions/studio/artwork/sources/
+# Private preview tooling
 /tools/neurotik-splash/
 /tools/neurotik-induction-animation/
 /tools/neurotik-synapse-animations/

@@ -28,7 +28,7 @@ tasks.register<JavaExec>("languageModel") {
 
 tasks.register<JavaExec>("mnistCnn") {
     group = "application"
-    description = "Prepare real MNIST batches and a trainable CNN for Studio."
+    description = "Prepare real MNIST batches and a trainable CNN."
     classpath = sourceSets["main"].runtimeClasspath
     mainClass.set("io.github.pho001.synaptik.examples.MnistCnn")
 }

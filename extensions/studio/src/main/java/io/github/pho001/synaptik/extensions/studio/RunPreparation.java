@@ -8,7 +8,6 @@ import io.github.pho001.synaptik.execution.run.RunValidation;
 import io.github.pho001.synaptik.execution.run.data.BatchSource;
 import io.github.pho001.synaptik.execution.run.data.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
-import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.ValidationMonitor;
 import java.io.IOException;
@@ -76,7 +75,7 @@ final class RunPreparation implements AutoCloseable {
             input = Artifacts.open(document);
         }
         Path location = options.modelOrRun();
-        RunCheckpoint inputRun = input == null ? null : RunFiles.decode(input, location).orElse(null);
+        RunCheckpoint inputRun = input == null ? null : TrainingConfiguration.decode(input, location).orElse(null);
         RunCheckpoint saved = options.run() == null ? null : inputRun;
         if (options.run() != null && saved == null) throw TrainingConfiguration.noRun(location);
         if (saved != null) options = TrainingConfiguration.resolve(options, saved);

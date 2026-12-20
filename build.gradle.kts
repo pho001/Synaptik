@@ -89,10 +89,6 @@ abstract class CheckExtensionBoundaries : DefaultTask() {
 
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val studioSources: ConfigurableFileCollection
-
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val frameworkSources: ConfigurableFileCollection
 
     @get:Input
@@ -104,12 +100,6 @@ abstract class CheckExtensionBoundaries : DefaultTask() {
         extensionSources.forEach { source ->
             if (internalApi.containsMatchIn(source.readText())) {
                 throw GradleException("Extension uses framework internals: $source")
-            }
-        }
-        val providerImplementation = Regex("""io\.github\.pho001\.synaptik\.(?:xla|iree|stablehlo|runtime\.spi)(?:\.|\b)""")
-        studioSources.forEach { source ->
-            if (providerImplementation.containsMatchIn(source.readText())) {
-                throw GradleException("Studio must select providers through public runtime APIs, not provider implementation/SPI: $source")
             }
         }
         frameworkSources.forEach { source ->
@@ -130,7 +120,6 @@ val checkExtensionBoundaries = tasks.register<CheckExtensionBoundaries>("checkEx
     extensionSources.from(javaProjects.filter { it.path.startsWith(":extensions:") }.map {
         it.fileTree("src") { include("**/*.java") }
     })
-    studioSources.from(fileTree("extensions/studio/src/main/java") { include("**/*.java") })
     frameworkSources.from(frameworkProjects.map {
         it.fileTree("src/main/java") { include("**/*.java") }
     })
@@ -142,6 +131,7 @@ gradle.projectsEvaluated {
         candidate.configurations.flatMap { configuration ->
             configuration.dependencies.filter { dependency ->
                 (dependency is ProjectDependency && dependency.path.startsWith(":extensions")) ||
+                    dependency.group == "io.github.pho001.synaptik.apps" ||
                     dependency.group == "org.jline" || dependency.group?.startsWith("org.graalvm.") == true
             }.map { "${candidate.path}:${configuration.name}: $it" }
         }

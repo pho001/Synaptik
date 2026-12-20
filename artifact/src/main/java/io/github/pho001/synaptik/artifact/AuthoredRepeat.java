@@ -134,7 +134,7 @@ final class AuthoredRepeat {
     static Model.Source configure(Model.Source source, UUID id, RepeatSettings settings) {
         var use = source.structure().children().stream().filter(child -> child.useId().filter(id::equals).isPresent())
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("Select a Repeat directly in the model root"));
-        if (!managed(use)) throw new IllegalArgumentException("This Repeat is not a native Studio group with a verified single-input body");
+        if (!managed(use)) throw new IllegalArgumentException("This Repeat is not an authored repeat group with a verified single-input body");
         var previous = declaredSettings(use);
         if (previous.equals(settings)) return source;
         if (previous.count() == 0) throw new IllegalArgumentException("This identity Repeat no longer has a body; undo or group body uses again");

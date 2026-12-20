@@ -205,12 +205,29 @@ final class Experiment {
         }
         return result;
     }
+    static final String ROOT_KEY = "studio.experiment.root";
+
+    static void validatePaths(Map<String, String> configuration, Path document) throws IOException {
+        if (!configuration.containsKey(ROOT_KEY)) return;
+        Path root = RunFiles.resolvePath(configuration, ROOT_KEY, document);
+        for (String key : TrainingConfiguration.PATH_KEYS) {
+            String value = configuration.get(key);
+            if (value != null && value.startsWith("@/")
+                    && !RunFiles.resolvePath(configuration, key, document).startsWith(root))
+                throw new IOException("Run path escapes its experiment root: " + key);
+        }
+    }
+
+    private static String reference(Path directory, Path target) {
+        return "@/" + directory.relativize(target).toString().replace(directory.getFileSystem().getSeparator(), "/");
+    }
+
     Map<String, String> decorate(Map<String, String> configuration, Path destination, Path phase) throws IOException {
         var values = new java.util.TreeMap<>(configuration);
         Path realRoot = root.toRealPath();
         Path base = canonicalTarget(destination.toAbsolutePath().normalize().getParent());
         values.put("studio.experiment", "1");
-        values.put("studio.experiment.root", base.relativize(realRoot).toString());
+        values.put(ROOT_KEY, reference(base, realRoot));
         values.put("experiment.id", readProperties(root.resolve(FILE)).getProperty("id"));
         values.put("experiment.phase", relative(phase));
         var p = phaseProperties(phase);
@@ -219,7 +236,7 @@ final class Experiment {
             String value = values.get(key);
             if (value != null && !value.startsWith("@/")) {
                 Path path = canonicalTarget(Path.of(value).toAbsolutePath().normalize());
-                if (path.startsWith(realRoot)) values.put(key, "@/" + realRoot.relativize(path));
+                if (path.startsWith(realRoot)) values.put(key, reference(base, path));
             }
         }
         return Map.copyOf(values);
@@ -266,10 +283,7 @@ final class Experiment {
             values.keySet().removeIf(key -> key.startsWith(role + "."));
             var source = role.equals("training") ? version.training() : version.validation();
             if (source.data() != null) values.put(role + ".data", source.data().toString());
-            if (source.pipeline() != null) {
-                values.put(role + ".pipeline", source.pipeline().toString());
-                source.config().configuration().forEach((key, value) -> values.put(role + ".property." + key, value));
-            }
+            if (source.pipeline() != null) TrainingConfiguration.putPipeline(values, role + ".", source.config());
         }
     }
     private static Path canonicalTarget(Path path) throws IOException {

@@ -800,7 +800,7 @@ A module is a build/dependency unit in this repository. Synaptik separates tenso
 
 **Aliases:** Gradle project, application/library module; CZ *modul*.
 
-**Example:** `:extensions:studio` consumes framework public modules. **Not the same as:** a dynamically loaded plugin, a native VM module or necessarily a Java Platform Module System descriptor. **Related:** [extension](#extension), [SPI](#spi), [architecture](../architecture/index.md).
+**Example:** The standalone Studio project consumes the published `synaptik-execution` module. **Not the same as:** a dynamically loaded plugin, a native VM module or necessarily a Java Platform Module System descriptor. **Related:** [extension](#extension), [SPI](#spi), [architecture](../architecture/index.md).
 
 ### Momentum {#momentum}
 

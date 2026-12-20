@@ -35,15 +35,17 @@ A clean checkout does not require `../Synaptik`, a particular home directory, ol
 
 ## Build Studio and Workbench
 
-Workbench has its own Gradle project and wrapper. Build Studio and stage the SDK plus the shared editor palette for the current host. Then run the Workbench tests and create its ZIP from the application directory.
+Studio and Workbench each have a separate Gradle build and wrapper. Stage the SDK for the current host, then build the shared editor palette against it. From the repository root run
 
 ```bash
 repo="$PWD/build/app-dependencies"
-./gradlew -PsdkRepository="$repo" :extensions:studio:distZip stageSdkLibraries stageSdkBackends :extensions:model-catalog:publish
+./gradlew -PsdkRepository="$repo" stageSdkLibraries stageSdkBackends
+./gradlew -p extensions/model-catalog -PsdkRepository="$repo" check publish
+(cd extensions/studio && ./gradlew -PsdkRepository="$repo" check distZip)
 (cd extensions/workbench && ./gradlew -PsdkRepository="$repo" check distZip)
 ```
 
-The root `check` covers the framework and its Gradle subprojects. Run the separate Workbench check above for application changes. A copy of `extensions/workbench` can use the same staged repository outside the checkout.
+The root `check` covers the framework and its Gradle subprojects. The palette and application checks run separately. Either application directory can move outside the checkout and use the same absolute Maven repository path. The palette belongs to the applications and stays outside the SDK release.
 
 Look in `extensions/studio/build/distributions/` and `extensions/workbench/build/distributions/`. Follow the [application installation guide](../start/install-apps.md) to run the extracted launchers, or the [release guide](./releases.md#package-studio-and-workbench) to build and verify release ZIPs.
 

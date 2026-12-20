@@ -39,7 +39,7 @@ final class NnDiagrams {
                                         : "Recurrent output ports are listed in declaration order.", Optional.of(root)))
                 : diagram.boundary(layer.name(), layer.outputs());
         for (var child : root.children()) {
-            if (blockBoundary && (child.layer().kind().equals("ScopeInput") || child.layer().kind().equals("ScopeOutput"))) continue;
+            if (blockBoundary && LayerDiagrams.boundaryPort(child)) continue;
             int next = diagram.block(child);
             diagram.edge(previous, next, "declared order", true);
             previous = next;
@@ -53,7 +53,11 @@ final class NnDiagrams {
         var layer = root.layer();
         var children = root.children();
         if (layer.kind().equals("Wired")) return wired(root, showStateLinks);
-        if (layer.kind().equals("Scan") && scanBoundary(root)) return scan(root, showStateLinks);
+        if (layer.kind().equals("Scan")) {
+            var steps = children.stream().filter(child -> !LayerDiagrams.boundaryPort(child)).toList();
+            if (steps.size() == 1 && scanBoundary(root, steps.getFirst()))
+                return scan(root, steps.getFirst(), showStateLinks);
+        }
         int input = add("Scope inputs (" + layer.inputs().size() + ")", MermaidDiagram.Shape.BOX,
                 new MermaidDiagram.Boundary(layer.name() + " inputs", layer.inputs()));
         int output = add("Scope outputs (" + layer.outputs().size() + ")", MermaidDiagram.Shape.BOX,
@@ -189,18 +193,17 @@ final class NnDiagrams {
         }
     }
 
-    private static boolean scanBoundary(ModelStructure root) {
+    private static boolean scanBoundary(ModelStructure root, ModelStructure step) {
         int carry = count(root, "carryCount"), sequences = count(root, "sequenceCount");
-        return root.children().size() == 1 && carry >= 0 && sequences > 0
+        return carry >= 0 && sequences > 0
                 && carry <= root.layer().inputs().size() - sequences
-                && root.children().getFirst().layer().inputs().size() == root.layer().inputs().size()
-                && root.children().getFirst().layer().outputs().size() == root.layer().outputs().size()
+                && step.layer().inputs().size() == root.layer().inputs().size()
+                && step.layer().outputs().size() == root.layer().outputs().size()
                 && carry <= root.layer().outputs().size();
     }
 
-    private MermaidDiagram scan(ModelStructure root, boolean showStateLinks) {
+    private MermaidDiagram scan(ModelStructure root, ModelStructure child, boolean showStateLinks) {
         var layer = root.layer();
-        var child = root.children().getFirst();
         int carries = count(root, "carryCount"), sequences = count(root, "sequenceCount");
         var info = RecurrentInfo.of(root).orElseThrow();
         boolean empty = info.count().equals("0");

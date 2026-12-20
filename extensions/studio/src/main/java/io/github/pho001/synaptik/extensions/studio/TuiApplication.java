@@ -1262,13 +1262,10 @@ final class TuiApplication {
     private ExperimentData.Source draftSource(boolean validation) {
         String prefix = validation ? "validation-" : "";
         String batches = plan.fieldValue(prefix + "data"), pipeline = plan.fieldValue(prefix + "pipeline");
-        var frozen = new java.util.TreeMap<String, String>();
+        Map<String, String> frozen = Map.of();
         if (!pipeline.isBlank() && model != null && model.document().run() != null) {
-            var saved = model.document().run(); String savedPrefix = validation ? "validation." : "training.";
-            Path original = TrainingConfiguration.path(saved.configuration(), savedPrefix + "pipeline", model.options().modelOrRun());
-            if (Path.of(pipeline).toAbsolutePath().normalize().equals(original)) saved.configuration().forEach((key, value) -> {
-                if (key.startsWith(savedPrefix + "property.")) frozen.put(key.substring((savedPrefix + "property.").length()), value);
-            });
+            var saved = TrainingConfiguration.savedSource(model.document().run(), model.options().modelOrRun(), validation);
+            if (Path.of(pipeline).toAbsolutePath().normalize().equals(saved.pipeline())) frozen = saved.frozen();
         }
         return new ExperimentData.Source(batches.isBlank() ? null : Path.of(batches), pipeline.isBlank() ? null : Path.of(pipeline), frozen);
     }

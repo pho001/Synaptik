@@ -2,8 +2,8 @@ package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
-import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.ValueType;
@@ -1327,9 +1327,18 @@ class StudioWorkflowTest {
             io.await("Selected N0", 0);
             io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
             int mark = io.output().length();
-            io.send("\r", "memory       float32[1,3,6]");
-            io.await("queryValid   bool[1,2]", mark);
-            io.await("memoryValid  bool[1,3]", mark);
+            io.send("\r", "Edit input 1 shape · memory");
+            io.await("output · float32[1,2,4]", mark);
+            // The terminal can wrap each input's descriptor onto the next line.
+            String ports = io.output().substring(mark);
+            int memoryPort = ports.indexOf("Edit input 1 shape · memory ·");
+            int queryMask = ports.indexOf("Edit input 2 shape · queryValid ·");
+            int memoryMask = ports.indexOf("Edit input 3 shape · memoryValid ·");
+            int output = ports.indexOf("output · float32[1,2,4]", memoryMask);
+            assertTrue(memoryPort >= 0 && memoryPort < queryMask && queryMask < memoryMask && memoryMask < output);
+            assertTrue(ports.substring(memoryPort, queryMask).contains("float32[1,3,6]"));
+            assertTrue(ports.substring(queryMask, memoryMask).contains("bool[1,2]"));
+            assertTrue(ports.substring(memoryMask, output).contains("bool[1,3]"));
             io.send("\033", "MODEL BUILDER");
             io.send("g", "MERMAID / Internal: TransformerDecoder / dec");
         }

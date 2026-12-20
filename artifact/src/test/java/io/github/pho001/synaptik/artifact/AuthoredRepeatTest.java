@@ -224,7 +224,7 @@ class AuthoredRepeatTest {
         var id = use(draft, "canonical").useId().orElseThrow();
         assertTrue(draft.repeatSettings(id).isEmpty());
         var refused = assertThrows(IllegalArgumentException.class, () -> draft.withRepeatSettings(id, INDEPENDENT_TWO));
-        assertTrue(refused.getMessage().contains("not a native Studio group"), refused::getMessage);
+        assertTrue(refused.getMessage().contains("not an authored repeat group"), refused::getMessage);
         var source = draft.authoredSource().orElseThrow();
         var inlet = source.graph().inputs().get(source.inputs().getFirst().graphInputIndex());
         assertTrue(AuthoredModelEdit.isAliasOf(new AuthoredPorts(source.graph()), source.computation().graph().forwardOutputs().getFirst(), inlet));

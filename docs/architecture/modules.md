@@ -49,8 +49,8 @@ flowchart BT
   XLA --> stablehlo
   IREE[backends:iree] --> runtime
   IREE --> stablehlo
-  Studio[extensions:studio] --> execution
-  Studio --> Onnx[extensions:onnx]
+  Studio[Studio application] -. SDK .-> execution
+  Studio -. SDK .-> Onnx[extensions:onnx]
   Onnx --> artifact
   Onnx --> signal
   Onnx --> image
@@ -59,17 +59,18 @@ flowchart BT
   Workbench[Workbench application] -. SDK .-> artifact
   Workbench -. SDK .-> execution
   Workbench -. SDK .-> Onnx
-  Workbench -. Maven .-> Catalog[extensions:model-catalog]
-  Studio --> Catalog
-  Catalog --> nn
-  Studio --> artifact
-  Studio --> nn
-  Studio --> graph
-  Studio --> state
-  Studio --> tensor
-  Studio --> runtime
-  Studio --> training
-  Studio --> trace
+  Workbench -. Maven .-> Catalog[Editor palette]
+  Studio -. Maven .-> Catalog
+  Catalog -. SDK .-> nn
+  Studio -. SDK .-> artifact
+  Studio -. SDK .-> nn
+  Studio -. SDK .-> data
+  Studio -. SDK .-> graph
+  Studio -. SDK .-> state
+  Studio -. SDK .-> tensor
+  Studio -. SDK .-> runtime
+  Studio -. SDK .-> training
+  Studio -. SDK .-> trace
   examples --> execution
 ```
 
@@ -118,9 +119,9 @@ See [persistence](../guides/persistence.md) to choose a file and [wire formats](
 
 `extensions:onnx` translates between ONNX and Synaptik's logical model artifacts. It uses public native operations, including `signal`, `image` and `ml`, plus artifact and training APIs for portable state and phases. Studio and Java applications use the same converter; Synaptik owns execution. See [ONNX import and export](../extensions/onnx.md).
 
-Workbench has its own Gradle build. Dotted arrows show dependencies on published artifacts. Its notebook help comes from SDK source JARs. The framework builds and tests without the Workbench checkout. The application owns the editor, its layout, notebook behavior and save dialogs. Framework APIs cover model and state operations that are also meaningful to a Java caller running without a GUI.
+Studio and Workbench are independent Gradle builds. Dotted arrows show dependencies on published artifacts. The framework builds and tests without either application or their shared palette. Studio owns terminal UI, CLI options and experiment directory policies. Workbench owns notebook execution, diagram layout and save dialogs. Its offline help comes from SDK source JARs.
 
-`extensions:model-catalog` supplies native editor block presets and typed auxiliary-port choices to Studio and Workbench. Each editor owns its labels, groups and placement behavior. The presets use public NN factories; the resulting model source owns the connections and result ports. The catalog is bundled with both applications, not published as part of the Java SDK. Changes to insertion defaults do not alter existing saved models.
+The separate `extensions/model-catalog` build supplies native editor block presets and typed auxiliary-port choices to Studio and Workbench. Each editor owns its labels, groups and placement behavior. The presets use public NN factories; the resulting model source owns the connections and result ports. The catalog is bundled with both applications, not published as part of the Java SDK. Changes to insertion defaults do not alter existing saved models.
 
 ## Rules when changing source
 

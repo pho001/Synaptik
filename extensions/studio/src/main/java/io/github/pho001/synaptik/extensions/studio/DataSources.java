@@ -37,8 +37,7 @@ final class DataSources {
     /** The caller has already loaded this immutable config to obtain source sample metadata. */
     static Opened open(PipelineConfig config) throws IOException {
         var values = new java.util.TreeMap<String, String>();
-        values.put("pipeline", config.configurationPath().toString());
-        config.configuration().forEach((key, value) -> values.put("property." + key, value));
+        TrainingConfiguration.putPipeline(values, "", config);
         return new Opened(config.open(), config.sourcePaths(), List.of("Pipeline: " + config.summary()), values);
     }
 }

@@ -293,7 +293,7 @@ class InspectorActionsTest {
     private static RunCheckpoint checkpoint() {
         return new RunCheckpoint(trainingModel(), RunOptions.epochs(8),
                 new BatchSourceState("training-v1", "content-sha", 1, 0, new byte[]{9, 8, 7}),
-                new RunProgress(3, 7, 123, OptionalDouble.of(1.25), 4.25, 3));
+                new RunProgress(3, 7, 123, OptionalDouble.of(1.25), 0, 0));
     }
 
     private static ModelArtifact trainingModel() {

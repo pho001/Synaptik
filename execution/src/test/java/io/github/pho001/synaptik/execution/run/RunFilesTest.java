@@ -157,24 +157,25 @@ class RunFilesTest {
         assertEquals(-1, model.state().data("weight").mismatch(loaded.model().state().data("weight")));
     }
 
-    @Test void rebasePreservesDocumentAndExperimentReferencesWithoutCopyingAnOpaqueSection() throws Exception {
+    @Test void rebasePreservesDocumentReferencesRegardlessOfConfigurationKey() throws Exception {
         Path first = Files.createDirectory(directory.resolve("first")).resolve("run.synmodel");
         Path second = Files.createDirectory(directory.resolve("second")).resolve("run.synmodel");
-        var checkpoint = checkpoint();
-        for (var recipe : List.of(
-                Map.of("training.data", "@/data/batches", "training.seed", "4"),
-                Map.of("studio.experiment.root", "..", "training.data", "@/data/batches", "training.seed", "4"))) {
-            RunFiles.save(first, checkpoint.withConfiguration(recipe));
-            var opaque = Artifacts.load(first);
-            assertThrows(IOException.class, () -> Artifacts.save(second, opaque));
-            var initial = RunFiles.decode(opaque).orElseThrow();
-            var rebased = RunFiles.rebase(initial, first, second);
-            Artifacts.save(second, RunFiles.encode(rebased));
-            var moved = RunFiles.load(second);
-            assertEquals(initial.source(), moved.source());
-            assertEquals("4", moved.configuration().get("training.seed"));
-            assertEquals(RunFiles.resolvePath(recipe, "training.data", first),
-                    RunFiles.resolvePath(moved.configuration(), "training.data", second));
+        var recipe = Map.of("training.data", "@/data/batches", "training.seed", "4",
+                "training.property.asset", "@/weights", "validation.property.asset", "@/weights", "custom.path", "@/weights");
+        RunFiles.save(first, checkpoint().withConfiguration(recipe));
+        var opaque = Artifacts.load(first);
+        assertThrows(IOException.class, () -> Artifacts.save(second, opaque));
+        var initial = RunFiles.decode(opaque).orElseThrow();
+        var rebased = RunFiles.rebase(initial, first, second);
+        Artifacts.save(second, RunFiles.encode(rebased));
+        var moved = RunFiles.load(second);
+        assertEquals(initial.source(), moved.source());
+        assertEquals("4", moved.configuration().get("training.seed"));
+        assertEquals(first.getParent().toRealPath().resolve("data/batches"),
+                RunFiles.resolvePath(moved.configuration(), "training.data", second));
+        for (String key : List.of("training.property.asset", "validation.property.asset", "custom.path")) {
+            assertEquals(first.getParent().toRealPath().resolve("weights"),
+                    RunFiles.resolvePath(moved.configuration(), key, second), key);
         }
     }
 

@@ -11,7 +11,10 @@ Use Studio's launcher to inspect files, check a training plan, train or resume, 
 [Download and extract the Studio release ZIP](../start/install-apps.md). It includes Java and `./bin/synaptik`, so neither a JDK nor a source checkout is needed. If you are building from a checkout instead, use JDK 27 and run:
 
 ```sh
-./gradlew :extensions:studio:installDist
+repo="$PWD/build/app-dependencies"
+./gradlew -PsdkRepository="$repo" stageSdkLibraries stageSdkBackends
+./gradlew -p extensions/model-catalog -PsdkRepository="$repo" check publish
+(cd extensions/studio && ./gradlew -PsdkRepository="$repo" installDist)
 extensions/studio/build/install/synaptik/bin/synaptik
 ```
 

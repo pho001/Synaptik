@@ -86,7 +86,7 @@ jobs:
           path: assets
           merge-multiple: true
       - name: Fetch corresponding source for the bundled JRE
-        run: bash tools/distribution/bundle-studio.sh --sources assets
+        run: bash extensions/studio/tools/bundle-studio.sh --sources assets
       - name: Create draft without publishing
         env:
           GH_TOKEN: ${{ github.token }}

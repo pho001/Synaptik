@@ -7,7 +7,6 @@ on:
       - 'tools/distribution/editor-sdk/**'
       - 'tools/distribution/test-editor.py'
       - 'extensions/onnx/**'
-      - 'extensions/studio/**'
       - 'backends/**'
       - 'artifact/**'
       - 'execution/**'
@@ -23,6 +22,9 @@ on:
       - 'tensor/**'
       - 'training/**'
       - '**/*.gradle.kts'
+      - '!extensions/studio/**'
+      - '!extensions/workbench/**'
+      - '!extensions/model-catalog/**'
       - 'gradle/**'
   push:
     branches: ['rewrite/synaptik2']
@@ -120,8 +122,7 @@ jobs:
         run: |
           ./gradlew :state:test --tests '*StateSnapshotTest' \
             :artifact:test --tests '*.checkpoint.CheckpointTest' --tests '*.checkpoint.CheckpointStreamTest' \
-            :extensions:onnx:test --tests '*OnnxExternal*Test' --tests '*OnnxTest' \
-            :extensions:studio:test --tests '*TuiApplicationTest.*Onnx*'
+            :extensions:onnx:test --tests '*OnnxExternal*Test' --tests '*OnnxTest'
       - name: Check descriptor-derived shapes on both CPUs
         if: *graphs
         run: |
@@ -286,7 +287,6 @@ jobs:
           ./gradlew :execution:test --tests '*PolymorphicSessionTest' --tests '*BatchFilesTest' \
             :extensions:onnx:test --tests '*OnnxShapeSelectionTest' --tests '*OnnxDynamicRegionTest' --tests '*OnnxIfExecutionTest' \
             --tests '*OnnxRuntimeRankTest' --tests '*OnnxScan8Test' \
-            :extensions:studio:test --tests '*WorkflowTest.*Predict*' --tests '*WorkflowTest.*predict*' \
             :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
             '-PonnxFixture=^(synaptik/test_dynamic_.*|node/test_(nonzero_.*|compress_.*|unique_.*|range_int(32|64)_type_(positive|negative)_delta))$' \
             -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/dynamic-shapes"
@@ -324,8 +324,6 @@ jobs:
             --tests '*OnnxPersistentTrainingTest' \
             --tests '*OnnxLegacyTreesTest' --tests '*OnnxSvmTest' --tests '*OnnxSymbolicFlexAttentionTest' \
             --tests '*OnnxTest.importsModernIrWithDescriptiveMetadata' :graph:test --tests '*StateCaptureTest' \
-            :extensions:studio:test --tests '*ArtifactInspectionTest.displaysCapturedTrainingSeparatelyFromTheEditableDefinition' \
-            --tests '*ArtifactInspectionTest.structuredTrainingShowsTypedDefaultsAndDoesNotListPrivateStorageAsInputs' \
             :extensions:onnx:onnxConformanceXla :extensions:onnx:onnxConformanceIree :extensions:onnx:onnxParityReport \
             '-PonnxFixture=^(synaptik/test_model_format_.*|node/test_(ai_onnx_ml_(binarizer|array_feature_extractor|tree_ensemble_(single_tree|set_membership))|(adam|adagrad|momentum)(_multiple)?|nesterov_momentum|flexattention(?:_(?!.*expanded).*)?))$' \
             -PonnxRequirePass -PonnxReportDir="$ONNX_BUILD/reports/model-format"
@@ -344,8 +342,7 @@ jobs:
       - name: Check native ONNX maps, sparse, string and complex values on both CPUs
         if: *types
         run: |
-          ./gradlew :extensions:studio:test --tests '*TuiApplicationTest.studioImportsOnnxAndShowsStructuredPortTypesWithoutCompiling' \
-            :extensions:onnx:test --tests '*OnnxNativeValueTest' --tests '*OnnxConformanceTest' \
+          ./gradlew :extensions:onnx:test --tests '*OnnxNativeValueTest' --tests '*OnnxConformanceTest' \
             --tests '*OnnxNativeIndexingTest' --tests '*OnnxNativeConversionsTest' --tests '*OnnxNativeUpdatesTest' \
             --tests '*OnnxNativeScanTest' --tests '*OnnxNativeUniqueTest' --tests '*OnnxNativeResizeTest' --tests '*OnnxStringClassifierTest' \
             :extensions:onnx:onnxParityToolTest :extensions:onnx:onnxConformanceXla \

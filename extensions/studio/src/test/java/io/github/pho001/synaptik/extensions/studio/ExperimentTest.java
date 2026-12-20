@@ -32,7 +32,20 @@ class ExperimentTest {
         var plan = ExperimentData.plan(TrainingConfiguration.source(options, false), NONE, directory.resolve("experiment/data/v001"));
         var project = Experiment.create(directory.resolve("experiment"), opened.document(), original, plan, () -> false, ignored -> {});
         Path imported = project.active();
-        assertTrue(RunFiles.load(imported).configuration().get("training.data").startsWith("@/data/v001/"));
+        var saved = RunFiles.load(imported);
+        assertTrue(saved.configuration().get("training.data").startsWith("@/"));
+        assertTrue(Files.isSameFile(project.root().resolve("data/v001/training.synbatches"),
+                RunFiles.resolvePath(saved.configuration(), "training.data", imported)));
+        Path copy = Files.createDirectory(directory.resolve("outside")).resolve("copy.synmodel");
+        RunFiles.save(copy, saved);
+        var copied = TrainingConfiguration.load(copy);
+        assertEquals(project.root().toRealPath(), RunFiles.resolvePath(copied.configuration(), Experiment.ROOT_KEY, copy));
+        assertTrue(Files.isSameFile(project.root().resolve("data/v001/training.synbatches"),
+                RunFiles.resolvePath(copied.configuration(), "training.data", copy)));
+        var invalid = new java.util.HashMap<>(copied.configuration());
+        invalid.put("training.data", "@/outside.synbatches");
+        RunFiles.save(copy, copied.withConfiguration(invalid));
+        assertThrows(java.io.IOException.class, () -> TrainingConfiguration.load(copy));
         assertArrayEquals(before, Files.readAllBytes(original));
         Files.delete(original); Files.delete(directory.resolve("source.synmodel")); Files.delete(directory.resolve("source.synbatches"));
         Path moved = directory.resolve("moved-experiment"); Files.move(project.root(), moved); project = new Experiment(moved);
@@ -140,7 +153,7 @@ class ExperimentTest {
             assertTrue(prepared.saved().publication().bestDestinationVersion().isEmpty());
             assertEquals(moved.toRealPath().resolve("snapshots/initial-training/best.synmodel"),
                     prepared.runOptions().monitor().orElseThrow().bestCheckpoint().orElseThrow());
-            assertEquals("@/snapshots/initial-training/best.synmodel", prepared.configuration().get("policy.best-checkpoint"));
+            assertEquals("@/best.synmodel", prepared.configuration().get("policy.best-checkpoint"));
             prepared.validation().validateRestore(prepared.saved().validationSource().orElseThrow());
         }
     }

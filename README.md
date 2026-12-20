@@ -87,7 +87,7 @@ The [manual](docs/index.md) is available as Markdown under `docs/`. No server or
 - `stablehlo` emits shared IR and physical publication metadata.
 - `backends/xla` and `backends/iree` integrate their native compilers and execution engines.
 - `execution` offers sessions, initialization, run control, inspection and resume above those boundaries.
-- `extensions/studio` is the optional [terminal application](docs/extensions/studio.md) built on the public framework API.
+- [Studio](extensions/studio/README.md) is a standalone Gradle application built against the SDK. It provides the [terminal interface and CLI](docs/extensions/studio.md).
 - [Workbench](extensions/workbench/README.md) is a standalone Gradle application built against the SDK. It provides [desktop Java notebooks](docs/extensions/workbench.md), with one JShell session per tab, inline plots and model diagrams.
 - `extensions/onnx` translates graphs and saved values, including supported graph-defined training phases, between [ONNX and Synaptik](docs/extensions/onnx.md). Execution belongs to Synaptik.
 - `examples` contains runnable applications and shared documentation fragments.

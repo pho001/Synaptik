@@ -23,9 +23,10 @@ Run this once in the **framework** checkout when you need to stage a local SDK. 
 
 ```bash
 repo="$PWD/build/app-dependencies"
-./gradlew -PsdkRepository="$repo" stageSdkLibraries stageSdkBackends :extensions:model-catalog:publish
+./gradlew -PsdkRepository="$repo" stageSdkLibraries stageSdkBackends
+./gradlew -p extensions/model-catalog -PsdkRepository="$repo" check publish
 ```
 
-For a versioned SDK pass `-PreleaseVersion=0.1.0-rc.1` to the staging command. The first two tasks supply the SDK, including ONNX, the source JARs for offline notebook help and the two native backend JARs for the host. The last task stages the shared editor palette, `io.github.pho001.synaptik.apps:model-catalog`, at the same version. The palette is an application dependency shared with Studio and stays outside the SDK release.
+For a versioned SDK pass `-PreleaseVersion=0.1.0-rc.1` to the first Gradle command and `-PsynaptikVersion=0.1.0-rc.1` to the second. The first command supplies the SDK, including ONNX, the source JARs for offline notebook help and the two native backend JARs for the host. The second builds and stages the shared editor palette, `io.github.pho001.synaptik.apps:model-catalog`, at the same version. The palette is an application dependency shared with Studio and stays outside the SDK release.
 
 Workbench owns document tabs, diagram layout, workflow files, notebook execution and save dialogs. Use public Synaptik APIs to inspect, edit, train and persist models. The `check` task includes the application tests and rejects imports of internal packages.

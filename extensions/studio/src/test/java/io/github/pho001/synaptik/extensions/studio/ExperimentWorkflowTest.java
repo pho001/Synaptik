@@ -43,7 +43,7 @@ class ExperimentWorkflowTest {
             io.send("\r", "DATA / Shared");
             io.send(DOWN + incompatible, incompatible.getFileName().toString());
             io.go("Training plan", "New training plan");
-            io.send("\0252\r\r", "Open model input 0");
+            io.send("\0252\r\r", "TRAINING: Input 1 descriptor");
             assertFalse(Files.exists(root.resolve("data/v001")), "the signature must be checked before attaching a data version");
             assertTrue(io.started.isEmpty(), "a cold data mismatch must keep the editable plan");
             io.send("\033", "New training plan");

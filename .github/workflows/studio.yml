@@ -1,0 +1,53 @@
+name: Studio
+
+on:
+  pull_request:
+    paths: &studio_paths
+      - '.github/workflows/studio.yml'
+      - 'extensions/studio/**'
+      - 'extensions/model-catalog/**'
+      - 'extensions/onnx/src/main/**'
+      - '*/src/main/**'
+      - 'backends/**'
+      - 'compilers/**'
+      - '**/*.gradle.kts'
+      - 'gradle/**'
+      - '!extensions/workbench/**'
+  push:
+    branches: ['rewrite/synaptik2']
+    paths: *studio_paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  studio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '27'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.15'
+      - name: Stage SDK and editor palette
+        run: |
+          repo="$RUNNER_TEMP/studio-dependencies"
+          ./gradlew -PsdkRepository="$repo" stageSdkLibraries stageSdkBackends
+          ./gradlew -p extensions/model-catalog -PsdkRepository="$repo" check publish
+      - name: Test Studio outside the framework checkout
+        run: |
+          cp -R extensions/studio "$RUNNER_TEMP/studio"
+          cd "$RUNNER_TEMP/studio"
+          ./gradlew -PsdkRepository="$RUNNER_TEMP/studio-dependencies" check distZip
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: studio-tests
+          path: ${{ runner.temp }}/studio/build/reports/tests/

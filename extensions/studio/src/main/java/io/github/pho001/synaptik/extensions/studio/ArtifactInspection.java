@@ -96,7 +96,7 @@ final class ArtifactInspection {
     }
 
     private static ArtifactInspection loaded(Artifacts.Opened opened, Path path) throws IOException {
-        return loaded(opened, path, RunFiles.decode(opened, path).orElse(null));
+        return loaded(opened, path, TrainingConfiguration.decode(opened, path).orElse(null));
     }
 
     static ArtifactInspection loaded(Artifacts.Opened opened, Path path, RunCheckpoint run) {

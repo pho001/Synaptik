@@ -31,7 +31,6 @@ public final class RunFiles {
     private static final int SELF_GUARDED_BEST = 2;
     private static final int DIGEST_BYTES = 32;
     private static final int MAX_ARRAY_BYTES = Integer.MAX_VALUE - 8;
-    private static final String EXPERIMENT_ROOT = "studio.experiment.root";
     private static final String RELATIVE = "@/";
     static final String BEST_DESTINATION = "policy.best-checkpoint";
 
@@ -232,39 +231,23 @@ public final class RunFiles {
         var values = checkpoint.configuration();
         if (source.equals(destination)) return checkpoint.withConfigurationAt(checkpoint.configuration(), Optional.of(destination));
         HashMap<String, String> rebased = null;
-        String root = values.get(EXPERIMENT_ROOT);
-        if (root != null) {
-            Path moved = relativeOrAbsolute(destination, source.resolve(root).normalize());
-            rebased = new HashMap<>(values);
-            rebased.put(EXPERIMENT_ROOT, moved.isAbsolute() ? moved.toString() : relativeText(moved));
-        } else {
-            for (var entry : values.entrySet()) {
-                // Frozen recipe properties are relative to the pipeline file, not the run.
-                if (!entry.getValue().startsWith(RELATIVE)
-                        || entry.getKey().startsWith("training.property.")
-                        || entry.getKey().startsWith("validation.property.")) continue;
-                Path target = resolveRelative(source, entry.getValue());
-                Path moved = relativeOrAbsolute(destination, target);
-                if (rebased == null) rebased = new HashMap<>(values);
-                rebased.put(entry.getKey(), moved.isAbsolute() ? moved.toString() : RELATIVE + relativeText(moved));
-            }
+        for (var entry : values.entrySet()) {
+            if (!entry.getValue().startsWith(RELATIVE)) continue;
+            Path target = resolveRelative(source, entry.getValue());
+            Path moved = relativeOrAbsolute(destination, target);
+            if (rebased == null) rebased = new HashMap<>(values);
+            rebased.put(entry.getKey(), moved.isAbsolute() ? moved.toString() : RELATIVE + relativeText(moved));
         }
         return checkpoint.withConfigurationAt(rebased == null ? values : rebased, Optional.of(destination));
     }
 
-    /** Resolves a reopen reference; an absent key returns null. */
+    /** Resolves a reference prefixed with {@code @/} against the document directory. An absent key returns null. */
     public static Path resolvePath(Map<String, String> values, String key, Path document) throws IOException {
         String value = values.get(key);
         if (value == null) return null;
         if (!value.startsWith(RELATIVE)) return Path.of(value).toAbsolutePath().normalize();
         if (document == null) throw new IOException("Run path has no document anchor: " + key);
-        Path base = documentDirectory(document);
-        String root = values.get(EXPERIMENT_ROOT);
-        if (root == null) return resolveRelative(base, value);
-        base = base.resolve(root).normalize();
-        Path target = resolveRelative(base, value);
-        if (!target.startsWith(base)) throw new IOException("Run path escapes its experiment root: " + key);
-        return target;
+        return resolveRelative(documentDirectory(document), value);
     }
 
     static Path documentDirectory(Path document) throws IOException {

@@ -36,7 +36,7 @@ import java.util.OptionalDouble;
 /**
  * Public-API-only fragments for a separate application: cold capability discovery,
  * preflight, bounded inspection and real artifact persistence. No native device is opened.
- * Examples deliberately do not depend on Studio implementation classes.
+ * Examples use the same public APIs available to standalone applications.
  *
  * <p>Cold compiler metadata example:</p>
  * {@snippet class="io.github.pho001.synaptik.examples.docs.ExtensionExamples" region="compilerCatalog"}

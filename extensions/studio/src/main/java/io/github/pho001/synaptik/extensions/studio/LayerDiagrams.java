@@ -20,7 +20,7 @@ final class LayerDiagrams {
                 && (StandardLayerDiagrams.supports(block) || supported(layer.kind(), layer.inputs(), layer.outputs()));
     }
 
-    private static boolean boundaryPort(ModelStructure node) {
+    static boolean boundaryPort(ModelStructure node) {
         return switch (node.layer().kind()) {
             case "ScopeInput", "ScopeOutput" -> true;
             default -> false;

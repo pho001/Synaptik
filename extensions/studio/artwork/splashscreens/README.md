@@ -4,12 +4,12 @@ Vyber si textovou variantu, nebo spusť náhled v terminálu. Studio při intera
 
 ## Spusť náhled
 
-Z kořene repozitáře sestav Studio a otevři variantu podle názvu:
+V adresáři Studia použij [připravené závislosti](../../README.md#stage-dependencies-from-source) a vyber variantu podle názvu.
 
 ```sh
-./gradlew :extensions:studio:installDist
-extensions/studio/build/install/synaptik/bin/synaptik splash brain
-extensions/studio/build/install/synaptik/bin/synaptik splash g1-unicode-sharp
+./gradlew -PsdkRepository="$repo" installDist
+build/install/synaptik/bin/synaptik splash brain
+build/install/synaptik/bin/synaptik splash g1-unicode-sharp
 ```
 
 | Kde | Ovládání |

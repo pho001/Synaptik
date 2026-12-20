@@ -49,7 +49,11 @@ class RecurrentInfoTest {
         var model = Model.builder().input(DataType.FLOAT32, 12, 4, 16).lstm(options).build();
         var layer = model.structure().children().getFirst();
         assertEquals("Lengths", ModelDetails.inputLabel(layer.layer().kind(), 1));
-        assertTrue(ModelDetails.block(layer, List.of()).lines().contains("input[1]: int64[4]"));
+        var lines = ModelDetails.block(layer, List.of()).lines();
+        int lengths = lines.indexOf("lengths: int64[4]");
+        assertTrue(lengths >= 0, lines::toString);
+        assertEquals("initialHidden: float32[4,8]", lines.get(lengths + 1));
+        assertEquals("initialCell: float32[4,8]", lines.get(lengths + 2));
         assertEquals(model.inputDescriptors(), layer.layer().inputs());
     }
 

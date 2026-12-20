@@ -20,7 +20,7 @@ version=${1:?pass the Studio version}
 platform=${2:?pass the platform}
 studio=${3:?pass the Gradle Studio ZIP}
 output=${4:?pass the output directory}
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 java="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 case "$platform" in
   linux-x86_64)
@@ -56,7 +56,7 @@ SH
 chmod +x "$app/bin/synaptik"
 printf 'Eclipse Temurin JRE 27.0.1.1+4 (GPLv2 with Classpath Exception)\n\nNotices: jre/legal or jre/Contents/Home/legal.\nCorresponding source: %s/OpenJDK27U-jdk-sources_27.0.1.1_4.tar.gz\n' "$base" > "$app/JAVA-SOURCES.txt"
 
-smoke="$root/tools/distribution/StudioZipSmoke.java"
+smoke="$root/tools/StudioZipSmoke.java"
 "$java" --class-path "$app/lib/*" "$smoke" prepare "$app/examples"
 name="synaptik-studio-$version-$platform.zip"
 (cd "$scratch" && zip -qry "$name" "synaptik-$version")
