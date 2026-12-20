@@ -316,6 +316,34 @@ public final class RunValidation {
         validateMetricCursors(trainCursor, validation == null ? null : validationCursor, metrics);
     }
 
+    // A snapshot knows the training length. A checkpoint carries the validation epoch instead.
+    static boolean validateDecisions(RunOptions options, RunMetrics metrics, long epoch, boolean atBoundary) {
+        if (options.monitor().isPresent() != metrics.monitor().isPresent()) {
+            throw new IllegalArgumentException("monitor policy and state must be present together");
+        }
+        if (options.plateau().isPresent() != metrics.plateau().isPresent()) {
+            throw new IllegalArgumentException("plateau policy and state must be present together");
+        }
+        boolean completed = atBoundary && metrics.stage() == RunStage.VALIDATION
+                && metrics.validation().orElseThrow().position() == metrics.validation().orElseThrow().batchesPerEpoch()
+                && metrics.lastEpoch().isPresent() && metrics.lastEpoch().orElseThrow().epoch() == epoch;
+        metrics.monitor().ifPresent(state -> requireDecision(state, epoch, completed));
+        metrics.plateau().ifPresent(state -> requireDecision(state.history(), epoch, completed));
+        if (metrics.monitor().isPresent() && metrics.plateau().isPresent()
+                && metrics.monitor().orElseThrow().lastEvaluatedEpoch()
+                > metrics.plateau().orElseThrow().history().lastEvaluatedEpoch()) {
+            throw new IllegalArgumentException("monitor cannot precede plateau decision");
+        }
+        return completed;
+    }
+
+    private static void requireDecision(MonitorState state, long epoch, boolean completed) {
+        if (state.lastEvaluatedEpoch() == epoch - 1) return;
+        if (state.lastEvaluatedEpoch() != epoch)
+            throw new IllegalArgumentException("controller history differs from current epoch");
+        if (!completed) throw new IllegalArgumentException("controller decision requires completed validation");
+    }
+
     static void validateValidationGeometry(ValidationProgress progress, long batches, long examples) {
         if (batches <= 0 || examples < 0) throw new IllegalArgumentException("Invalid validation source size");
         if (progress.batchesPerEpoch() != batches || progress.examplesPerEpoch() != examples) {

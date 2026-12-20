@@ -34,6 +34,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -157,6 +159,43 @@ class SchedulerRunnerTest {
                 assertEquals(new LearningRateState(4, .015625, 1), last.metrics().learningRate().orElseThrow());
                 assertEquals(3, last.metrics().plateau().orElseThrow().reductions());
             }
+        }
+    }
+
+    @Test
+    void resumeBetweenDecisionsAppliesOnlyTheRemainingMonitorDecision() throws Exception {
+        Data data = data();
+        var options = RunOptions.epochs(2).monitor(ValidationMonitor.maximize("score").patience(3))
+                .reduceOnPlateau(ReduceLROnPlateau.maximize("score").patience(1));
+        Path file = directory.resolve("between.synmodel");
+        RunCheckpoint completed;
+        try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train());
+             var val = new HookSource(BatchFiles.open(data.validation()));
+             var runner = TrainingRunner.create(Execution.on(runtime), initial(runtime, DataType.FLOAT64,
+                     LearningRateSchedule.constant(), false), train, val, options)) {
+            var prior = new AtomicReference<MonitorState>();
+            val.onAdvance = () -> {
+                if (val.snapshot().epoch() == 1) prior.set(runner.snapshot().metrics().monitor().orElseThrow());
+            };
+            runner.run();
+            completed = runner.checkpoint();
+            assertEquals(0, prior.get().lastEvaluatedEpoch());
+            var m = completed.metrics();
+            var between = new RunMetrics(m.stage(), m.training(), m.validation(), m.lastEpoch(), Optional.of(prior.get()),
+                    m.learningRate(), m.plateau(), m.accumulation(), m.lossHistory());
+            RunFiles.save(file, new RunCheckpoint(completed.model(), options, completed.source(), completed.progress(),
+                    between, completed.validationSource(), completed.configuration(), completed.publication()));
+            assertThrows(IllegalArgumentException.class, () -> new RunSnapshot(RunPhase.FAILED, options, 1, 0, 1, 1,
+                    completed.progress(), Optional.of("incomplete training"), between));
+        }
+        try (var runtime = XlaBackend.open(); var train = BatchFiles.open(data.train()); var val = BatchFiles.open(data.validation());
+             var runner = TrainingRunner.resume(Execution.on(runtime), RunFiles.load(file), train, val)) {
+            runner.run();
+            var restored = runner.checkpoint();
+            assertEquals(1, restored.metrics().plateau().orElseThrow().reductions());
+            assertEquals(completed.metrics(), restored.metrics());
+            assertEquals(completed.progress().completedBatches(), restored.progress().completedBatches());
+            assertState(completed.model().state(), restored.model().state());
         }
     }
 

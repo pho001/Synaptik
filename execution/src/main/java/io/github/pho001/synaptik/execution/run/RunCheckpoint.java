@@ -68,12 +68,8 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
             }
             epoch.validation().ifPresent(value -> value.requireNames(model.program().evaluation().orElseThrow().metrics()));
         });
-        if (options.monitor().isPresent() != metrics.monitor().isPresent()) {
-            throw new IllegalArgumentException("monitor policy and state must be present together");
-        }
-        if (options.plateau().isPresent() != metrics.plateau().isPresent()) {
-            throw new IllegalArgumentException("plateau policy and state must be present together");
-        }
+        boolean completed = RunValidation.validateDecisions(options, metrics, source.epoch(),
+                validationSource.isPresent() && validationSource.orElseThrow().epoch() == source.epoch());
         options.monitor().ifPresent(policy -> requireValidationMetric(model, validationSource, policy.metric()));
         options.plateau().ifPresent(policy -> {
             requireValidationMetric(model, validationSource, policy.metric());
@@ -87,17 +83,6 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
             long validationEpoch = metrics.stage() == RunStage.VALIDATION ? source.epoch() : Math.max(0, source.epoch() - 1);
             if (cursor.epoch() != validationEpoch || cursor.position() != validation.position()) {
                 throw new IllegalArgumentException("validation cursor differs from monitor progress");
-            }
-            boolean completed = metrics.stage() == RunStage.VALIDATION
-                    && validation.position() == validation.batchesPerEpoch()
-                    && metrics.lastEpoch().isPresent()
-                    && metrics.lastEpoch().orElseThrow().epoch() == source.epoch();
-            metrics.monitor().ifPresent(state -> requireDecision(state, source.epoch(), completed));
-            metrics.plateau().ifPresent(state -> requireDecision(state.history(), source.epoch(), completed));
-            if (metrics.monitor().isPresent() && metrics.plateau().isPresent()
-                    && metrics.monitor().orElseThrow().lastEvaluatedEpoch()
-                    > metrics.plateau().orElseThrow().history().lastEvaluatedEpoch()) {
-                throw new IllegalArgumentException("monitor cannot precede plateau decision");
             }
             long expectedLastEpoch = completed ? source.epoch() : source.epoch() - 1;
             if (metrics.lastEpoch().isPresent() != (expectedLastEpoch >= 0)
@@ -228,13 +213,6 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
     private static void requireValidationMetric(ModelArtifact model, Optional<BatchSourceState> source, String name) {
         if (source.isEmpty() || !model.program().evaluation().orElseThrow().metrics().contains(name)) {
             throw new IllegalArgumentException("controller requires a frozen validation metric");
-        }
-    }
-
-    private static void requireDecision(MonitorState state, long epoch, boolean completed) {
-        if (state.lastEvaluatedEpoch() != epoch - 1
-                && !(state.lastEvaluatedEpoch() == epoch && completed)) {
-            throw new IllegalArgumentException("controller decision differs from source epoch");
         }
     }
 }
