@@ -58,23 +58,28 @@ class OnnxExternalImportTest {
                 .addOutput(port("third", OnnxTensor.FLOAT32, 1));
 
         var path = write(directory.resolve("model.onnx"), graph);
-        var document = OnnxDocument.open(path, false);
-        var artifact = document.model();
-        assertEquals("[-0.0, NaN]", document.initializerPreview("second").values());
         var nativePath = directory.resolve("portable.synmodel");
-        document.saveSynaptik(nativePath);
+        Artifacts.save(nativePath, Onnx.read(path));
         Files.delete(directory.resolve(location));
-        assertThrows(IOException.class, () -> document.initializerPreview("second"));
-        var portable = Artifacts.load(nativePath);
-        var embedded = OnnxDocument.openEmbedded(nativePath, portable).orElseThrow();
-        assertEquals(document.groupedDiagram(true), embedded.groupedDiagram(true));
-        assertEquals("[-0.0, NaN]", embedded.initializerPreview("second").values());
-        assertStateBits(portable, 1, 0x80000000, 0x7fc12345);
+        assertThrows(IOException.class, () -> Onnx.read(path));
+        Files.delete(path);
+
+        var artifact = Artifacts.load(nativePath);
         assertEquals(List.of("first", "second", "third"), artifact.program().outputNames());
         assertEquals(3, artifact.state().schema().entries().size());
         assertStateBits(artifact, 0, 0x3f800000, 0x80000000);
         assertStateBits(artifact, 1, 0x80000000, 0x7fc12345);
         assertStateBits(artifact, 2, 0x7fc12345);
+        for (var backend : List.of("xla", "iree")) {
+            try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
+                 var session = Execution.on(runtime).load(artifact).compileInference()) {
+                var outputs = session.run(List.of());
+                assertEquals(3, outputs.size());
+                assertArrayEquals(new float[]{1f, -0f}, outputs.get(0).toFloatArray(), backend);
+                assertArrayEquals(new float[]{-0f, Float.NaN}, outputs.get(1).toFloatArray(), backend);
+                assertArrayEquals(new float[]{Float.NaN}, outputs.get(2).toFloatArray(), backend);
+            }
+        }
     }
 
     @Test void verifiesTheEntireFileBeforeReadingASlice() throws Exception {

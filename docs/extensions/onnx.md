@@ -43,8 +43,10 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 
 public class OnnxPrediction {
     public static void main(String[] args) throws IOException {
-        var model = Onnx.read(Path.of("model.onnx"));
-        Artifacts.save(Path.of("model.synmodel"), model);
+        var saved = Path.of("model.synmodel");
+        Artifacts.save(saved, Onnx.read(Path.of("model.onnx")));
+        // The native file now contains the weights, including any external ONNX data.
+        var model = Artifacts.load(saved);
         var inputs = List.of(HostValue.floats(Shape.of(2, 3), 1f, 2f, 3f, 4f, 5f, 6f));
 
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));

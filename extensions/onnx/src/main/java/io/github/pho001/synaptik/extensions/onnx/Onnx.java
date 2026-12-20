@@ -113,7 +113,7 @@ public final class Onnx {
         }
     }
 
-    static ModelProto parse(Path source, OnnxExternalData external) throws IOException {
+    private static ModelProto parse(Path source, OnnxExternalData external) throws IOException {
         try (var channel = external.openModel(source.getFileName())) {
             if (channel.size() > MAX_BYTES) throw new IOException("ONNX protobuf exceeds the 16 MiB limit: " + source);
             var input = CodedInputStream.newInstance(Channels.newInputStream(channel));
@@ -125,7 +125,7 @@ public final class Onnx {
         }
     }
 
-    static ModelArtifact importModel(ModelProto model, OnnxExternalData external, OnnxImport.BatchRepair batchRepair)
+    private static ModelArtifact importModel(ModelProto model, OnnxExternalData external, OnnxImport.BatchRepair batchRepair)
             throws IOException {
         try {
             return Autocast.disabled().call(() -> OnnxImport.convert(model, external, batchRepair));

@@ -307,6 +307,7 @@ jobs:
             :execution:test --tests '*PolymorphicSessionTest.fixedInferenceUsesMultipleOverridesAndRestoresDefaultsOnBothProviders' \
             --tests '*PolymorphicSessionTest.shapeDiscoverySeesOverridesButOnlyRngCommitsOnBothProviders' \
             :extensions:onnx:test --tests '*OnnxLocalFunctionsTest' --tests '*OnnxModelFormatTest' --tests '*OnnxMl*Test' \
+            --tests '*OnnxImportTest' \
             --tests '*OnnxDefaultInputsTest' --tests '*OnnxGraphAnnotationsTest' --tests '*OnnxTreeEnsembleTest' \
             --tests '*OnnxTrainingInfoTest' --tests '*OnnxValueTrainingTest' --tests '*OnnxStringOneHotEncoderTest' \
             --tests '*OnnxPersistentTrainingTest' \
