@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.extensions.onnx;
 
 import com.google.protobuf.ByteString;
 import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.ComplexTensorValue;
@@ -39,6 +40,7 @@ import java.lang.foreign.MemorySegment;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.List;
 
 import static io.github.pho001.synaptik.extensions.onnx.OnnxExport.integer;
@@ -110,7 +112,7 @@ class OnnxStructuredGradientTest {
                 .addOutput(numberPort("derivative"));
         var data = HostValue.doubles(vector, 2, 3);
         var point = HostValue.doubles(matrix, 1, 2, 3, 4);
-        bothCpus(graph, List.of(
+        bothCpusWithUnrankedInput(graph, 19, "'data' (DOUBLE)", List.of(
                 new Example(List.of(number(2), flag(false), flag(true), data, point, word("")), 30),
                 new Example(List.of(number(2), flag(true), flag(false), data, point, word("")), -10)));
     }
@@ -150,7 +152,7 @@ class OnnxStructuredGradientTest {
                 .addOutput(numberPort("difference"));
         var data = HostValue.doubles(vector, 2, 3);
         var point = HostValue.doubles(matrix, 1, 2, 3, 4);
-        bothCpus(graph, List.of(
+        bothCpusWithUnrankedInput(graph, 19, "'data' (DOUBLE)", List.of(
                 new Example(List.of(number(2), data, point, flag(false), word("")), 0),
                 new Example(List.of(number(2), data, point, flag(true), word("")), 20)));
     }
@@ -302,7 +304,8 @@ class OnnxStructuredGradientTest {
         var off = HostValue.copyOf(flag, new byte[]{0});
         var on = HostValue.copyOf(flag, new byte[]{1});
         var point = StringTensorValue.of(Shape.of(2, 2), List.of("a", "b", "c", "d"));
-        bothCpus(graph, List.of(new Example(List.of(number(2), on, off, word("key"), word("else"), point), 4),
+        bothCpusWithUnrankedInput(graph, 19, "'key' (STRING)",
+                List.of(new Example(List.of(number(2), on, off, word("key"), word("else"), point), 4),
                 new Example(List.of(number(2), off, on, word("key"), word("else"), point), 1)));
     }
 
@@ -326,7 +329,8 @@ class OnnxStructuredGradientTest {
                 .addOutput(numberPort("derivative"));
         var initial = StringTensorValue.of(Shape.of(2), List.of("a", "b"));
         var replacement = StringTensorValue.of(replacementShape, List.of("1", "2", "3", "4", "5", "6"));
-        bothCpus(graph, List.of(new Example(List.of(number(2), initial, replacement), 6)));
+        bothCpusWithUnrankedInput(graph, 19, "'words' (STRING)",
+                List.of(new Example(List.of(number(2), initial, replacement), 6)));
     }
 
     @Test void gradientSpecializesAGenericStringScanAtTheReplacementCarryRank() throws Exception {
@@ -351,7 +355,8 @@ class OnnxStructuredGradientTest {
                 .addOutput(numberPort("derivative"));
         var old = StringTensorValue.of(Shape.of(2), List.of("first", "second"));
         var replacement = StringTensorValue.of(replacementShape, List.of("a", "b", "c"));
-        bothCpus(graph, List.of(new Example(List.of(number(2), old, old, replacement), 3)));
+        bothCpusWithUnrankedInput(graph, 19, "'initial' (STRING)",
+                List.of(new Example(List.of(number(2), old, old, replacement), 3)));
     }
 
     @Test void gradientRebindsAFixedSequenceMapAtItsReplacementCaptureRank() throws Exception {
@@ -380,7 +385,8 @@ class OnnxStructuredGradientTest {
                 .addOutput(numberPort("derivative"));
         var words = StringTensorValue.of(Shape.of(2), List.of("g", "h"));
         var matrix = StringTensorValue.of(Shape.of(2, 3), List.of("a", "b", "c", "d", "e", "f"));
-        bothCpus(graph, List.of(new Example(List.of(number(2), number(5), words, matrix,
+        bothCpusWithUnrankedInput(graph, 19, "'words' (STRING)",
+                List.of(new Example(List.of(number(2), number(5), words, matrix,
                 SequenceValue.of(marker, List.of(word("m"))), HostValue.longs(SCALAR, -1), HostValue.longs(SCALAR, 0)), 30)));
     }
 
@@ -469,7 +475,7 @@ class OnnxStructuredGradientTest {
         var words = StringTensorValue.of(Shape.of(2, 3), List.of("猫\0", "b", "c", "d", "", "f"));
         var newWords = StringTensorValue.of(Shape.of(2), List.of("e\u0301", "犬"));
         var before = HostValue.longs(Shape.of(1), 3);
-        bothCpus(graph, Onnx.ExportOptions.DEFAULT, 20, List.of(
+        bothCpusWithUnrankedInput(graph, 20, "'words' (STRING)", List.of(
                 new Example(List.of(number(11), number(3), words, newWords, before, HostValue.longs(Shape.of(1), 5)), 30),
                 new Example(List.of(number(11), number(3), words, newWords, before, HostValue.longs(Shape.of(1), 0)), 0)));
     }
@@ -663,7 +669,7 @@ class OnnxStructuredGradientTest {
                 .addOutput(numberPort("derivative"));
         var original = HostValue.doubles(originalShape, 1, 2, 3, 4, 5, 6);
         var point = HostValue.doubles(pointShape, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3);
-        bothCpus(graph, Onnx.ExportOptions.DEFAULT, 17,
+        bothCpusWithUnrankedInput(graph, 17, "'point' (DOUBLE)",
                 List.of(new Example(List.of(number(2), original, point, word("marker")), 12)));
     }
 
@@ -681,7 +687,8 @@ class OnnxStructuredGradientTest {
                 .addNode(node("Mul", "y", "x", "factor"))
                 .addNode(gradient("y", List.of("x"), List.of("weight"), "x", "replacement"))
                 .addOutput(numberPort("derivative"));
-        bothCpus(graph, List.of(new Example(List.of(number(2), HostValue.doubles(previous, 1, 2, 3, 4, 5, 6),
+        bothCpusWithUnrankedInput(graph, 19, "'replacement' (DOUBLE)",
+                List.of(new Example(List.of(number(2), HostValue.doubles(previous, 1, 2, 3, 4, 5, 6),
                 HostValue.doubles(replacement, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)), 14)));
     }
 
@@ -711,7 +718,8 @@ class OnnxStructuredGradientTest {
         var previousUnsigned = HostValue.copyOf(unsigned.descriptor(vector), MemorySegment.ofArray(new long[]{7, 9}));
         var replacementUnsigned = HostValue.copyOf(unsigned.descriptor(matrix),
                 MemorySegment.ofArray(new long[]{5, Long.MIN_VALUE, 12, 0}));
-        bothCpus(graph, List.of(new Example(List.of(number(2), number(3), previousUnsigned, replacementUnsigned,
+        bothCpusWithUnrankedInput(graph, 19, "'new_unsigned' (UINT64)",
+                List.of(new Example(List.of(number(2), number(3), previousUnsigned, replacementUnsigned,
                 HostValue.ints(vector, 1, 2), HostValue.ints(vector, -4, 13), word("marker")), 60)));
     }
 
@@ -999,8 +1007,8 @@ class OnnxStructuredGradientTest {
         var model = Artifacts.load(path);
         var state = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         var steps = model.program().structuredInference().orElseThrow().root().steps();
-        assertTrue(hasDraw(steps, "derivative"));
-        assertFalse(hasDraw(steps, "same"));
+        assertTrue(draws(steps, "derivative"));
+        assertFalse(draws(steps, "same"));
         var forbidden = directory.resolve("not-portable.onnx");
         assertTrue(assertThrows(IOException.class, () -> Onnx.write(forbidden, model)).getMessage().contains("RNG"));
         assertTrue(Files.notExists(forbidden));
@@ -1244,8 +1252,8 @@ class OnnxStructuredGradientTest {
             var model = Artifacts.load(path);
             var state = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
             var steps = model.program().structuredInference().orElseThrow().root().steps();
-            assertTrue(hasDraw(steps, "derivative"));
-            assertFalse(hasDraw(steps, "same"));
+            assertTrue(draws(steps, "derivative"));
+            assertFalse(draws(steps, "same"));
             for (var backend : List.of("xla", "iree"))
                 try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
                      var session = Execution.on(runtime).load(model).compileInference()) {
@@ -1577,9 +1585,9 @@ class OnnxStructuredGradientTest {
         var model = Artifacts.load(saved);
         var state = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         var steps = model.program().structuredInference().orElseThrow().root().steps();
-        assertTrue(hasDraw(steps, "y"));
-        assertTrue(hasDraw(steps, "derivative"));
-        assertFalse(hasDraw(steps, "same"));
+        assertTrue(draws(steps, "y"));
+        assertTrue(draws(steps, "derivative"));
+        assertFalse(draws(steps, "same"));
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
                  var session = Execution.on(runtime).load(model).compileInference()) {
@@ -1803,9 +1811,9 @@ class OnnxStructuredGradientTest {
         var model = Artifacts.load(saved);
         var rng = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         var steps = model.program().structuredInference().orElseThrow().root().steps();
-        assertTrue(hasDraw(steps, "state"));
-        assertTrue(hasDraw(steps, "derivative"));
-        assertFalse(hasDraw(steps, "same"));
+        assertTrue(draws(steps, "state"));
+        assertTrue(draws(steps, "derivative"));
+        assertFalse(draws(steps, "same"));
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
                  var session = Execution.on(runtime).load(model).compileInference()) {
@@ -1873,9 +1881,9 @@ class OnnxStructuredGradientTest {
         var model = Artifacts.load(saved);
         var rng = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         var steps = model.program().structuredInference().orElseThrow().root().steps();
-        assertTrue(hasDraw(steps, "last"));
-        assertTrue(hasDraw(steps, "derivative"));
-        assertFalse(hasDraw(steps, "same"));
+        assertTrue(draws(steps, "last"));
+        assertTrue(draws(steps, "derivative"));
+        assertFalse(draws(steps, "same"));
         var x = HostValue.doubles(batch, 11, 7);
         var point = HostValue.doubles(batch, 3, 5);
         for (var backend : List.of("xla", "iree"))
@@ -1929,9 +1937,9 @@ class OnnxStructuredGradientTest {
         var model = Onnx.read(source);
         var rng = model.state().schema().entries().stream().filter(slot -> slot.role() == StateRole.RNG).findFirst().orElseThrow();
         var steps = model.program().structuredInference().orElseThrow().root().steps();
-        assertTrue(hasDraw(steps, "history"));
-        assertTrue(hasDraw(steps, "derivative"));
-        assertFalse(hasDraw(steps, "same"));
+        assertTrue(draws(steps, "history"));
+        assertTrue(draws(steps, "derivative"));
+        assertFalse(draws(steps, "same"));
         long key = Integer.toUnsignedLong(Float.floatToRawIntBits(91f));
         for (var backend : List.of("xla", "iree"))
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend));
@@ -1977,20 +1985,46 @@ class OnnxStructuredGradientTest {
         return HostValue.copyOf(OnnxTensor.BOOL.descriptor(SCALAR), new byte[]{(byte) (value ? 1 : 0)});
     }
 
-    private static boolean hasDraw(List<StructuredGraph.Step> steps, String output) {
-        var kernel = (StructuredGraph.Kernel) steps.stream()
-                .filter(step -> step.outputs().stream().anyMatch(port -> port.name().equals(output))).findFirst().orElseThrow();
-        return hasDraw(kernel.graph().graph().graph());
+    static boolean draws(List<StructuredGraph.Step> steps, String output) {
+        return draws(steps.stream().filter(step -> step.outputs().stream().anyMatch(port -> port.name().equals(output)))
+                .findFirst().orElseThrow());
     }
 
-    private static boolean hasDraw(Graph graph) {
-        return graph.nodes().stream().anyMatch(node -> switch (node.operation()) {
-            case GraphOperation.Primitive primitive -> primitive.operation() instanceof StructuredOperation.DropoutWithMode
-                    || primitive.operation() instanceof StructuredOperation.RandomDraw;
-            case GraphOperation.RuntimeIf conditional -> hasDraw(conditional.whenTrue().graph()) || hasDraw(conditional.whenFalse().graph());
-            case GraphOperation.RuntimeLoop loop -> hasDraw(loop.body().graph());
-            default -> false;
-        });
+    private static boolean draws(StructuredGraph.Block block) {
+        return block.steps().stream().anyMatch(OnnxStructuredGradientTest::draws);
+    }
+
+    static boolean draws(StructuredGraph.Step step) {
+        return switch (step) {
+            case StructuredGraph.Annotated annotated -> draws(annotated.operation());
+            case StructuredGraph.Kernel kernel -> draws(kernel.graph().graph().graph());
+            case StructuredGraph.Scan scan -> draws(scan.body());
+            case StructuredGraph.Loop loop -> draws(loop.body());
+            case StructuredGraph.If branch -> draws(branch.whenTrue()) || draws(branch.whenFalse());
+            case StructuredGraph.SequenceMap map -> draws(map.body());
+            case StructuredGraph.Builtin _, StructuredGraph.ValueConstant _, StructuredGraph.StoredInput _,
+                    StructuredGraph.ValueOperation _ -> false;
+        };
+    }
+
+    private static boolean draws(Graph graph) {
+        var pending = new ArrayDeque<Graph>();
+        pending.add(graph);
+        while (!pending.isEmpty()) for (var node : pending.removeLast().nodes()) {
+            switch (node.operation()) {
+                case GraphOperation.Primitive p when p.operation() instanceof StructuredOperation.DropoutWithMode
+                        || p.operation() instanceof StructuredOperation.Dropout
+                        || p.operation() instanceof StructuredOperation.RandomDraw
+                        || p.operation() instanceof StructuredOperation.RandomUniform
+                        || p.operation() instanceof StructuredOperation.RandomNormal -> { return true; }
+                case GraphOperation.Scan scan -> pending.add(scan.body().graph());
+                case GraphOperation.RuntimeLoop loop -> pending.add(loop.body().graph());
+                case GraphOperation.RuntimeIf branch -> { pending.add(branch.whenTrue().graph()); pending.add(branch.whenFalse().graph()); }
+                case GraphOperation.If branch -> { pending.add(branch.whenTrue().graph()); pending.add(branch.whenFalse().graph()); }
+                default -> { }
+            }
+        }
+        return false;
     }
 
     static long splitmix(long key, long position) {
@@ -2234,13 +2268,32 @@ class OnnxStructuredGradientTest {
         bothCpus(source, options, examples);
     }
 
-    private void bothCpus(Path source, Onnx.ExportOptions options, List<Example> examples) throws Exception {
+    private ModelArtifact reopen(Path source) throws IOException {
         var artifact = directory.resolve("gradient.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var nativeModel = Artifacts.load(artifact);
+        return Artifacts.load(artifact);
+    }
+
+    private void bothCpusWithUnrankedInput(GraphProto.Builder graph, int opset, String port,
+                                           List<Example> examples) throws Exception {
+        var source = directory.resolve("source.onnx");
+        writeSource(source, graph, opset);
+        var model = reopen(source);
+        var target = directory.resolve("exported.onnx");
+        var refusal = assertThrows(IOException.class, () -> Onnx.write(target, model));
+        assertTrue(refusal.getMessage().contains("input " + port + " requires a declared rank"), refusal::getMessage);
+        assertFalse(Files.exists(target));
+        verifyOnBothCpus(List.of(model), examples);
+    }
+
+    private void bothCpus(Path source, Onnx.ExportOptions options, List<Example> examples) throws Exception {
+        var nativeModel = reopen(source);
         var reexported = directory.resolve("exported.onnx");
         Onnx.write(reexported, nativeModel, Onnx.WeightStorage.AUTO, options);
-        var variants = List.of(nativeModel, Onnx.read(reexported));
+        verifyOnBothCpus(List.of(nativeModel, Onnx.read(reexported)), examples);
+    }
+
+    private static void verifyOnBothCpus(List<ModelArtifact> variants, List<Example> examples) throws Exception {
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
                 for (var model : variants) {

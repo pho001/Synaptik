@@ -32,7 +32,7 @@ import static io.github.pho001.synaptik.extensions.onnx.OnnxExport.integer;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxExport.valueInfo;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxQuantizedTest.node;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxQuantizedTest.tensor;
-import static io.github.pho001.synaptik.extensions.onnx.OnnxScanDropoutGradientTest.draws;
+import static io.github.pho001.synaptik.extensions.onnx.OnnxStructuredGradientTest.draws;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxStructuredGradientTest.splitmix;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;

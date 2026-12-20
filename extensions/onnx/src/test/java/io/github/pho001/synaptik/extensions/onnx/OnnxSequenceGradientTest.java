@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.extensions.onnx;
 
 import com.google.protobuf.ByteString;
 import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
@@ -20,6 +21,7 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -29,6 +31,7 @@ import static io.github.pho001.synaptik.extensions.onnx.OnnxExport.valueInfo;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxQuantizedTest.node;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxQuantizedTest.tensor;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -99,7 +102,12 @@ class OnnxSequenceGradientTest {
                         "x_alt", "y", "insert_alt", "erase_alt", "pick_alt"))
                 .addOutput(number("dx", vector)).addOutput(number("dy", matrix))
                 .addOutput(number("dx_alt", vector)).addOutput(number("dy_alt", matrix));
-        bothCpusAt(graph,
+        var model = reopen(graph);
+        var target = directory.resolve("exported.onnx");
+        var refusal = assertThrows(IOException.class, () -> Onnx.write(target, model));
+        assertTrue(refusal.getMessage().contains("input 'pick' (INT64) requires a declared rank"), refusal::getMessage);
+        assertFalse(Files.exists(target));
+        verifyOnBothCpus(List.of(model),
                 at(raggedPoint(-2, 1, HostValue.longs(Shape.of(1), 0)),
                         new double[]{0, 0}, new double[]{2, -4, 6, -8}, new double[]{0, 6}, new double[]{0, 0, 0, 0}),
                 invalid(raggedPoint(3, 1, HostValue.longs(Shape.of(1), 0)), "SequenceInsert position is out of bounds"),
@@ -225,7 +233,8 @@ class OnnxSequenceGradientTest {
         bothCpusAt(graph,
                 at(concatPoint(-1), new double[]{4, 24, 40}, new double[]{20, 36}),
                 at(concatPoint(2), new double[]{4, 12, 24}, new double[]{40, 60}),
-                invalid(concatPoint(-3), "SequenceInsert position is out of bounds"));
+                // Packed positions are checked by a gather in the tensor graph.
+                invalid(concatPoint(-3), "Index is outside its data axis"));
     }
 
     private static List<Value> concatPoint(long insert) {
@@ -315,7 +324,7 @@ class OnnxSequenceGradientTest {
         bothCpusAt(graph, Onnx.ExportOptions.DEFAULT, points);
     }
 
-    private void bothCpusAt(GraphProto.Builder graph, Onnx.ExportOptions options, Point... points) throws Exception {
+    private ModelArtifact reopen(GraphProto.Builder graph) throws IOException {
         var source = directory.resolve("source.onnx");
         var wire = ModelProto.newBuilder().setIrVersion(9).setGraph(graph)
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(19))
@@ -326,10 +335,17 @@ class OnnxSequenceGradientTest {
         Files.write(source, wire.build().toByteArray());
         var artifact = directory.resolve("gradient.synmodel");
         Artifacts.save(artifact, Onnx.read(source));
-        var nativeModel = Artifacts.load(artifact);
+        return Artifacts.load(artifact);
+    }
+
+    private void bothCpusAt(GraphProto.Builder graph, Onnx.ExportOptions options, Point... points) throws Exception {
+        var nativeModel = reopen(graph);
         var reexported = directory.resolve("exported.onnx");
         Onnx.write(reexported, nativeModel, Onnx.WeightStorage.AUTO, options);
-        var variants = List.of(nativeModel, Onnx.read(reexported));
+        verifyOnBothCpus(List.of(nativeModel, Onnx.read(reexported)), points);
+    }
+
+    private static void verifyOnBothCpus(List<ModelArtifact> variants, Point... points) throws Exception {
         for (var backend : List.of("xla", "iree")) {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
                 for (var model : variants) {

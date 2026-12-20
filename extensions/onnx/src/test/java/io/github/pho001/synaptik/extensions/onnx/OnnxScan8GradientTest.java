@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.extensions.onnx;
 import com.google.protobuf.ByteString;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
-import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
@@ -13,19 +12,15 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ModelProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.NodeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.OperatorSetIdProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ValueInfoProto;
-import io.github.pho001.synaptik.graph.ir.Graph;
-import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateRole;
-import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.io.IOException;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -37,6 +32,7 @@ import static io.github.pho001.synaptik.extensions.onnx.OnnxExport.integer;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxExport.valueInfo;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxQuantizedTest.node;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxQuantizedTest.tensor;
+import static io.github.pho001.synaptik.extensions.onnx.OnnxStructuredGradientTest.draws;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxStructuredGradientTest.splitmix;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -509,31 +505,6 @@ class OnnxScan8GradientTest {
         return node("Gradient", output, data, lengths, "initial", "weights").setDomain(TRAINING)
                 .addAttribute(AttributeProto.newBuilder().setName("y").setType(AttributeType.STRING).setS(ByteString.copyFromUtf8("loss")))
                 .addAttribute(strings("xs", "data")).addAttribute(strings("zs", "lengths", "initial", "weights"));
-    }
-
-    private static boolean draws(StructuredGraph.Step step) {
-        return switch (step) {
-            case StructuredGraph.Annotated annotated -> draws(annotated.operation());
-            case StructuredGraph.Kernel kernel -> draws(kernel.graph().graph().graph());
-            case StructuredGraph.Scan scan -> scan.body().steps().stream().anyMatch(OnnxScan8GradientTest::draws);
-            default -> false;
-        };
-    }
-
-    private static boolean draws(Graph graph) {
-        var pending = new ArrayDeque<Graph>();
-        pending.add(graph);
-        while (!pending.isEmpty()) for (var node : pending.removeLast().nodes()) {
-            switch (node.operation()) {
-                case GraphOperation.Primitive primitive when primitive.operation() instanceof StructuredOperation.RandomDraw -> { return true; }
-                case GraphOperation.Scan scan -> pending.add(scan.body().graph());
-                case GraphOperation.RuntimeLoop loop -> pending.add(loop.body().graph());
-                case GraphOperation.RuntimeIf branch -> { pending.add(branch.whenTrue().graph()); pending.add(branch.whenFalse().graph()); }
-                case GraphOperation.If branch -> { pending.add(branch.whenTrue().graph()); pending.add(branch.whenFalse().graph()); }
-                default -> { }
-            }
-        }
-        return false;
     }
 
     private static GraphProto.Builder graph() {

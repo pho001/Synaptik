@@ -587,8 +587,11 @@ class OnnxExecutionTest {
             try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
                 for (var model : models) {
                     try (var session = Execution.on(runtime).load(model).compileInference()) {
-                        assertThrows(ArithmeticException.class,
+                        var error = assertThrows(Execution.InputMismatch.class,
                                 () -> session.run(List.of(HostValue.floats(Shape.of(1), 1))), provider);
+                        assertEquals(Execution.Phase.INFERENCE, error.phase());
+                        assertEquals(Execution.InputIssue.SPECIALIZATION, error.reason());
+                        assertInstanceOf(ArithmeticException.class, error.getCause());
                     }
                 }
             }

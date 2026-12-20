@@ -2,7 +2,6 @@ package io.github.pho001.synaptik.extensions.onnx;
 
 import com.google.protobuf.ByteString;
 import io.github.pho001.synaptik.artifact.Artifacts;
-import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
@@ -11,12 +10,9 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ModelProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.NodeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.OperatorSetIdProto;
-import io.github.pho001.synaptik.graph.ir.Graph;
-import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateRole;
-import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.tensor.shape.StaticDimension;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,13 +24,13 @@ import java.io.IOException;
 import java.lang.foreign.ValueLayout;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.List;
 
 import static io.github.pho001.synaptik.extensions.onnx.OnnxExport.integer;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxExport.valueInfo;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxQuantizedTest.node;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxQuantizedTest.tensor;
+import static io.github.pho001.synaptik.extensions.onnx.OnnxStructuredGradientTest.draws;
 import static io.github.pho001.synaptik.extensions.onnx.OnnxStructuredGradientTest.splitmix;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -332,27 +328,5 @@ class OnnxScanDropoutGradientTest {
                 .addAttribute(AttributeProto.newBuilder().setName("xs").setType(AttributeType.STRINGS).addStrings(ByteString.copyFromUtf8("x")))
                 .addAttribute(AttributeProto.newBuilder().setName("zs").setType(AttributeType.STRINGS)
                         .addStrings(ByteString.copyFromUtf8("ratio")).addStrings(ByteString.copyFromUtf8("training")));
-    }
-
-    static boolean draws(List<StructuredGraph.Step> steps, String output) {
-        var kernel = steps.stream().filter(StructuredGraph.Kernel.class::isInstance).map(StructuredGraph.Kernel.class::cast)
-                .filter(step -> step.outputs().stream().anyMatch(port -> port.name().equals(output))).findFirst().orElseThrow();
-        var pending = new ArrayDeque<Graph>();
-        pending.add(kernel.graph().graph().graph());
-        while (!pending.isEmpty()) for (var node : pending.removeLast().nodes()) {
-            switch (node.operation()) {
-                case GraphOperation.Primitive p when p.operation() instanceof StructuredOperation.DropoutWithMode
-                        || p.operation() instanceof StructuredOperation.Dropout
-                        || p.operation() instanceof StructuredOperation.RandomDraw
-                        || p.operation() instanceof StructuredOperation.RandomUniform
-                        || p.operation() instanceof StructuredOperation.RandomNormal -> { return true; }
-                case GraphOperation.Scan scan -> pending.add(scan.body().graph());
-                case GraphOperation.RuntimeLoop loop -> pending.add(loop.body().graph());
-                case GraphOperation.RuntimeIf branch -> { pending.add(branch.whenTrue().graph()); pending.add(branch.whenFalse().graph()); }
-                case GraphOperation.If branch -> { pending.add(branch.whenTrue().graph()); pending.add(branch.whenFalse().graph()); }
-                default -> { }
-            }
-        }
-        return false;
     }
 }
