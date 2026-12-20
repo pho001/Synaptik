@@ -130,6 +130,43 @@ class WorkflowDataLearningTest {
         assertEquals(loaded.artifact().program(), WorkflowModels.read(reference).model().program());
     }
 
+    @Test void exportedOnnxInvalidatesTheCachedModelBeforeTheNextInferenceEdit(@TempDir Path temp) throws Exception {
+        var path = temp.resolve("active.onnx");
+        var first = Model.builder().input(DataType.FLOAT32, 1).relu().build();
+        var second = Model.builder().input(DataType.FLOAT32, 1).identity().build();
+        Onnx.write(path, ModelPreparation.inference(first, first.initialState()));
+        var workflow = new Workflow();
+        var input = workflow.add(WorkflowCatalog.TABLE_TENSOR, 0, 0);
+        var load = workflow.add(WorkflowCatalog.LOAD_MODEL, 0, 0).withFile(path.toString());
+        workflow.update(load);
+        var infer = workflow.add(WorkflowCatalog.INFERENCE, 0, 0);
+        workflow.connect(load.id(), "model", infer.id(), 0);
+        workflow.connect(input.id(), "tensor", infer.id(), 1);
+        var cached = WorkflowRun.evaluate(workflow.snapshot(), temp, Map.of(input.id(), tensorNode(HostValue.floats(Shape.of(1), -2))));
+        assertArrayEquals(new float[]{0}, WorkflowModels.tensor(cached.get(infer.id()).value()).toFloatArray());
+        Files.createDirectory(temp.resolve("other"));
+        var destination = ModelEditor.exportTarget(temp.resolve("other/../active"));
+        assertEquals(path.toRealPath(), destination);
+        ModelEditor.exportOnnx(destination, ModelPreparation.inference(second, second.initialState()), Onnx.ExportOptions.DEFAULT, true);
+        var remaining = new java.util.HashMap<String, WorkflowRun.Node>();
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new WorkflowEditor(workflow, temp.resolve("model.workflow.json"), worker, () -> {});
+                try {
+                    editor.cached.putAll(cached);
+                    editor.sourceSaved(destination);
+                    remaining.putAll(editor.cached);
+                } finally { editor.close(); }
+            });
+        }
+        assertEquals(java.util.Set.of(input.id()), remaining.keySet());
+        var settings = new java.util.HashMap<>(infer.parameters());
+        settings.put("compiler", "XLA");
+        workflow.update(infer.withParameters(settings));
+        var result = WorkflowRun.evaluate(workflow.snapshot(), temp, remaining);
+        assertArrayEquals(new float[]{-2}, WorkflowModels.tensor(result.get(infer.id()).value()).toFloatArray());
+    }
+
     @Test void csvExportsSignalOnDemandAndEscapesTableCells(@TempDir Path temp) throws Exception {
         var block = new Workflow().add(WorkflowCatalog.CSV_EXPORT, 0, 0);
         var samples = new double[]{1, 2, 3, 4};

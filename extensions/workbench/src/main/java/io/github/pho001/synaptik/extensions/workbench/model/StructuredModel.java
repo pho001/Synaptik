@@ -61,6 +61,8 @@ final class StructuredModel implements ModelEditor.DocumentContent {
     @Override public Path path() { return path; }
     @Override public boolean needsSave() { return false; }
 
+    @Override public ModelArtifact exportSnapshot() { return artifact; }
+
     @Override public void save(Path target) throws IOException {
         origin = ModelFile.saveCopy(artifact, origin, target);
         artifact = origin.artifact();

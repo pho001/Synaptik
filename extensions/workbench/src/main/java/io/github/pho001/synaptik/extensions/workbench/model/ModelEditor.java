@@ -6,6 +6,7 @@ import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
+import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.WorkbenchDocument;
 import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
@@ -78,6 +79,7 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     interface DocumentContent {
+        ModelArtifact exportSnapshot() throws IOException;
         JComponent canvas();
         Path path();
         boolean needsSave();
@@ -353,6 +355,25 @@ public final class ModelEditor implements WorkbenchDocument {
     @Override public void installSaveAction(Action action) { toolbar.add(new JButton(action), 0); }
     @Override public Path path() { return content == null ? null : content.path(); }
     @Override public boolean needsSave() { return content != null && content.needsSave(); }
+    /** Capture the current validated model on the event thread before exporting in the background. */
+    public ModelArtifact exportSnapshot() throws IOException {
+        if (content == null) throw new IOException("Choose a model to export.");
+        return content.exportSnapshot();
+    }
+
+    /** Resolve directory aliases once so the writer and the workflow cache address the same file. */
+    public static Path exportTarget(Path file) throws IOException {
+        var path = file.toAbsolutePath().normalize();
+        if (!ModelFile.isOnnx(path)) path = path.resolveSibling(path.getFileName() + ".onnx");
+        return ModelFile.documentPath(path);
+    }
+
+    public static Onnx.ExportResult exportOnnx(Path path, ModelArtifact snapshot, Onnx.ExportOptions options,
+                                                boolean replace) throws IOException {
+        return replace ? Onnx.write(path, snapshot, Onnx.WeightStorage.AUTO, options)
+                : Onnx.writeNew(path, snapshot, Onnx.WeightStorage.AUTO, options);
+    }
+
     @Override public void save(Path target) throws IOException {
         if (content == null) throw new IOException("Choose a model to save.");
         if (!target.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(EXTENSION))

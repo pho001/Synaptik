@@ -174,6 +174,8 @@ final class CapturedModel implements ModelEditor.GraphContent {
         return label;
     }
 
+    @Override public ModelArtifact exportSnapshot() { return artifact; }
+
     @Override public void save(Path target) throws IOException {
         origin = ModelFile.saveCopy(artifact, origin, target);
         artifact = origin.artifact();

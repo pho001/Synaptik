@@ -3,6 +3,8 @@ package io.github.pho001.synaptik.extensions.workbench;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.icons.FlatAbstractIcon;
 import com.formdev.flatlaf.util.SystemInfo;
+import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.help.WorkbenchHelp;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelEditor;
 import io.github.pho001.synaptik.extensions.workbench.notebook.NotebookEditor;
@@ -37,6 +39,7 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import javax.swing.AbstractAction;
 import javax.swing.Action;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
@@ -90,6 +93,8 @@ final class WorkbenchWindow {
     };
     private final JMenuItem saveAs = menuItem("Save As…", KeyEvent.VK_S, shortcut | KeyEvent.SHIFT_DOWN_MASK,
             () -> saveActive(true));
+    private final JMenuItem export = new JMenuItem("Export ONNX…");
+    private boolean exporting;
     private final JMenuItem close = menuItem("Close Tab", KeyEvent.VK_W, shortcut, this::closeTab);
     private final JMenuItem runCell = menuItem("Run Cell", KeyEvent.VK_ENTER, KeyEvent.SHIFT_DOWN_MASK,
             () -> withActive(NotebookEditor::runActiveCell));
@@ -214,6 +219,8 @@ final class WorkbenchWindow {
         file.addSeparator();
         file.add(new JMenuItem(saveAction));
         file.add(saveAs);
+        export.addActionListener(event -> exportOnnx());
+        file.add(export);
         file.addSeparator();
         file.add(close);
         if (!SystemInfo.isMacOS) {
@@ -499,6 +506,66 @@ final class WorkbenchWindow {
         }
     }
 
+    private void exportOnnx() {
+        if (!(editingDocument() instanceof ModelEditor editor) || exporting) return;
+        ModelArtifact snapshot;
+        try {
+            snapshot = editor.exportSnapshot();
+        } catch (IOException error) {
+            showError("Could not export ONNX", error);
+            return;
+        }
+        var picker = new JFileChooser(files.getCurrentDirectory());
+        picker.setDialogTitle("Export ONNX");
+        picker.setFileFilter(new FileNameExtensionFilter("ONNX model (*.onnx)", "onnx"));
+        var source = editor.path() != null ? editor.path() : editor.source();
+        if (source != null) picker.setSelectedFile(source.resolveSibling(stem(name(source)) + ".onnx").toFile());
+        var domain = new JCheckBox("Allow Synaptik operators");
+        var inference = new JCheckBox("Inference only");
+        var options = new JPanel(new java.awt.GridLayout(0, 1));
+        options.add(domain);
+        options.add(inference);
+        picker.setAccessory(options);
+        if (picker.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        Path target;
+        try {
+            target = ModelEditor.exportTarget(picker.getSelectedFile().toPath());
+        } catch (IOException error) {
+            showError("Could not export ONNX", error);
+            return;
+        }
+        boolean replace = Files.exists(target);
+        if (replace && JOptionPane.showConfirmDialog(frame, "Replace " + name(target) + "?",
+                "Export ONNX", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+        var profile = new Onnx.ExportOptions(domain.isSelected(), inference.isSelected());
+        exporting = true;
+        export.setEnabled(false);
+        new SwingWorker<Onnx.ExportResult, Void>() {
+            @Override protected Onnx.ExportResult doInBackground() throws IOException {
+                return ModelEditor.exportOnnx(target, snapshot, profile, replace);
+            }
+
+            @Override protected void done() {
+                exporting = false;
+                updateTitles();
+                if (!frame.isDisplayable()) return;
+                try {
+                    var omitted = get().omittedPhases();
+                    for (var tab : documents) for (var document : tab.openDocuments())
+                        if (document instanceof WorkflowEditor workflow) workflow.sourceSaved(target);
+                    var message = "Exported " + name(target);
+                    if (!omitted.isEmpty()) message += "\nOmitted phases: " + String.join(", ", omitted);
+                    JOptionPane.showMessageDialog(frame, message, "Export ONNX", JOptionPane.INFORMATION_MESSAGE);
+                } catch (ExecutionException error) {
+                    var cause = error.getCause();
+                    showError("Could not export ONNX", new IOException(cause.getMessage(), cause));
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }.execute();
+    }
+
     private void saveActive(boolean choosePath) {
         var active = editingDocument();
         if (active != null) save(active, choosePath);
@@ -595,6 +662,10 @@ final class WorkbenchWindow {
     }
 
     private void closeWindow() {
+        if (exporting) {
+            JOptionPane.showMessageDialog(frame, "Wait for the ONNX export to finish before closing Workbench.");
+            return;
+        }
         for (var window : frame.getOwnedWindows())
             if (window instanceof Dialog dialog && dialog.isModal() && dialog.isShowing()) return;
         var selected = active();
@@ -665,6 +736,7 @@ final class WorkbenchWindow {
         boolean documentAvailable = selected && (!(active instanceof ModelEditor editor) || editor.hasModel());
         saveAction.setEnabled(documentAvailable);
         saveAs.setEnabled(documentAvailable);
+        export.setEnabled(!exporting && documentAvailable && active instanceof ModelEditor);
         close.setEnabled(selected);
         var notebook = active instanceof NotebookEditor workbench ? workbench : null;
         var workflow = active instanceof WorkflowEditor editor ? editor : null;

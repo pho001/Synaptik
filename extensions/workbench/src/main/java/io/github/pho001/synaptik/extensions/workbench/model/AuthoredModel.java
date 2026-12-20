@@ -1703,10 +1703,14 @@ final class AuthoredModel implements ModelEditor.GraphContent {
 
     private void message(String text) { editor.status.setText(text); editor.status.setCaretPosition(0); }
 
-    @Override public void save(Path target) throws IOException {
+    @Override public ModelArtifact exportSnapshot() throws IOException {
         if (!draft.disconnected().isEmpty()) throw new IOException(missingInput());
+        return draft.artifact();
+    }
+
+    @Override public void save(Path target) throws IOException {
+        var artifact = exportSnapshot();
         var destination = ModelFile.documentPath(target);
-        var artifact = draft.artifact();
         var original = originalPublication;
         boolean replacesOriginal = original != null && ArtifactPaths.sameTarget(original.path(), destination);
         boolean replacesCurrent = publication == originalPublication ? replacesOriginal

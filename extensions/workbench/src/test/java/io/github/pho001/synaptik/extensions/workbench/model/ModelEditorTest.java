@@ -1551,6 +1551,84 @@ class ModelEditorTest {
         });
     }
 
+    @Test void exportsUnsavedEditOverExternalSourceWithoutChangingHistoryOrPrivateSettings(@TempDir Path temp) throws Exception {
+        var path = temp.resolve("external-linear.onnx");
+        for (String file : List.of("external-linear.onnx", "linear.bin")) {
+            try (var stream = getClass().getResourceAsStream("/onnx/" + file)) {
+                Files.copy(stream, temp.resolve(file));
+            }
+        }
+        var loaded = ModelFixtures.load(path);
+        var local = ModelFile.withInputBinding(loaded.artifact(), "private");
+        var original = new ModelEditor.Loaded(local, ModelRevision.open(local), null, null);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, original, () -> {});
+            try {
+                var output = button(canvas(editor), "Output · Input 1");
+                ((JMenuItem) output.getComponentPopupMenu().getComponent(0)).doClick(0);
+                assertThrows(IOException.class, editor::exportSnapshot);
+                button(editor.view(), "Undo").doClick(0);
+                dragCatalogLayer(layoutCatalog(editor, "tanh"), ModelLayerCatalog.TANH, canvas(editor), "Output · Input 1");
+                var current = assertDoesNotThrow(editor::exportSnapshot);
+                assertEquals("private", ModelFile.inputBinding(current));
+                var existing = assertDoesNotThrow(() -> Files.readAllBytes(path));
+                assertThrows(IOException.class, () -> ModelEditor.exportOnnx(path, current, Onnx.ExportOptions.DEFAULT, false));
+                assertArrayEquals(existing, assertDoesNotThrow(() -> Files.readAllBytes(path)));
+                assertDoesNotThrow(() -> ModelEditor.exportOnnx(path, current, Onnx.ExportOptions.DEFAULT, true));
+                assertTrue(editor.needsSave());
+                assertNull(editor.path());
+                assertEquals(path, editor.source());
+                button(editor.view(), "Undo").doClick(0);
+                assertSame(local, assertDoesNotThrow(editor::exportSnapshot));
+                button(editor.view(), "Redo").doClick(0);
+                assertSame(current, assertDoesNotThrow(editor::exportSnapshot));
+            } finally { editor.close(); }
+        });
+        var result = Onnx.read(path);
+        assertEquals(local.program().portNames(), result.program().portNames());
+        assertEquals("visible", result.program().metadata().orElseThrow().properties().get("user"));
+        assertTrue(result.program().metadata().orElseThrow().applicationProperties().isEmpty());
+        for (var entry : local.state().schema().entries()) assertSlot(local.state(), result.state(), entry.name());
+        try (var runtime = Runtimes.open();
+             var before = Execution.on(runtime).load(local).compileInference();
+             var after = Execution.on(runtime).load(result).compileInference()) {
+            var input = List.of(HostValue.floats(Shape.of(1, 3), 5, 3, 2), HostValue.floats(Shape.scalar(), 7));
+            float raw = before.run(input).getFirst().toFloatArray()[0];
+            float actual = after.run(input).getFirst().toFloatArray()[0];
+            assertNotEquals(raw, actual);
+            assertEquals(Math.tanh(raw), actual, 1e-6);
+        }
+    }
+
+    @Test void exportProjectionRequiresConsentAndLeavesTrainingAndRngIntact(@TempDir Path temp) throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).named("noise").dropout(.2).linear(1).build();
+        var input = temp.resolve("training.synmodel");
+        var target = temp.resolve("inference.onnx");
+        var trained = monitoredTraining(model);
+        Artifacts.save(input, trained);
+        var loaded = ModelFixtures.load(input);
+        Files.writeString(target, "previous");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, loaded, () -> {});
+            try {
+                var snapshot = assertDoesNotThrow(editor::exportSnapshot);
+                for (boolean domain : List.of(false, true)) {
+                    assertThrows(IOException.class, () -> Onnx.write(target, snapshot, Onnx.WeightStorage.AUTO,
+                            new Onnx.ExportOptions(domain, false)));
+                    assertEquals("previous", assertDoesNotThrow(() -> Files.readString(target)));
+                }
+                var report = assertDoesNotThrow(() -> Onnx.write(target, snapshot, Onnx.WeightStorage.AUTO,
+                        new Onnx.ExportOptions(false, true)));
+                assertEquals(List.of("frozen optimizer training", "evaluation"), report.omittedPhases());
+                assertSame(snapshot, assertDoesNotThrow(editor::exportSnapshot));
+                assertSnapshot(trained.state(), snapshot.state());
+                assertFalse(editor.needsSave());
+                assertEquals(input, editor.path());
+            } finally { editor.close(); }
+        });
+        assertTrue(Onnx.read(target).program().training().isEmpty());
+    }
+
     @Test void sharedAffineRolesScalarEditsAndSecondOperandInsertionUseOneHistory(@TempDir Path temp) throws Exception {
         var path = temp.resolve("shared.onnx");
         try (var stream = getClass().getResourceAsStream("/onnx/shared-affine.onnx")) {
