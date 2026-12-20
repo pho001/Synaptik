@@ -408,8 +408,7 @@ public final class TrainingExamples {
             throw new AssertionError("Detached, unmeasured profile");
         var transition = RuntimeTransition.verify(target, restored.selected(), workload, () -> false, messages::add);
         // Private compatibility probes execute real updates; the original detached checkpoint stays weight 2.
-        if (!restored.cached() || !transition.configuration().get("execution.transition.status")
-                .equals("Verified against previous backend")
+        if (!restored.cached() || transition.status() != RuntimeTransition.Status.VERIFIED
                 || frozen.state().data("model/weight").get(ValueLayout.JAVA_DOUBLE_UNALIGNED, 0) != 2)
             throw new AssertionError("Private profile/transition state");
         // @end region="runtimeSelection"

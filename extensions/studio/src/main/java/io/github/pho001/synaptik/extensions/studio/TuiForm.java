@@ -179,7 +179,7 @@ final class TuiForm {
             lines.add("Resume policy: Keep saved compiler, device and profile; no automatic replacement.");
             lines.add("Change execution settings to edit, or Rebenchmark / retune to measure again.");
         }
-        lines.addAll(io.github.pho001.synaptik.execution.RuntimeTransition.describe(optimizationProfile));
+        lines.addAll(TuiOptimization.describeTransition(optimizationProfile));
         if (showCandidates) TuiOptimization.appendCandidates(lines, savedProfile, true);
         return List.copyOf(lines);
     }

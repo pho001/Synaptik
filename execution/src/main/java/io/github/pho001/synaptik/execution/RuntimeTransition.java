@@ -24,6 +24,18 @@ import java.util.function.Consumer;
  */
 public final class RuntimeTransition {
     private RuntimeTransition() {}
+    private static final String STATUS = "execution.transition.status";
+    private static final String ERROR = "execution.transition.max-absolute-error";
+    private static final String FAILURE = "execution.transition.reference";
+
+    /** Outcome of checking the selected target against the previous target. */
+    public enum Status {
+        /** Both probes ran and agreed within tolerance. */
+        VERIFIED,
+        /** The selected target ran successfully but the previous target could not be probed. */
+        REFERENCE_UNAVAILABLE
+    }
+
     /**
      * Detached result of the enclosing preparation operation with immutable recorded provenance.
      *
@@ -38,7 +50,31 @@ public final class RuntimeTransition {
          * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
          * @param configuration immutable transition target identities, status, comparison tolerances and bounded compatibility diagnostics
          */
-        public Result { configuration = Map.copyOf(configuration); }
+        public Result {
+            configuration = Map.copyOf(configuration);
+            var status = Status.valueOf(configuration.getOrDefault(STATUS, ""));
+            boolean verified = status == Status.VERIFIED;
+            if (verified != configuration.containsKey(ERROR) || verified == configuration.containsKey(FAILURE))
+                throw new IllegalArgumentException("Inconsistent transition result");
+            if (verified) {
+                double maximum = Double.parseDouble(configuration.get(ERROR));
+                if (!Double.isFinite(maximum) || maximum < 0)
+                    throw new IllegalArgumentException("Invalid transition error");
+            } else if (configuration.get(FAILURE).isBlank()) {
+                throw new IllegalArgumentException("Missing reference failure");
+            }
+        }
+
+        /** {@return the outcome of the comparison} */
+        public Status status() { return Status.valueOf(configuration.get(STATUS)); }
+
+        /** {@return the largest absolute difference, only when both targets ran} */
+        public OptionalDouble maximumAbsoluteError() {
+            return status() == Status.VERIFIED ? OptionalDouble.of(Double.parseDouble(configuration.get(ERROR))) : OptionalDouble.empty();
+        }
+
+        /** {@return why the previous target was unavailable, if applicable} */
+        public Optional<String> referenceFailure() { return Optional.ofNullable(configuration.get(FAILURE)); }
     }
     private record Probe(List<HostValue> losses, StateSnapshot state) {}
     private static final class ReferenceUnavailable extends RuntimeException {
@@ -46,33 +82,14 @@ public final class RuntimeTransition {
         ReferenceUnavailable(Throwable cause) { super(cause); }
     }
 
-    /**
-     * Formats detached optimization/transition provenance for display; it performs no benchmark or state mutation.
-     *
-     * <p>Consumer example (explicit initialization and ownership):</p>
-     * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
-     * @param configuration immutable transition target identities, status, comparison tolerances and bounded compatibility diagnostics
-     * @return immutable human-readable status/provenance lines without executing a probe
-     */
-    public static List<String> describe(Map<String, String> configuration) {
-        if (!configuration.containsKey("execution.transition.status")) return List.of();
-        var lines = new ArrayList<String>(); lines.add("Backend transition:");
-        lines.add("Verification: " + configuration.get("execution.transition.status"));
-        if (configuration.containsKey("execution.transition.checked-at")) lines.add("Checked at: " + configuration.get("execution.transition.checked-at"));
-        if (configuration.containsKey("execution.transition.completed-batches")) lines.add("After training batches: " + configuration.get("execution.transition.completed-batches"));
-        for (String target : List.of("previous", "selected")) {
-            String prefix = "execution.transition." + target + ".";
-            lines.add((target.equals("previous") ? "Previous target: " : "New target: ")
-                    + configuration.get(prefix + "provider") + " / " + configuration.get(prefix + "device") + " / device " + configuration.get(prefix + "ordinal"));
-            var options = new TreeMap<String, String>();
-            configuration.forEach((key, value) -> { if (key.startsWith(prefix + "option.")) options.put(key.substring((prefix + "option.").length()), value); });
-            lines.add((target.equals("previous") ? "Previous parameters: " : "New parameters: ") + (options.isEmpty() ? "Compiler defaults" : options));
-        }
-        if (configuration.containsKey("execution.transition.max-absolute-error")) lines.add("Maximum absolute error: " + configuration.get("execution.transition.max-absolute-error"));
-        if (configuration.containsKey("execution.transition.reference")) lines.add("Reference unavailable: " + configuration.get("execution.transition.reference"));
-        lines.add("Probe: Private optimizer updates; original checkpoint and data cursors unchanged");
-        lines.add("Tolerances: " + configuration.get("execution.transition.tolerances"));
-        return List.copyOf(lines);
+    /** Reads transition provenance from a saved run without executing another probe. */
+    public static Optional<Result> savedResult(Map<String, String> configuration) {
+        if (!configuration.containsKey(STATUS)) return Optional.empty();
+        var values = new TreeMap<String, String>();
+        configuration.forEach((key, value) -> {
+            if (key.startsWith("execution.transition.")) values.put(key, value);
+        });
+        return Optional.of(new Result(values));
     }
 
     /**
@@ -114,8 +131,8 @@ public final class RuntimeTransition {
             check(cancelled);
             var cause = unavailable.getCause();
             String reason = cause.getClass().getSimpleName() + ": " + Objects.toString(cause.getMessage(), "No details");
-            values.put("execution.transition.status", "Target verified; reference unavailable");
-            values.put("execution.transition.reference", reason.substring(0, Math.min(512, reason.length())));
+            values.put(STATUS, Status.REFERENCE_UNAVAILABLE.name());
+            values.put(FAILURE, reason.substring(0, Math.min(512, reason.length())));
             progress.accept("Target verified; previous backend could not be checked");
             return new Result(values);
         }
@@ -131,8 +148,8 @@ public final class RuntimeTransition {
             check(cancelled);
             maximum = Math.max(maximum, compare(entry.name(), entry.descriptor(), reference.state().data(entry.name()), target.state().data(entry.name())));
         }
-        values.put("execution.transition.status", "Verified against previous backend");
-        values.put("execution.transition.max-absolute-error", Double.toString(maximum));
+        values.put(STATUS, Status.VERIFIED.name());
+        values.put(ERROR, Double.toString(maximum));
         progress.accept("Backend transition verified; checkpoint and data cursors unchanged");
         return new Result(values);
     }

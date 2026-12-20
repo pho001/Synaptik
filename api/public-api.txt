@@ -2077,6 +2077,8 @@ APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Autotun
 APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome#MEASURED:io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome#SKIPPED:io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome#UNAVAILABLE:io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome final public static ordinal=2
+APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeTransition.Status#REFERENCE_UNAVAILABLE:io.github.pho001.synaptik.execution.RuntimeTransition.Status final public static ordinal=1
+APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeTransition.Status#VERIFIED:io.github.pho001.synaptik.execution.RuntimeTransition.Status final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.execution.run.MetricDirection#MAX:io.github.pho001.synaptik.execution.run.MetricDirection final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.execution.run.MetricDirection#MIN:io.github.pho001.synaptik.execution.run.MetricDirection final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.execution.run.RunPhase#CLOSED:io.github.pho001.synaptik.execution.run.RunPhase final public static ordinal=7
@@ -3562,12 +3564,17 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Workl
 APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#training():boolean public
 APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#validationBatches():java.util.List<io.github.pho001.synaptik.execution.run.TrainingBatch> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition#describe(java.util.Map<java.lang.String,java.lang.String>):java.util.List<java.lang.String> public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition#savedResult(java.util.Map<java.lang.String,java.lang.String>):java.util.Optional<io.github.pho001.synaptik.execution.RuntimeTransition.Result> public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition#verify(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.execution.RuntimeOptimization.Workload,java.util.function.BooleanSupplier,java.util.function.Consumer<java.lang.String>):io.github.pho001.synaptik.execution.RuntimeTransition.Result public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#configuration():java.util.Map<java.lang.String,java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#maximumAbsoluteError():java.util.OptionalDouble public
+APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#referenceFailure():java.util.Optional<java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#status():io.github.pho001.synaptik.execution.RuntimeTransition.Status public
 APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Status#valueOf(java.lang.String):io.github.pho001.synaptik.execution.RuntimeTransition.Status public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Status#values():io.github.pho001.synaptik.execution.RuntimeTransition.Status[] public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.SequenceValue#elements():java.util.List<io.github.pho001.synaptik.execution.Value> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.SequenceValue#of(io.github.pho001.synaptik.artifact.ValueType,java.util.List<? extends io.github.pho001.synaptik.execution.Value>):io.github.pho001.synaptik.execution.SequenceValue public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.SequenceValue#type():io.github.pho001.synaptik.artifact.ValueType.Sequence public
@@ -8556,6 +8563,7 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeOptimization.Setting
 APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeOptimization.Workload final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeTransition final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeTransition.Result final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeTransition.Status final public static enum extends java.lang.Enum<io.github.pho001.synaptik.execution.RuntimeTransition.Status>
 APPLICATION TYPE io.github.pho001.synaptik.execution.SequenceValue final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.Value
 APPLICATION TYPE io.github.pho001.synaptik.execution.SparseTensorValue final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.Value
 APPLICATION TYPE io.github.pho001.synaptik.execution.StateSlice final public record extends java.lang.Record

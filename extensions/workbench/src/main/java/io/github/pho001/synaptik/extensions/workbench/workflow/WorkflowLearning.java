@@ -284,6 +284,7 @@ final class WorkflowLearning {
             var checkpoint = planned.withConfiguration(configuration);
             try (var selected = compiler.open(TraceContext.disabled())) {
                 var execution = selected == null ? context.execution() : Execution.on(selected);
+                var reports = compiler.reports(execution.runtime());
                 try (var runner = TrainingRunner.resume(execution, checkpoint, train, valid)) {
                     context.progress().accept("Resuming training through epoch " + target + "…");
                     context.observer().trainingStarted(block, liveLoss(runner, valid != null, saved.configuration(), before, target));
@@ -295,7 +296,7 @@ final class WorkflowLearning {
                     if (!stopped && completedEpochs(continued) <= before)
                         throw new IllegalArgumentException("The saved stopping policy ended the run before another epoch.");
                     return trainingResult(continued, saved, elapsed,
-                            compiler.runtimeLabel(execution.runtime()), compiler.reports(execution.runtime()), stopped, null);
+                            compiler.runtimeLabel(execution.runtime()), reports, stopped, null);
                 }
             }
         }

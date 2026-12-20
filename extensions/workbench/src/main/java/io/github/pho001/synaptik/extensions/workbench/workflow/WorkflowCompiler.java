@@ -63,9 +63,11 @@ final class WorkflowCompiler {
                 String selection = profile == null ? "Restored target without measurements" : reused ? "Reused saved profile"
                         : benchmarks == null ? "Explicit target" : "Lowest measured batch median";
                 rows.add(List.of("Selection", selection));
-                var transition = provenance.get("execution.transition.status");
-                if (transition != null) rows.add(List.of("Transition", transition));
             }
+            RuntimeTransition.savedResult(provenance).ifPresent(transition -> rows.add(List.of("Transition", switch (transition.status()) {
+                case VERIFIED -> "Verified against previous backend";
+                case REFERENCE_UNAVAILABLE -> "Target verified; reference unavailable";
+            })));
             var effective = new Figure.ValuesTable("Compiler settings · effective", List.of("Parameter", "Value"), rows);
             return benchmarks == null ? List.of(effective) : List.of(effective, benchmarks);
         }

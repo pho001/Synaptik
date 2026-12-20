@@ -49,6 +49,33 @@ final class TuiOptimization {
         return result;
     }
 
+    static List<String> describeTransition(Map<String, String> configuration) {
+        var saved = RuntimeTransition.savedResult(configuration);
+        if (saved.isEmpty()) return List.of();
+        var result = saved.orElseThrow();
+        var lines = new ArrayList<String>();
+        lines.add("Backend transition:");
+        lines.add("Verification: " + switch (result.status()) {
+            case VERIFIED -> "Verified against previous backend";
+            case REFERENCE_UNAVAILABLE -> "Target verified; reference unavailable";
+        });
+        if (configuration.containsKey("execution.transition.checked-at")) lines.add("Checked at: " + configuration.get("execution.transition.checked-at"));
+        if (configuration.containsKey("execution.transition.completed-batches")) lines.add("After training batches: " + configuration.get("execution.transition.completed-batches"));
+        for (String target : List.of("previous", "selected")) {
+            String prefix = "execution.transition." + target + ".";
+            lines.add((target.equals("previous") ? "Previous target: " : "New target: ")
+                    + configuration.get(prefix + "provider") + " / " + configuration.get(prefix + "device") + " / device " + configuration.get(prefix + "ordinal"));
+            var options = new TreeMap<String, String>();
+            configuration.forEach((key, value) -> { if (key.startsWith(prefix + "option.")) options.put(key.substring((prefix + "option.").length()), value); });
+            lines.add((target.equals("previous") ? "Previous parameters: " : "New parameters: ") + (options.isEmpty() ? "Compiler defaults" : options));
+        }
+        result.maximumAbsoluteError().ifPresent(error -> lines.add("Maximum absolute error: " + error));
+        result.referenceFailure().ifPresent(reason -> lines.add("Reference unavailable: " + reason));
+        lines.add("Probe: Private optimizer updates; original checkpoint and data cursors unchanged");
+        lines.add("Tolerances: " + configuration.get("execution.transition.tolerances"));
+        return List.copyOf(lines);
+    }
+
     static List<String> describe(RuntimeOptimization.Profile profile, String status, boolean previous) {
         var lines = new ArrayList<String>();
         lines.add("Optimization status: " + status);

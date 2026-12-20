@@ -832,6 +832,21 @@ class WorkflowDataLearningTest {
         }
     }
 
+    @Test void invalidTransitionIsRejectedBeforeTrainingStarts() throws Exception {
+        var data = datasetNode(HostValue.floats(Shape.of(1), 2), HostValue.floats(Shape.of(1), 5));
+        var saved = trainDirect(zeroModel(linearModel(1)), data, null, Map.of("optimizer", "SGD"));
+        var configuration = new LinkedHashMap<>(saved.configuration());
+        configuration.put("execution.transition.status", "VERIFIED");
+        var model = new WorkflowValue.Model(saved.model(), saved.withConfiguration(configuration), null);
+        var settings = Map.of("epoch", "2", WorkflowLearning.RUN_MODE, WorkflowLearning.RESUME_RUN);
+        var error = assertThrows(IllegalArgumentException.class, () -> trainDirect(model, data, null, settings, new WorkflowRun.Observer() {
+            @Override public void trainingStarted(Workflow.Block block, WorkflowLearning.LiveLoss loss) {
+                fail("Training started with an incomplete transition record");
+            }
+        }));
+        assertTrue(error.getMessage().contains("Inconsistent transition result"), error::getMessage);
+    }
+
     @Test void resumeReportsTheChangedDtypeOnTheCorrespondingDatasetPort() throws Exception {
         var label = HostValue.floats(Shape.of(1), 5);
         var data = datasetNode(HostValue.floats(Shape.of(1), 2), label);
@@ -1148,6 +1163,11 @@ class WorkflowDataLearningTest {
 
     private static RunCheckpoint trainDirect(WorkflowValue model, WorkflowRun.Node train, WorkflowRun.Node valid,
                                              Map<String, String> settings) throws Exception {
+        return trainDirect(model, train, valid, settings, WorkflowRun.Observer.NONE);
+    }
+
+    private static RunCheckpoint trainDirect(WorkflowValue model, WorkflowRun.Node train, WorkflowRun.Node valid,
+                                             Map<String, String> settings, WorkflowRun.Observer observer) throws Exception {
         var workflow = new Workflow();
         var parameters = new LinkedHashMap<>(settings);
         parameters.put("epochs", "1");
@@ -1155,7 +1175,7 @@ class WorkflowDataLearningTest {
         var configuration = RuntimeConfiguration.cpu("xla");
         try (var runtime = Runtimes.open(configuration)) {
             var context = new WorkflowRun.Context(configuration, () -> Execution.on(runtime), Path.of("."), workflow.snapshot(),
-                    Map.of(), Set.of(), Map.of(), message -> {}, Map.of(), WorkflowRun.Observer.NONE);
+                    Map.of(), Set.of(), Map.of(), message -> {}, Map.of(), observer);
             var source = new WorkflowRun.Node(model, null, List.of(), null);
             var result = WorkflowLearning.train(block, context, new WorkflowRun.Inputs(source, train, valid));
             return new WorkflowRun.TrainResult(result, "epochs").checkpoint();

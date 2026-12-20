@@ -384,7 +384,7 @@ final class Workflow implements RunSession {
         checkStopped(); selectedRuntime = result.selected(); optimizationProfile = result.configuration(); usingSavedProfile = result.cached();
         optimizationStatus = result.cached() ? "Using saved profile" : "Complete";
         var lines = new ArrayList<>(base); lines.addAll(TuiOptimization.describe(result.profile(), optimizationStatus, false));
-        lines.addAll(io.github.pho001.synaptik.execution.RuntimeTransition.describe(optimizationProfile));
+        lines.addAll(TuiOptimization.describeTransition(optimizationProfile));
         TuiOptimization.appendCandidates(lines, result.profile(), false);
         details = List.copyOf(lines);
         optimizing = false;

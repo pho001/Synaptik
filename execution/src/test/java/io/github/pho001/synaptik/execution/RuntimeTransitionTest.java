@@ -53,7 +53,10 @@ class RuntimeTransitionTest {
                     saved = Artifacts.load(file);
                     var workload = new RuntimeOptimization.Workload(saved, List.of(new TrainingBatch(inputs, 1)), true, 4, "fixed");
                     var checked = RuntimeTransition.verify(previous, selected, workload, () -> false, message -> {});
-                    assertEquals("Verified against previous backend", checked.configuration().get("execution.transition.status"));
+                    assertEquals(RuntimeTransition.Status.VERIFIED, checked.status());
+                    assertTrue(checked.maximumAbsoluteError().orElseThrow() >= 0);
+                    assertTrue(checked.referenceFailure().isEmpty());
+                    assertEquals(checked, RuntimeTransition.savedResult(checked.configuration()).orElseThrow());
                     assertEquals(provider, checked.configuration().get("execution.transition.previous.provider"));
                     assertArrayEquals(before, Files.readAllBytes(file));
                     try (var runtime = Runtimes.open(selected); var resumed = Execution.on(runtime).load(saved).compileTraining()) {
@@ -80,7 +83,13 @@ class RuntimeTransitionTest {
         assertThrows(CancellationException.class, () -> RuntimeTransition.verify(absent, absent, workload, () -> true, message -> {}));
         assertThrows(IllegalArgumentException.class, () -> RuntimeTransition.verify(target, absent, workload, () -> false, message -> {}));
         var checked = RuntimeTransition.verify(absent, target, workload, () -> false, message -> {});
-        assertEquals("Target verified; reference unavailable", checked.configuration().get("execution.transition.status"));
+        assertEquals(RuntimeTransition.Status.REFERENCE_UNAVAILABLE, checked.status());
+        assertTrue(checked.maximumAbsoluteError().isEmpty());
+        assertFalse(checked.referenceFailure().orElseThrow().isBlank());
+        assertEquals(checked, RuntimeTransition.savedResult(checked.configuration()).orElseThrow());
+        var inconsistent = new java.util.HashMap<>(checked.configuration());
+        inconsistent.put("execution.transition.max-absolute-error", "0");
+        assertThrows(IllegalArgumentException.class, () -> RuntimeTransition.savedResult(inconsistent));
         var invalid = new RuntimeOptimization.Workload(artifact,
                 List.of(new TrainingBatch(List.of(value(DataType.FLOAT32, Double.NaN), value(DataType.FLOAT32, 0)), 1)), true, 1, "invalid");
         assertTrue(assertThrows(IllegalArgumentException.class, () -> RuntimeTransition.verify(target, target, invalid, () -> false, message -> {}))

@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.*;
 import io.github.pho001.synaptik.execution.RuntimeOptimization;
+import io.github.pho001.synaptik.execution.RuntimeTransition;
 import io.github.pho001.synaptik.execution.run.*;
 import io.github.pho001.synaptik.runtime.*;
 import java.nio.file.*;
@@ -205,7 +206,18 @@ class RuntimeOptimizationTest {
         Path switched = directory.resolve("iree.synmodel");
         complete(CliOptions.parse("resume", "--run", first.toString(), "--epochs", "2", "--runtime", "iree", "--backend", "cpu", "--checkpoint", switched.toString()));
         var next = RunFiles.load(switched);
-        assertEquals("Verified against previous backend", next.configuration().get("execution.transition.status"));
+        assertEquals(RuntimeTransition.Status.VERIFIED, RuntimeTransition.savedResult(next.configuration()).orElseThrow().status());
+        var lines = TuiOptimization.describeTransition(next.configuration());
+        assertTrue(lines.contains("Verification: Verified against previous backend"));
+        assertTrue(lines.stream().anyMatch(line -> line.startsWith("Maximum absolute error: ")));
+        var unavailable = new HashMap<>(next.configuration());
+        unavailable.put("execution.transition.status", RuntimeTransition.Status.REFERENCE_UNAVAILABLE.name());
+        unavailable.remove("execution.transition.max-absolute-error");
+        unavailable.put("execution.transition.reference", "offline");
+        var skipped = TuiOptimization.describeTransition(unavailable);
+        assertTrue(skipped.contains("Verification: Target verified; reference unavailable"));
+        assertTrue(skipped.contains("Reference unavailable: offline"));
+        assertFalse(skipped.stream().anyMatch(line -> line.startsWith("Maximum absolute error: ")));
         assertEquals("xla", next.configuration().get("execution.transition.previous.provider"));
         assertEquals("iree", next.configuration().get("execution.transition.selected.provider"));
         assertEquals(4, next.progress().completedBatches());
