@@ -4,6 +4,8 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto.AttributeType;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
@@ -17,6 +19,9 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
@@ -36,27 +41,33 @@ import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 class OnnxTest {
     @TempDir Path directory;
 
-    @Test void preservesOrderedPublicNamesAndSavedWeightsAcrossBothFormats() throws Exception {
+    @ParameterizedTest(name = "{displayName} [{0}]")
+    @ValueSource(strings = {"xla", "iree"})
+    void preservesNamedGemmAndReluAcrossBothFormats(String provider) throws Exception {
         var original = Onnx.read(fixture());
-        var model = directory.resolve("saved.synmodel");
-        Artifacts.save(model, original);
-        var loaded = Artifacts.load(model);
+        var loaded = saveAndLoad(original, "first.synmodel");
+        var reopened = saveAndLoad(loaded, "second.synmodel");
         var inputNames = List.of("features/čísla", "state_1");
         var outputNames = List.of("activated", "scores", "state_1");
-        assertEquals(inputNames, loaded.program().inputNames());
-        assertEquals(outputNames, loaded.program().outputNames());
-        var weight = loaded.state().data("onnx/initializer_0");
-        assertEquals(-3f, weight.getAtIndex(ValueLayout.JAVA_FLOAT_UNALIGNED, 5));
-        var bias = loaded.state().data("onnx/initializer_1");
-        assertEquals(3f, bias.getAtIndex(ValueLayout.JAVA_FLOAT_UNALIGNED, 1));
+        for (var model : List.of(original, loaded, reopened)) {
+            assertEquals(inputNames, model.program().inputNames());
+            assertEquals(outputNames, model.program().outputNames());
+            assertEquals(List.of("linear", "activation"), model.program().annotations().orElseThrow()
+                    .nodes().values().stream().map(node -> node.name()).toList());
+            assertEquals(2, model.state().schema().entries().size());
+            assertBuffer(model, "onnx/initializer_0", HostValue.floats(Shape.of(2, 3), 1, 2, 3, -1, -2, -3));
+            assertBuffer(model, "onnx/initializer_1", HostValue.floats(Shape.of(2), -2, 3));
+        }
 
         var exported = directory.resolve("exported.onnx");
-        Onnx.write(exported, loaded);
+        Onnx.write(exported, reopened);
         var encoded = ModelProto.parseFrom(Files.readAllBytes(exported));
         assertEquals(8, encoded.getIrVersion());
         assertEquals(17, encoded.getOpsetImport(0).getVersion());
@@ -67,6 +78,88 @@ class OnnxTest {
         var roundTrip = Onnx.read(exported);
         assertEquals(inputNames, roundTrip.program().inputNames());
         assertEquals(outputNames, roundTrip.program().outputNames());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            for (var model : List.of(original, loaded, reopened, roundTrip)) {
+                try (var session = Execution.on(runtime).load(model).compileInference()) {
+                    assertGemmOutputs(session.run(List.of(HostValue.floats(Shape.of(1, 3), 1, 0, 0),
+                            HostValue.floats(Shape.scalar(), 7))), new float[]{1, 0}, new float[]{1, -0.5f}, 7);
+                    assertGemmOutputs(session.run(List.of(HostValue.floats(Shape.of(1, 3), 0, 1, -1),
+                            HostValue.floats(Shape.scalar(), -4))), new float[]{0, 3.5f}, new float[]{-3, 3.5f}, -4);
+                }
+            }
+        }
+    }
+
+    private static void assertGemmOutputs(List<HostValue> outputs, float[] activated, float[] scores, float side) {
+        assertEquals(3, outputs.size());
+        assertEquals(Shape.of(1, 2), outputs.get(0).descriptor().shape());
+        assertEquals(Shape.of(1, 2), outputs.get(1).descriptor().shape());
+        assertEquals(Shape.scalar(), outputs.get(2).descriptor().shape());
+        assertArrayEquals(activated, outputs.get(0).toFloatArray());
+        assertArrayEquals(scores, outputs.get(1).toFloatArray());
+        assertArrayEquals(new float[]{side}, outputs.get(2).toFloatArray());
+    }
+
+    @ParameterizedTest(name = "{displayName} [{0}]")
+    @ValueSource(strings = {"xla", "iree"})
+    void preservesOverridableGemmBiasAfterTwoNativeSaves(String provider) throws Exception {
+        var path = fixture();
+        var source = ModelProto.parseFrom(Files.readAllBytes(path)).toBuilder();
+        source.getGraphBuilder().addInput(1, floatPort("bias", 2));
+        Files.write(path, source.build().toByteArray());
+        var loaded = saveAndLoad(Onnx.read(path), "first.synmodel");
+        var reopened = saveAndLoad(loaded, "second.synmodel");
+        assertEquals(List.of("features/čísla", "state_1"), reopened.program().inputNames());
+        var defaults = reopened.program().inputDefaults();
+        assertEquals(1, defaults.size());
+        assertEquals("bias", defaults.getFirst().name());
+        assertEquals(1, defaults.getFirst().position());
+        var inputs = List.of(HostValue.floats(Shape.of(1, 3), 1, 0, 0), HostValue.floats(Shape.scalar(), 7));
+        var override = Map.of("bias", HostValue.floats(Shape.of(2), 2, -2));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider));
+             var session = Execution.on(runtime).load(reopened).compileInference()) {
+            assertArrayEquals(new float[]{1, -0.5f}, session.run(inputs).get(1).toFloatArray());
+            assertArrayEquals(new float[]{3, -3}, session.run(inputs, override).get(1).toFloatArray());
+            assertArrayEquals(new float[]{1, -0.5f}, session.run(inputs).get(1).toFloatArray());
+        }
+    }
+
+    @ParameterizedTest(name = "{displayName} [{0}]")
+    @ValueSource(strings = {"xla", "iree"})
+    void identityAndDefaultDropoutBothPassThroughTheirInput(String provider) throws Exception {
+        var input = HostValue.floats(Shape.of(4), -2, 0, 0.5f, 3);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(provider))) {
+            for (var op : List.of("Identity", "Dropout")) {
+                var graph = GraphProto.newBuilder().setName("passthrough")
+                        .addInput(floatPort("x", 4)).addOutput(floatPort("y", 4))
+                        .addNode(NodeProto.newBuilder().setName("layer").setOpType(op).addInput("x").addOutput("y"));
+                var path = directory.resolve(op + ".onnx");
+                Files.write(path, ModelProto.newBuilder().setIrVersion(8).setGraph(graph)
+                        .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(17)).build().toByteArray());
+                var original = Onnx.read(path);
+                var loaded = saveAndLoad(original, op + ".synmodel");
+                for (var model : List.of(original, loaded)) {
+                    try (var session = Execution.on(runtime).load(model).compileInference()) {
+                        var output = session.run(List.of(input)).getFirst();
+                        assertEquals(input.descriptor(), output.descriptor(), op);
+                        assertArrayEquals(input.toByteArray(), output.toByteArray(), op);
+                    }
+                }
+            }
+        }
+    }
+
+    private ModelArtifact saveAndLoad(ModelArtifact model, String name) throws IOException {
+        var path = directory.resolve(name);
+        Artifacts.save(path, model);
+        return Artifacts.load(path);
+    }
+
+    private static void assertBuffer(ModelArtifact model, String name, HostValue expected) {
+        var entry = model.state().schema().entry(name);
+        assertEquals(StateRole.BUFFER, entry.role());
+        assertEquals(expected.descriptor(), entry.descriptor());
+        assertEquals(-1L, expected.data().mismatch(model.state().data(name)), name);
     }
 
     @Test void reportsUnsupportedOperatorAndRejectsContradictoryExternalWeights() throws Exception {
