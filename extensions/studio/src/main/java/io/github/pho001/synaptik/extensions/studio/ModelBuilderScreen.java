@@ -565,8 +565,11 @@ final class ModelBuilderScreen {
                             properties.add(new InspectorContent.Action("momentum", "Momentum · " + node.attributes().get("momentum")));
                     }
                     String probability = node.attributes().get("probability");
-                    if (probability != null && block.kind().equals("Dropout"))
-                        properties.add(new InspectorContent.Action("probability", "Probability · " + probability));
+                    if (probability != null) {
+                        if (version.revision().canChangeDropoutProbability(node.useId().orElseThrow()))
+                            properties.add(new InspectorContent.Action("probability", "Probability · " + probability));
+                        else properties.add(new InspectorContent.Field("Probability (read-only)", probability));
+                    }
                     switch (shapeOperation(node)) {
                         case IndexOperation.Permute permute ->
                                 properties.add(new InspectorContent.Action("transform-axes", "Axes · " + permute.axes()));

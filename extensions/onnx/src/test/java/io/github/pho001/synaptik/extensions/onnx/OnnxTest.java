@@ -145,7 +145,18 @@ class OnnxTest {
                         .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(17)).build().toByteArray());
                 var original = Onnx.read(path);
                 var loaded = saveAndLoad(original, op + ".synmodel");
-                for (var model : List.of(original, loaded)) {
+                var again = saveAndLoad(loaded, op + "-again.synmodel");
+                for (var model : List.of(original, loaded, again)) {
+                    var revision = ModelRevision.open(model);
+                    var layer = revision.definition().children().getFirst();
+                    var dropout = op.equals("Dropout");
+                    assertEquals(dropout ? "Dropout" : "identity", layer.layer().kind());
+                    assertEquals(dropout ? "0.5" : null, layer.attributes().get("probability"));
+                    assertTrue(model.state().schema().entries().isEmpty());
+                    assertTrue(model.program().source().orElseThrow().modeInputIndex().isEmpty());
+                    var id = layer.useId().orElseThrow();
+                    assertFalse(revision.canChangeDropoutProbability(id));
+                    assertThrows(IllegalArgumentException.class, () -> revision.withDropoutProbability(id, .25));
                     try (var session = Execution.on(runtime).load(model).compileInference()) {
                         var output = session.run(List.of(input)).getFirst();
                         assertEquals(input.descriptor(), output.descriptor(), op);

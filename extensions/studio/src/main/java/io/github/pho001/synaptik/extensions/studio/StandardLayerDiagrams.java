@@ -247,6 +247,8 @@ final class StandardLayerDiagrams {
                 var weight = parameter("kernel", null);
                 value = op(source.layer().kind(), "convolution", "convolve(x, kernel); " + option("configuration", "stored window options"), output, x, weight);
                 if (flag("bias")) value = op("Add", "channel bias", "y = convolution + broadcast(bias)", output, value, parameter("bias", null));
+            } else if (kind.equals("DROPOUT") && option("mode", "").equals("inference")) {
+                value = op("Identity", "disabled dropout", "y = x in both inference and training", output, x);
             } else if (kind.equals("DROPOUT")) {
                 var rng = node("State", "RNG", "explicit random state (training only)", null, null);
                 var keep = op("RandomBernoulli", "keep mask", "training: keep ~ Bernoulli(1-p)", input, rng);

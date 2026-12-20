@@ -1166,7 +1166,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         // Canvas uses come from revision.definition(), which derives Dropout probability from the graph.
         var probability = use.attributes().get("probability");
         if (probability != null) {
-            if (use.anchor().isPresent() && kind.equals("Dropout"))
+            if (draft.revision().canChangeDropoutProbability(id))
                 decimalParameter(use, "Probability", "probability", value -> draft.revision().withDropoutProbability(id, value));
             else field("Probability", probability, 8).setEditable(false);
         }

@@ -132,6 +132,51 @@ class ModelRevisionTest {
         assertSame(original, draft.build(true).artifact());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"direct", "scanInsideMerge", "mergeInsideScan"})
+    void editsOneOfTwoDropoutsSharingAStream(String nesting) throws IOException {
+        var drop = Model.builder().inputExact(INPUT).named("drop").dropout(.25).build();
+        var frames = List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(3, 2, 4)));
+        var child = nesting.equals("scanInsideMerge") ? ControlFlow.scan("frames", drop, 0, frames, 0, false) : drop;
+        var merged = Merging.stack("pair", 0, List.of(
+                new Merging.Branch("first", child), new Merging.Branch("second", child)));
+        var model = nesting.equals("mergeInsideScan") ? ControlFlow.scan("frames", merged, 0, frames, 0, false) : merged;
+        var slot = model.schema().entries().getFirst().name();
+        var snapshot = model.initialState(Map.of(slot, rngBytes(42, 17)));
+        var revision = ModelRevision.open(ModelPreparation.inference(model, snapshot));
+        var uses = dropouts(revision.definition()).toList();
+        assertEquals(2, uses.size());
+        for (var use : uses) assertTrue(revision.canChangeDropoutProbability(id(use)));
+        var path = directory.resolve("shared-dropout.synmodel");
+        Artifacts.save(path, revision.withDropoutProbability(id(uses.getFirst()), .6).build(true).artifact());
+        var saved = Artifacts.load(path);
+        assertEquals(1, saved.state().schema().entries().size());
+        assertEquals(-1, saved.state().data(slot).mismatch(snapshot.data(slot)));
+        var result = ModelRevision.open(saved);
+        assertEquals(List.of("0.6", "0.25"), dropouts(result.definition())
+                .map(use -> use.attributes().get("probability")).toList());
+    }
+
+    private static java.util.stream.Stream<ModelStructure> dropouts(ModelStructure use) {
+        return use.layer().kind().equals("Dropout") ? java.util.stream.Stream.of(use)
+                : use.children().stream().flatMap(ModelRevisionTest::dropouts);
+    }
+
+    @Test void rejectsDropoutLinkedToAnotherLayersStream() {
+        var model = Model.builder().inputExact(INPUT).named("first").dropout(.25).named("second").dropout(.5).build();
+        var source = model.source().orElseThrow();
+        var first = source.structure().children().getFirst();
+        var second = source.structure().children().getLast();
+        var swapped = AuthoredModelEdit.editUse(source.structure(), id(first), use ->
+                new ModelStructure(use.layer(), use.children(), use.attributes(), use.useId(), second.stateUses(), use.anchor()));
+        var state = model.initialState();
+        var invalid = Model.fromSource(AuthoredModelEdit.withStructure(source, swapped), state);
+        var revision = ModelRevision.open(ModelPreparation.inference(invalid, state));
+        assertFalse(revision.canChangeDropoutProbability(id(first)));
+        assertThrows(IllegalArgumentException.class, () -> revision.withDropoutProbability(id(first), .75));
+        assertTrue(revision.canChangeDropoutProbability(id(second)));
+    }
+
     @Test void opensTwoAuthoredDropoutsAndEditsOnlyOneWithoutResettingTheirState() throws IOException {
         var model = Model.builder().input(INPUT).named("projection").linear(4)
                 .named("first").dropout(.25).named("second").dropout(.125).build();
@@ -179,6 +224,7 @@ class ModelRevisionTest {
         assertEquals("renamed", renamed.layer().name());
         assertEquals(second.useId(), renamed.useId());
 
+        assertTrue(revision.canChangeDropoutProbability(id(first)));
         var edited = revision.withDropoutProbability(id(first), .5).build(true);
         assertEquals(saved.program().inference(), edited.artifact().program().inference());
         assertNotEquals(saved.program().phaseOrigins().orElseThrow().inference(),
@@ -251,6 +297,7 @@ class ModelRevisionTest {
         assertEquals("renamed", ModelRevision.open(presentation).definition().layer().name());
         assertSame(revision.build(true).artifact().state(), presentation.state());
 
+        assertTrue(revision.canChangeDropoutProbability(before.useId().orElseThrow()));
         var edited = revision.withDropoutProbability(before.useId().orElseThrow(), .5).build(true).artifact();
         Artifacts.save(path, edited);
         var reopened = Artifacts.load(path);

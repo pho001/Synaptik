@@ -33,6 +33,7 @@ import io.github.pho001.synaptik.tensor.operation.StructuredOperation;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.training.optimizer.Optimizer;
 import java.lang.foreign.MemorySegment;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -571,6 +572,20 @@ public final class ModelRevision {
     }
 
     /**
+     * Checks the mode, data, and RNG connections of a training Dropout.
+     * @param useId stable UUID of the candidate use
+     * @return whether the probability can be edited without replacing its stream
+     */
+    public boolean canChangeDropoutProbability(UUID useId) {
+        if (authored == null) return false;
+        try {
+            return editableDropout(authored, AuthoredModelEdit.find(authored, useId)) != null;
+        } catch (IllegalArgumentException unsupported) {
+            return false;
+        }
+    }
+
+    /**
      * Changes the training probability without replacing the dropout stream or its saved cursor.
      * @param useId stable UUID of the anchored Dropout
      * @param probability finite drop probability in [0,1)
@@ -578,8 +593,7 @@ public final class ModelRevision {
      */
     public ModelRevision withDropoutProbability(UUID useId, double probability) {
         return editTransform(useId, (draft, use) -> {
-            var graph = AuthoredModelEdit.region(draft.graph(), use.region());
-            var drop = dropout(use.declaration(), new AuthoredPorts(graph));
+            var drop = editableDropout(draft, use);
             if (drop == null) throw new IllegalArgumentException("Expected an authored Dropout use");
             return Double.compare(probability, drop.probability()) == 0 ? draft
                     : AuthoredModelEdit.replace(draft, use, drop.withProbability(probability).operation(), use.node().inputs());
@@ -1305,17 +1319,98 @@ public final class ModelRevision {
         return changed ? new ModelStructure(desired, children, use.attributes(), use.useId(), use.stateUses(), use.anchor()) : use;
     }
 
+    private static Dropout editableDropout(Model.Source source, AuthoredModelEdit.Use use) {
+        var roles = use.declaration().stateUses();
+        if (source.modeInputIndex().isEmpty() || roles.size() != 1 || !roles.getFirst().role().equals("rng")) return null;
+        var state = source.computation();
+        var slot = roles.getFirst().slot();
+        if (state.schema().entry(slot).role() != StateRole.RNG) return null;
+        var binding = state.bindings().get(state.schema().indexOf(slot));
+        if (binding.updateIndex().isEmpty()) return null;
+
+        var graph = source.graph();
+        var mode = graph.inputs().get(source.modeInputIndex().getAsInt());
+        var rng = graph.inputs().get(binding.inputIndex());
+        var update = state.graph().forwardOutputs().get(binding.updateIndex().getAsInt());
+        for (var step : use.region()) {
+            var owner = graph.node(step.enclosingNode());
+            var region = owner.operation().region(step.regionName());
+            int offset = owner.operation() instanceof GraphOperation.If ? 1 : 0;
+            int modePort = owner.inputs().indexOf(mode) - offset;
+            var hop = streamHop(graph, mode, rng, update, owner);
+            graph = region.graph();
+            if (hop == null || modePort < 0 || modePort >= graph.inputs().size()
+                    || hop.input() < offset || hop.input() - offset >= graph.inputs().size()
+                    || hop.output() >= region.results().size()) return null;
+            mode = graph.inputs().get(modePort);
+            rng = graph.inputs().get(hop.input() - offset);
+            update = region.results().get(hop.output());
+        }
+        var drop = dropout(use.declaration(), new AuthoredPorts(graph));
+        return drop != null && streamHop(graph, mode, rng, update, drop.call()) != null ? drop : null;
+    }
+
+    private record StreamHop(int input, int output) {}
+
+    // Follow this slot back through every shared use. A mode guard selects the updated state
+    // in training, so its training path must lead back to the exact state passed through in inference.
+    private static StreamHop streamHop(Graph graph, ValueId mode, ValueId rng, ValueId update, GraphNode target) {
+        var ports = new AuthoredPorts(graph);
+        var previous = new ArrayDeque<ValueId>();
+        StreamHop selected = null;
+        while (!update.equals(rng)) {
+            var call = ports.producer(update);
+            if (call == null) return null;
+            int output = call.outputs().indexOf(update);
+            int input;
+            if (trainingUpdate(call, mode)) {
+                previous.push(call.inputs().getLast());
+                input = 1;
+            } else if (dropoutCall(call) != null) {
+                if (!call.inputs().getFirst().equals(mode) || output != 1) return null;
+                input = 2;
+            } else if (call.operation() instanceof GraphOperation.Scan scan && output < scan.carryCount()
+                    || call.operation() instanceof GraphOperation.While loop && output < loop.carryCount()) {
+                input = output;
+            } else if (call.operation() instanceof GraphOperation.If) {
+                input = call.inputs().indexOf(previous.isEmpty() ? rng : previous.peek());
+                if (input < 1) return null;
+            } else return null;
+            if (call == target) selected = new StreamHop(input, output);
+            update = call.inputs().get(input);
+            while (update.equals(previous.peek())) previous.pop();
+        }
+        return previous.isEmpty() ? selected : null;
+    }
+
+    private static boolean trainingUpdate(GraphNode call, ValueId mode) {
+        if (call == null || call.inputs().size() != 3 || call.outputs().size() != 1
+                || !call.inputs().getFirst().equals(mode) || !(call.operation() instanceof GraphOperation.If branch))
+            return false;
+        var yes = branch.whenTrue();
+        var no = branch.whenFalse();
+        return yes.results().getFirst().equals(yes.graph().inputs().getFirst())
+                && no.results().getFirst().equals(no.graph().inputs().getLast());
+    }
+
     private static Dropout dropout(ModelStructure use, AuthoredPorts producers) {
         if (!use.layer().kind().equals("Dropout") || use.anchor().isEmpty()) return null;
         var anchor = use.anchor().orElseThrow();
         var call = producers.producer(anchor.result());
-        if (call == null || !call.outputs().getFirst().equals(anchor.result())
+        return call != null && call.outputs().getFirst().equals(anchor.result()) ? dropoutCall(call) : null;
+    }
+
+    private static Dropout dropoutCall(GraphNode call) {
+        if (call == null || call.inputs().size() != 3 || call.outputs().size() != 2
                 || !(call.operation() instanceof GraphOperation.If branch)) return null;
         var yes = branch.whenTrue();
-        var output = yes.results().getFirst();
+        var no = branch.whenFalse();
+        if (!no.results().equals(no.graph().inputs())) return null;
         for (var node : yes.graph().nodes()) {
-            if (node.outputs().getFirst().equals(output) && node.operation() instanceof GraphOperation.Primitive primitive
-                    && primitive.operation() instanceof StructuredOperation.Dropout operation)
+            if (node.operation() instanceof GraphOperation.Primitive primitive
+                    && primitive.operation() instanceof StructuredOperation.Dropout operation
+                    && node.inputs().equals(yes.graph().inputs())
+                    && yes.results().equals(List.of(node.outputs().getFirst(), node.outputs().getLast())))
                 return new Dropout(call, branch, node, operation.probability());
         }
         return null;

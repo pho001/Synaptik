@@ -2737,6 +2737,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PortNames#out
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelProgram.PortNames#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#authoredSource():java.util.Optional<io.github.pho001.synaptik.nn.model.Model.Source> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#build(boolean):io.github.pho001.synaptik.artifact.ModelRevision.Built public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canChangeDropoutProbability(java.util.UUID):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canInsertBeforeUse(java.util.UUID,int):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canRemoveUse(java.util.UUID):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#createNative(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.artifact.ModelRevision public static

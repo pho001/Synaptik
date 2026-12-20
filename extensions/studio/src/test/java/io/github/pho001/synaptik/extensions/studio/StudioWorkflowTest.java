@@ -21,6 +21,7 @@ import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.extensions.catalog.LayerPreset;
+import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
@@ -1085,11 +1086,36 @@ class StudioWorkflowTest {
         assertEquals(Shape.of(1, 3, 1), saved.layer().outputs().getFirst().shape());
     }
 
+    @Test void importedInactiveDropoutProbabilityIsReadOnly() throws Exception {
+        var input = directory.resolve("inactive.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/inactive-dropout.onnx")) {
+            Files.copy(stream, input);
+        }
+        var path = directory.resolve("inactive.synmodel");
+        Artifacts.save(path, Onnx.read(input));
+        var gate = ModelRevision.open(Artifacts.load(path)).definition().children().getFirst();
+        var diagram = LayerDiagrams.of(gate);
+        assertTrue(diagram.nodes().stream().anyMatch(node -> node.target() instanceof MermaidDiagram.Computation op
+                && op.name().equals("disabled dropout")));
+        assertFalse(diagram.nodes().stream().anyMatch(node -> node.target() instanceof MermaidDiagram.Computation op
+                && (op.name().contains("RNG") || op.name().contains("mask"))));
+        try (var io = new Session(CliOptions.parse("inspect", "--model", path.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Probability (read-only)");
+            assertFalse(io.output().contains("Probability · 0.5"));
+        }
+    }
+
     @Test void authoredNormalizationAndDropoutOptionsKeepStateThroughSaveAndReopen() throws Exception {
         Path source = directory.resolve("normalize-dropout.synmodel"), revised = directory.resolve("edited-options.synmodel");
         var model = Model.builder().input(DataType.FLOAT32, 2, 2)
                 .named("norm").batchNorm(-1, .25, 8)
                 .named("drop").dropout(.125).build();
+        var drop = model.source().orElseThrow().structure().children().getLast();
+        var diagram = LayerDiagrams.of(drop);
+        assertTrue(diagram.nodes().stream().anyMatch(node -> node.target() instanceof MermaidDiagram.Computation op
+                && op.name().equals("next RNG")));
         var channels = Shape.of(2);
         var initial = model.initialState(Map.of(
                 "norm/scale", HostValue.floats(channels, 2, -1).toByteArray(),

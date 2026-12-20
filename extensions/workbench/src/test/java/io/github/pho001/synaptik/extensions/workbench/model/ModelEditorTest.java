@@ -1330,6 +1330,25 @@ class ModelEditorTest {
         });
     }
 
+    @Test void importedInactiveDropoutProbabilityIsReadOnly(@TempDir Path temp) throws Exception {
+        var input = temp.resolve("inactive.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/inactive-dropout.onnx")) {
+            Files.copy(stream, input);
+        }
+        var loaded = ModelFixtures.load(input);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, loaded, () -> {});
+            try {
+                boolean dirty = editor.needsSave();
+                button(canvas(editor), "gate").doClick(0);
+                var field = control(editor.parameters, JTextField.class, "Probability");
+                assertEquals("0.5", field.getText());
+                assertFalse(field.isEditable());
+                assertEquals(dirty, editor.needsSave());
+            } finally { editor.close(); }
+        });
+    }
+
     @Test void authoredDropoutProbabilitySurvivesReopeningWithinAScan(@TempDir Path temp) throws Exception {
         var slice = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
         var step = Model.builder().inputExact(slice).named("drop").dropout(.25).build();

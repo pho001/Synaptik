@@ -60,7 +60,7 @@ final class OnnxAuthoring {
                 (node.getDomain().isEmpty() || node.getDomain().equals("ai.onnx"))
                         && switch (node.getOpType()) {
                             case "Gemm", "Relu", "Sigmoid", "Tanh", "Gelu", "Elu", "LeakyRelu", "Softplus",
-                                    "Softmax", "LogSoftmax", "Cast", "Identity" -> true;
+                                    "Softmax", "LogSoftmax", "Cast", "Identity", "Dropout" -> true;
                             default -> false;
                         });
     }
@@ -71,7 +71,15 @@ final class OnnxAuthoring {
         if (program.inputNames().isEmpty()) return imported;
         var author = new OnnxAuthoring(program.inference());
         for (var node : instructions) {
-            var inputs = node.getInputList().stream().filter(name -> !name.isEmpty())
+            var plan = plans.get(node);
+            List<String> operands = node.getInputList();
+            if (node.getOpType().equals("Dropout")) {
+                if (plan == null || !(plan.operation() instanceof OnnxImport.InferenceDropoutPlan drop)
+                        || drop.probability() == null || drop.mask() && captured.containsKey(tensors.get(node.getOutput(1))))
+                    return imported;
+                operands = operands.subList(0, 1);
+            }
+            var inputs = operands.stream().filter(name -> !name.isEmpty())
                     .map(name -> captured.get(tensors.get(name))).toList();
             var output = captured.get(tensors.get(node.getOutput(0)));
             if (output == null || inputs.stream().anyMatch(Objects::isNull)
@@ -82,8 +90,8 @@ final class OnnxAuthoring {
             if (node.getOpType().equals("Gemm")) {
                 if (author.descriptor(output).dataType() != DataType.FLOAT32) return imported;
                 if (!inputs.subList(1, inputs.size()).stream().allMatch(author.state::containsKey)) return imported;
-                author.gemm(name, inputs, output, (OnnxImport.GemmPlan) plans.get(node).operation());
-            } else if (!author.unary(name, node, inputs.getFirst(), output, plans.get(node))) return imported;
+                author.gemm(name, inputs, output, (OnnxImport.GemmPlan) plan.operation());
+            } else if (!author.unary(name, node, inputs.getFirst(), output, plan)) return imported;
         }
         if (author.slots.size() != author.state.size()) return imported;
         var source = author.source(program.inference(), program.inputNames(), program.outputNames());
@@ -105,6 +113,11 @@ final class OnnxAuthoring {
         String op = node.getOpType();
         if (op.equals("Identity")) {
             kind = "identity";
+        } else if (op.equals("Dropout")) {
+            kind = "Dropout";
+            var drop = (OnnxImport.InferenceDropoutPlan) plan.operation();
+            attributes.put("probability", Double.toString(drop.probability()));
+            attributes.put("mode", "inference");
         } else if (op.equals("Cast")) {
             kind = "cast";
             attributes.put("targetType", descriptor(output).dataType().name());

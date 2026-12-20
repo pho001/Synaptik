@@ -335,6 +335,43 @@ class OnnxDropoutTest {
         }
     }
 
+    @Test void fixedControlsDistinguishInactiveDropoutFromAnActiveProgram() throws Exception {
+        for (boolean active : List.of(false, true)) {
+            for (float ratio : List.of(0f, .25f)) {
+                var graph = GraphProto.newBuilder().setName("fixed")
+                        .addInput(port("x", OnnxTensor.FLOAT32, SIZE))
+                        .addInitializer(OnnxQuantizedTest.ints("mode", OnnxTensor.BOOL, Shape.scalar(), active ? 1 : 0))
+                        .addInitializer(OnnxQuantizedTest.tensor("p", OnnxTensor.FLOAT32, Shape.scalar()).addFloatData(ratio))
+                        .addNode(seededDropout(List.of("x", "p", "mode"), "y"))
+                        .addOutput(port("y", OnnxTensor.FLOAT32, SIZE));
+                var original = importGraph(18, graph);
+                var path = directory.resolve("fixed.synmodel");
+                Artifacts.save(path, original);
+                var saved = Artifacts.load(path);
+                boolean draws = active && ratio != 0;
+                assertEquals(draws, saved.state().schema().entries().stream().anyMatch(e -> e.role() == StateRole.RNG));
+                if (!draws) {
+                    var use = saved.program().source().orElseThrow().structure().children().getFirst();
+                    assertEquals("Dropout", use.layer().kind());
+                    assertEquals((double) ratio, Double.parseDouble(use.attributes().get("probability")));
+                } else assertTrue(saved.program().source().isEmpty());
+                try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+                     var first = Execution.on(runtime).load(original).compileInference();
+                     var next = Execution.on(runtime).load(saved).compileInference()) {
+                    for (int step = 0; step < 2; step++) {
+                        var expected = first.run(List.of(data()));
+                        var actual = next.run(List.of(data()));
+                        assertValues(expected, actual, "step " + step);
+                        if (draws) {
+                            assertArrayEquals(rng(first.snapshot()), rng(next.snapshot()));
+                            assertAdvance(rng(original.state()), rng(next.snapshot()), SIZE * (step + 1), "step " + step);
+                        } else assertArrayEquals(data().toByteArray(), actual.getFirst().toByteArray());
+                    }
+                }
+            }
+        }
+    }
+
     @Test void omittedModeIsInferenceAndHistoricalMaskUsesDataDtype() throws Exception {
         var modern = importGraph(18, GraphProto.newBuilder().setName("omitted_mode")
                 .addInput(port("x", OnnxTensor.FLOAT32, SIZE)).addInput(port("r", OnnxTensor.FLOAT16))

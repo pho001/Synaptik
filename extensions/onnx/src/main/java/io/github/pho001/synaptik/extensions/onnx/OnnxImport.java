@@ -1102,11 +1102,15 @@ final class OnnxImport {
             // Captures also inherit scalar values during the first read, but a replay
             // may rebind them. Only a declaration in this body can prove inactivity.
             boolean local = constants.parent != null && constants.retainedRandom != null;
-            if (implicitInference || local && (opset < 7
+            boolean authored = constants.parent == null && constants.retainedRandom == null;
+            if (authored || implicitInference || local && (opset < 7
                     || mode != null && !training && constants.declaredScalars.contains(node.getInput(2))
                     || ratio != null && zero && constants.declaredScalars.contains(node.getInput(1)))) {
                 var outputs = undefinedMask ? List.of(node.getOutput(0), "") : node.getOutputList();
-                var plan = new InferenceDropoutPlan(opset, outputs.size(), mask);
+                // A constant zero ratio can also disable a dynamically controlled call. Keep live ports on the program.
+                boolean fixed = ratioConstant != null && !fp8Ratio && (mode == null || constants.scalars.containsKey(mode));
+                var probability = fixed ? CastValueConversions.convert(ratioConstant, DataType.FLOAT64).float64Value() : null;
+                var plan = new InferenceDropoutPlan(opset, outputs.size(), mask, probability);
                 constants.retainedInvocations.put(node, new NativeInvocation(node.getInputList(), outputs, plan));
             }
         }
@@ -1135,7 +1139,7 @@ final class OnnxImport {
                 "Dropout training_mode must be a BOOL scalar");
     }
 
-    record InferenceDropoutPlan(long opset, int publications, boolean mask) implements OnnxGradientRouting.NativePlan {
+    record InferenceDropoutPlan(long opset, int publications, boolean mask, Double probability) implements OnnxGradientRouting.NativePlan {
         @Override public List<Tensor> lower(List<Tensor> operands, Regions regions) {
             var input = operands.getFirst();
             checkedDropoutInput(input, opset);
