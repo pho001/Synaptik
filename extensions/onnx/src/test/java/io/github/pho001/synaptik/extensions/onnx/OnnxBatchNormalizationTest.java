@@ -49,6 +49,9 @@ class OnnxBatchNormalizationTest {
         var original = Onnx.read(file);
         var revision = ModelRevision.open(original);
         var use = revision.authoredSource().orElseThrow().structure().children().getFirst();
+        assertTrue(revision.convertibleBuffers().isEmpty());
+        assertThrows(IllegalArgumentException.class,
+                () -> revision.withParameters(Map.of(use.stateUses().get(2).slot(), true)));
         assertEquals("running", use.attributes().get("statistics"));
         assertEquals("1.0", use.attributes().get("epsilon"));
         assertNull(use.attributes().get("previousWeight"));

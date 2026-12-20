@@ -68,15 +68,18 @@ public final class ModelRevision {
     private final Model.Source authored;
     private final Map<Map.Entry<UUID, String>, DraftInitializer> draftInitializers;
 
+    private final Set<Map.Entry<UUID, String>> promoted;
+
     private record DraftInitializer(StateEntry entry, Model.Initialization recipe) {}
 
     private ModelRevision(ModelArtifact source, ModelStructure definition, ModelStructure authoredDefinition,
-                          Model.Source authored, Map<Map.Entry<UUID, String>, DraftInitializer> draftInitializers) {
+                          Model.Source authored, Map<Map.Entry<UUID, String>, DraftInitializer> draftInitializers, Set<Map.Entry<UUID, String>> promoted) {
         this.source = source;
         this.definition = Objects.requireNonNull(definition, "definition");
         this.authoredDefinition = authoredDefinition;
         this.authored = authored;
         this.draftInitializers = draftInitializers;
+        this.promoted = promoted;
     }
 
     /**
@@ -91,20 +94,21 @@ public final class ModelRevision {
         var program = source.program();
         if (program.structuredInference().isPresent())
             throw new IllegalArgumentException("NN revisions require a tensor inference graph, not structured inference");
-        if (program.source().isPresent()) return authoredRevision(source, program.source().orElseThrow(), Map.of());
+        if (program.source().isPresent()) return authoredRevision(source, program.source().orElseThrow(), Map.of(), Set.of());
         return new ModelRevision(source, CapturedProjection.definition(program.inference(), CapturedPrecision.read(program)),
-                null, null, Map.of());
+                null, null, Map.of(), Set.of());
     }
 
     private static ModelRevision authoredRevision(ModelArtifact artifact, Model.Source authored,
-                                                  Map<Map.Entry<UUID, String>, DraftInitializer> initializers) {
+                                                  Map<Map.Entry<UUID, String>, DraftInitializer> initializers,
+                                                  Set<Map.Entry<UUID, String>> promoted) {
         var definition = authoredDefinition(authored.structure(), authored.graph(), new IdentityHashMap<>());
-        return new ModelRevision(artifact, definition, definition, authored, initializers);
+        return new ModelRevision(artifact, definition, definition, authored, initializers, promoted);
     }
 
     private ModelRevision reviseAuthored(Model.Source next) {
         next = AuthoredInitialization.pruneDeclaredSeeds(next);
-        if (draftInitializers.isEmpty()) return authoredRevision(source, next, draftInitializers);
+        if (draftInitializers.isEmpty()) return authoredRevision(source, next, draftInitializers, promoted);
         var retained = new HashMap<Map.Entry<UUID, String>, DraftInitializer>();
         var resizedSeeds = new HashMap<String, Long>();
         for (var entry : next.computation().schema().entries()) {
@@ -118,7 +122,7 @@ public final class ModelRevision {
                 resizedSeeds.put(entry.name(), initializer.recipe().seed());
             }
         }
-        return authoredRevision(source, AuthoredInitialization.withDeclaredSeeds(next, resizedSeeds), Map.copyOf(retained));
+        return authoredRevision(source, AuthoredInitialization.withDeclaredSeeds(next, resizedSeeds), Map.copyOf(retained), promoted);
     }
 
     /**
@@ -140,7 +144,7 @@ public final class ModelRevision {
      * @return a fresh authored draft
      */
     public static ModelRevision createNative(List<TensorDescriptor> inputs, List<String> inputNames, PrecisionPolicy precision) {
-        return authoredRevision(null, AuthoredDraft.empty(inputs, inputNames, precision), Map.of());
+        return authoredRevision(null, AuthoredDraft.empty(inputs, inputNames, precision), Map.of(), Set.of());
     }
 
     /** {@return the current immutable definition including declared layer and port metadata} */
@@ -170,7 +174,7 @@ public final class ModelRevision {
             }
             if (attributes != next.attributes()) next = new ModelStructure(next.layer(), List.of(), attributes);
         }
-        return new ModelRevision(source, next, authoredDefinition, authored, draftInitializers);
+        return new ModelRevision(source, next, authoredDefinition, authored, draftInitializers, promoted);
     }
 
     private static boolean isCapturedProjection(ModelStructure original, ModelStructure next) {
@@ -193,6 +197,41 @@ public final class ModelRevision {
      */
     public Optional<Model.Source> authoredSource() {
         return authored == null ? Optional.empty() : Optional.of(authoredDraft());
+    }
+
+    /**
+     * @return canonical names of stored buffers verified as read-only affine weights or biases in every use
+     */
+    public Set<String> convertibleBuffers() {
+        return authored == null || source == null ? Set.of() : AffineBuffers.eligible(authoredDraft(), source.program());
+    }
+
+    /**
+     * Converts verified buffers to parameters while retaining their stored bytes on {@link #build(boolean) build(true)}.
+     * Each shared slot has one training choice. Other slots keep their role and selection.
+     * @param selection canonical buffer names mapped to true for trainable or false for frozen
+     * @return the revised model without the previous optimizer or run cursor
+     * @throws IllegalArgumentException if any selected buffer is ineligible
+     */
+    public ModelRevision withParameters(Map<String, Boolean> selection) {
+        var choices = Map.copyOf(selection);
+        if (choices.isEmpty()) return this;
+        var eligible = convertibleBuffers();
+        for (var name : choices.keySet()) if (!eligible.contains(name))
+            throw new IllegalArgumentException("Expected a private read-only affine buffer: " + name);
+        var draft = authoredDraft();
+        var entries = new ArrayList<>(draft.computation().schema().entries());
+        var slots = new HashMap<>(draft.stateSlots());
+        var converted = new HashSet<>(promoted);
+        choices.forEach((name, trainable) -> {
+            int index = draft.computation().schema().indexOf(name);
+            entries.set(index, new StateEntry(name, StateRole.PARAMETER, entries.get(index).descriptor()));
+            var slot = slots.get(name);
+            converted.add(identity(slot));
+            slots.put(name, new Model.StateSlot(slot.ownerId(), slot.localName(), trainable, Optional.empty()));
+        });
+        var next = AuthoredHead.revised(draft, draft.graph(), draft.structure(), entries, slots);
+        return authoredRevision(source, next, draftInitializers, Set.copyOf(converted));
     }
 
     /**
@@ -739,7 +778,7 @@ public final class ModelRevision {
         var entry = next.computation().schema().entry(slot);
         var initializers = new HashMap<>(reviseAuthored(next).draftInitializers);
         initializers.put(identity(next.stateSlots().get(slot)), new DraftInitializer(entry, new Model.Initialization(initializer, 0)));
-        return authoredRevision(source, next, Map.copyOf(initializers));
+        return authoredRevision(source, next, Map.copyOf(initializers), promoted);
     }
 
     /**
@@ -1066,7 +1105,7 @@ public final class ModelRevision {
             var recipe = layer.initializations().get(entry.name());
             if (recipe != null) initializers.put(identity(next.stateSlots().get(entry.name())), new DraftInitializer(entry, recipe));
         }
-        return authoredRevision(source, next, Map.copyOf(initializers));
+        return authoredRevision(source, next, Map.copyOf(initializers), promoted);
     }
 
     /**
@@ -1297,8 +1336,9 @@ public final class ModelRevision {
         for (var entry : schema.entries()) {
             var key = identity(next.stateSlots().get(entry.name()));
             var old = prior.get(key);
-            // A retained owner and role preserve their declared layout in authored edits.
-            if (old != null && old.role() == entry.role() && old.descriptor().equals(entry.descriptor())) {
+            if (old != null && old.descriptor().equals(entry.descriptor())
+                    && (old.role() == entry.role() || promoted.contains(key)
+                    && old.role() == StateRole.BUFFER && entry.role() == StateRole.PARAMETER)) {
                 retained.add(entry);
                 values.put(entry.name(), source.state().data(old.name()));
                 continue;

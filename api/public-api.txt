@@ -2742,6 +2742,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canChangeSca
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canInsertBeforeUse(java.util.UUID,int):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canRemoveUse(java.util.UUID):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canReplaceWithTrainingDropout(java.util.UUID):boolean public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#convertibleBuffers():java.util.Set<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#createNative(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.artifact.ModelRevision public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#createNative(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<java.lang.String>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.artifact.ModelRevision public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#definition():io.github.pho001.synaptik.nn.model.ModelStructure public
@@ -2783,6 +2784,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOperand(
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOutput(java.lang.String,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withOutputSelection(java.util.UUID,int):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPadding(java.util.UUID,long[],long[],io.github.pho001.synaptik.tensor.dtype.ScalarValue):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withParameters(java.util.Map<java.lang.String,java.lang.Boolean>):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPoolingStride(java.util.UUID,long[]):io.github.pho001.synaptik.artifact.ModelRevision public varargs
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPositionCapacity(java.util.UUID,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withPublication(int,io.github.pho001.synaptik.nn.model.ModelStructure.Anchor):io.github.pho001.synaptik.artifact.ModelRevision public
