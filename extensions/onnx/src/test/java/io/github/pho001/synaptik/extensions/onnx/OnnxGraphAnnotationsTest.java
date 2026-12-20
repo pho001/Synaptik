@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.extensions.onnx;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
@@ -17,6 +18,7 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.SimpleSharde
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.StringStringEntryProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.TensorAnnotation;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.TrainingInfoProto;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -42,6 +44,51 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OnnxGraphAnnotationsTest {
     @TempDir Path directory;
+
+    @Test void rebindsReluPlacementAndDescriptionAfterRenameInsertionAndRemoval() throws IOException {
+        var wire = build("four_devices");
+        var graph = wire.getGraphBuilder().clearInitializer();
+        var relu = graph.getNodeBuilder(0).setName("activation").setDocString("clip negatives")
+                .setOpType("Relu").clearInput().addInput("x");
+        relu.getDeviceConfigurationsBuilder(0).getShardingSpecBuilder(0).setTensorName("x");
+        var imported = directory.resolve("source.onnx");
+        Files.write(imported, wire.build().toByteArray());
+        var revision = ModelRevision.open(Onnx.read(imported));
+        var activation = revision.definition().children().getFirst();
+        var id = activation.useId().orElseThrow();
+        var tanh = Model.builder().inputExact(activation.layer().inputs().getFirst()).tanh().build();
+        var saved = directory.resolve("model.synmodel");
+        var exported = directory.resolve("result.onnx");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            for (int step = 0; step < 3; step++) {
+                revision = switch (step) {
+                    case 0 -> revision.withUseName(id, "rectify");
+                    case 1 -> revision.withBlockBeforeUse(id, 0, "smooth", tanh, 0, List.of());
+                    default -> revision.withoutUse(revision.definition().children().stream()
+                            .filter(use -> use.layer().name().equals("smooth")).findFirst().orElseThrow().useId().orElseThrow());
+                };
+                Artifacts.save(saved, revision.build(true).artifact());
+                var opened = Artifacts.load(saved);
+                revision = ModelRevision.open(opened);
+                Onnx.write(exported, opened);
+                var result = ModelProto.parseFrom(Files.readAllBytes(exported)).getGraph();
+                var node = result.getNodeList().stream().filter(n -> n.getName().equals("rectify")).findFirst().orElseThrow();
+                assertEquals("clip negatives", node.getDocString());
+                assertEquals(relu.getMetadataPropsList(), node.getMetadataPropsList());
+                assertEquals(node.getInput(0), node.getDeviceConfigurations(0).getShardingSpec(0).getTensorName());
+                if (step == 1) {
+                    var inserted = result.getNodeList().stream().filter(n -> n.getOpType().equals("Tanh")).findFirst().orElseThrow();
+                    assertEquals(inserted.getOutput(0), node.getInput(0));
+                    assertTrue(inserted.getDocString().isEmpty());
+                } else assertEquals("x", node.getInput(0));
+                try (var session = Execution.on(runtime).load(Onnx.read(exported)).compileInference()) {
+                    var output = session.run(List.of(HostValue.floats(Shape.of(4), 1, -2, 0, 1))).getFirst();
+                    float expected = step == 1 ? (float) Math.tanh(1) : 1;
+                    assertArrayEquals(new float[]{expected, 0, 0, expected}, output.toFloatArray(), 1e-6f);
+                }
+            }
+        }
+    }
 
     @Test void quantizationReferencesFollowLexicalRenamesAndKeepUnusedParameters() throws Exception {
         var data = OnnxTensor.FLOAT32.descriptor(Shape.of(2));

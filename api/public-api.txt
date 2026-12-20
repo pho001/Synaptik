@@ -4154,6 +4154,7 @@ APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GradientRequest.Prepa
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GradientRequest.Prepared#targets():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GradientRequest.Prepared#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphBinding#bind(io.github.pho001.synaptik.graph.capture.StatefulGraph,java.util.List<io.github.pho001.synaptik.tensor.Tensor>):io.github.pho001.synaptik.graph.capture.GraphBinding.Forward public static
+APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphBinding#values(io.github.pho001.synaptik.graph.ir.Graph,java.util.List<io.github.pho001.synaptik.tensor.Tensor>):java.util.List<io.github.pho001.synaptik.tensor.Tensor> public static
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphBinding.Forward#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphBinding.Forward#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.graph.capture.GraphBinding.Forward#outputs():java.util.List<io.github.pho001.synaptik.tensor.Tensor> public

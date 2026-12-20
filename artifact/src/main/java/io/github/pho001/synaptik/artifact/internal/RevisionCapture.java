@@ -90,9 +90,14 @@ public final class RevisionCapture {
                 List.of(), Optional.empty(), Optional.empty(), false, TraceContext.disabled());
         var step = phases.training();
         boolean sameInference = phases.inference().equals(program.inference());
+        var annotations = program.annotations();
+        if (!sameInference && annotations.isPresent()) {
+            annotations = RevisionAnnotations.transfer(program, model.source().orElseThrow(() ->
+                    new IllegalArgumentException("Cannot rebind annotations without an authored source")), phases.inference());
+        }
         var selected = new ModelProgram(phases.inference(), Optional.of(step), program.dimensions(),
                 phases.evaluation(), program.portNames(), program.metadata(),
-                sameInference ? program.inputDefaults() : List.of(), sameInference ? program.annotations() : Optional.empty());
+                sameInference ? program.inputDefaults() : List.of(), annotations);
         return new ModelArtifact(publish(model, selected),
                 step.initialState(artifact.state().project(step.initialModelSchema())), artifact.storedValues());
     }

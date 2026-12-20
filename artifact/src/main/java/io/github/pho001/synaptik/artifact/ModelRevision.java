@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.artifact;
 
 import io.github.pho001.synaptik.artifact.internal.CapturedPrecision;
 import io.github.pho001.synaptik.artifact.internal.ProgramCodec;
+import io.github.pho001.synaptik.artifact.internal.RevisionAnnotations;
 import io.github.pho001.synaptik.artifact.internal.RevisionCapture;
 import io.github.pho001.synaptik.graph.ir.Graph;
 import io.github.pho001.synaptik.graph.ir.GraphNode;
@@ -1120,7 +1121,8 @@ public final class ModelRevision {
                 // A presentation edit does not choose new phases or a new training trajectory.
                 var program = new ModelProgram(original.tensorInference(), original.training(), original.dimensions(),
                         original.evaluation(), original.portNames(), original.metadata(),
-                        original.inputDefaults(), original.annotations(), original.structuredInference(),
+                        original.inputDefaults(), RevisionAnnotations.transfer(original, next, original.inference()),
+                        original.structuredInference(),
                         original.statefulTraining(), Optional.of(next), original.phaseOrigins());
                 ProgramCodec.requirePhaseOrigins(program);
                 artifact = new ModelArtifact(program, source.state(), source.storedValues(), source.runSection());
@@ -1336,8 +1338,9 @@ public final class ModelRevision {
         var original = source.program();
         // Both authored edits and captured output projection retain the original input bindings.
         if (!original.inputDefaults().isEmpty()) program = program.withInputDefaults(original.inputDefaults());
-        if (original.annotations().isPresent() && (captured || program.inference().equals(original.inference()))) {
-            var annotations = original.annotations().orElseThrow();
+        if (original.annotations().isPresent()) {
+            var annotations = captured ? original.annotations().orElseThrow()
+                    : RevisionAnnotations.transfer(original, program.source().orElseThrow(), program.inference()).orElseThrow();
             if (captured && annotations.exportGraph().isPresent()) {
                 var physical = program.inference().graph().graph().outputs();
                 var retained = annotations.exportGraph().orElseThrow();

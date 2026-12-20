@@ -90,6 +90,48 @@ class ModelRevisionTest {
     private static final TensorDescriptor INPUT = new TensorDescriptor(DataType.FLOAT32, Shape.of(2, 4));
     @TempDir Path directory;
 
+    @Test void descriptionsFollowUseIdsWithDuplicateNamesAndLeaveWithRemovedUses() throws IOException {
+        var model = Model.builder().inputExact(INPUT).named("first").relu().named("second").relu().build();
+        var prepared = ModelPreparation.inference(model, model.initialState());
+        var first = new GraphAnnotations.Node("same", "first description", Map.of(), List.of());
+        var second = new GraphAnnotations.Node("same", "second description", Map.of(), List.of());
+        var program = prepared.program().withAnnotations(new GraphAnnotations(Map.of(0, first, 1, second), List.of()));
+        var revision = ModelRevision.open(new ModelArtifact(program, prepared.state()));
+        var uses = revision.definition().children();
+        var one = uses.getFirst().useId().orElseThrow();
+        var two = uses.getLast().useId().orElseThrow();
+        var path = directory.resolve("duplicate.synmodel");
+        Artifacts.save(path, revision.withUseName(one, "same").withUseName(two, "same").build(true).artifact());
+        var loaded = ModelRevision.open(Artifacts.load(path));
+        var after = loaded.withUseName(two, "rectify").withoutUse(one).build(true).artifact();
+        Artifacts.save(path, after);
+        var annotations = Artifacts.load(path).program().annotations().orElseThrow();
+        assertEquals(Map.of(0, new GraphAnnotations.Node("rectify", second.document(), Map.of(), List.of())),
+                annotations.nodes());
+    }
+
+    @Test void rejectsAmbiguousDescriptionAnchorsWithoutChangingTheLastGoodRevision() {
+        var model = Model.builder().inputExact(INPUT).named("first").relu().build();
+        var source = model.source().orElseThrow();
+        var root = source.structure();
+        var first = root.children().getFirst();
+        var duplicate = new ModelStructure(first.layer(), first.children(), first.attributes(),
+                Optional.of(java.util.UUID.randomUUID()), first.stateUses(), first.anchor());
+        var tree = new ModelStructure(root.layer(), List.of(first, duplicate), root.attributes(), root.useId(),
+                root.stateUses(), root.anchor());
+        var collision = new Model.Source(source.computation(), tree, source.precision(), source.inputs(), source.outputNames(),
+                source.modeInputIndex(), source.stateSlots());
+        var snapshot = model.initialState();
+        var program = ModelPreparation.inference(Model.fromSource(collision, snapshot), snapshot).program();
+        var description = new GraphAnnotations.Node("first", "do not guess", Map.of(), List.of());
+        var original = new ModelArtifact(program.withAnnotations(new GraphAnnotations(Map.of(0, description), List.of())), snapshot);
+        var draft = ModelRevision.open(original);
+        var error = assertThrows(IllegalArgumentException.class, () ->
+                draft.withUseName(first.useId().orElseThrow(), "changed").build(true));
+        assertTrue(error.getMessage().contains("annotated inference node"), error::getMessage);
+        assertSame(original, draft.build(true).artifact());
+    }
+
     @Test void opensTwoAuthoredDropoutsAndEditsOnlyOneWithoutResettingTheirState() throws IOException {
         var model = Model.builder().input(INPUT).named("projection").linear(4)
                 .named("first").dropout(.25).named("second").dropout(.125).build();

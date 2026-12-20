@@ -45,6 +45,10 @@ class GraphBindingTest {
         var source = source(graph);
         var x = Tensor.input(F32);
         var expression = x.mul(x);
+        var values = GraphBinding.values(graph, List.of(expression));
+        assertEquals(List.of(expression, expression, expression), values);
+        assertSame(values.get(X.value()), values.get(Y.value()));
+        assertThrows(UnsupportedOperationException.class, values::clear);
         var bound = GraphBinding.bind(source, List.of(expression));
         assertSame(expression, bound.outputs().get(0));
         assertSame(expression, bound.outputs().get(1));
@@ -291,6 +295,12 @@ class GraphBindingTest {
         var scan = Scan.apply(inputs.subList(0, 2), inputs.subList(2, 3), inputs.subList(3, 5), body, reverse);
         var authored = GraphCapture.capture(CaptureRequest.forward(List.of(
                 scan.finalCarry().getFirst(), scan.finalCarry().getLast(), scan.outputs().getFirst())).withInputs(inputs));
+
+        var values = GraphBinding.values(authored.graph(), inputs);
+        assertEquals(authored.graph().values().size(), values.size());
+        for (int i = 0; i < values.size(); i++) {
+            assertEquals(authored.graph().value(new ValueId(i)).descriptor(), values.get(i).descriptor());
+        }
 
         var bound = GraphBinding.bind(source(authored.graph()), inputs);
         var replay = GraphCapture.capture(CaptureRequest.forward(bound.outputs()).withInputs(inputs));

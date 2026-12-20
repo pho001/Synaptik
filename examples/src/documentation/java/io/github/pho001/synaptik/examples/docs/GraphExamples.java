@@ -636,6 +636,8 @@ public final class GraphExamples {
                 List.of(input), List.of(left, right));
         var authored = new StatefulGraph(new CapturedGraph(graph, List.of(left, right), List.of()),
                 new StateSchema(List.of()), List.of(), 2);
+        var values = GraphBinding.values(graph, List.of(x));
+        if (values.get(left.value()) != x) throw new AssertionError("An alias must preserve its operand");
         var bound = GraphBinding.bind(authored, List.of(x));
         var captured = GraphCapture.capture(bound.outputs());
         if (bound.outputs().get(0) != x || bound.outputs().get(1) != x

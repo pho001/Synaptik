@@ -42,7 +42,7 @@ public final class GraphBinding {
     public static Forward bind(StatefulGraph source, List<Tensor> inputs) {
         var capture = source.graph();
         if (!capture.gradients().isEmpty()) throw new IllegalArgumentException("Binding requires an authored forward graph");
-        var values = bindValues(capture.graph(), inputs);
+        var values = bindValues(capture.graph(), inputs, null);
         var publications = capture.forwardOutputs();
         var outputs = select(values, publications.subList(0, source.forwardOutputCount()));
         var updates = new LinkedHashMap<String, Tensor>();
@@ -69,8 +69,23 @@ public final class GraphBinding {
         }
     }
 
-    private static Tensor[] bindValues(Graph graph, List<Tensor> inputs) {
-        var frame = new Frame(graph, inputs, null, null, null, null, null);
+    /**
+     * Replays every root value, including intermediate results and aliases. The tensor at
+     * each value ID shares its identity with all aliases of the same expression.
+     * {@snippet class="io.github.pho001.synaptik.examples.docs.GraphExamples" region="bindAuthoredGraph"}
+     * @param graph authored operations to bind
+     * @param inputs symbolic arguments in graph input order
+     * @return immutable bindings indexed by local value ID
+     * @throws IllegalArgumentException if signatures disagree or the graph requires unsupported replay operations
+     */
+    public static List<Tensor> values(Graph graph, List<Tensor> inputs) {
+        var all = new BitSet(graph.values().size());
+        all.set(0, graph.values().size());
+        return List.of(bindValues(graph, inputs, all));
+    }
+
+    private static Tensor[] bindValues(Graph graph, List<Tensor> inputs, BitSet live) {
+        var frame = new Frame(graph, inputs, null, null, null, null, live);
         while (true) {
             if (frame.next == frame.graph.nodes().size()) {
                 if (frame.parent == null) return frame.values;

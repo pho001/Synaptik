@@ -3,7 +3,10 @@ package io.github.pho001.synaptik.execution.run;
 import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.GraphAnnotations;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
@@ -14,6 +17,7 @@ import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -57,6 +61,34 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RunFilesTest {
     @TempDir Path directory;
+
+    @Test void renamingAnAnnotatedLayerKeepsTheResumableRun() throws IOException {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).named("linear").linear(2)
+                .named("activation").relu().build();
+        var objective = new ModelPreparation.Objective(0, model.outputDescriptor(),
+                (prediction, target) -> prediction.sub(target).mean(), Map.of());
+        var artifact = ModelPreparation.training(model, model.initialState(), objective, Optional.empty(),
+                new AdamW(0.01, 0.9, 0.99, 1e-7, 0.02), false, Optional.empty());
+        var program = artifact.program();
+        int node = program.inference().graph().graph().nodes().getLast().id().value();
+        var description = new GraphAnnotations.Node("activation", "clipped", Map.of("stage", "output"), List.of());
+        var annotated = new ModelArtifact(program.withAnnotations(new GraphAnnotations(Map.of(node, description), List.of())),
+                artifact.state());
+        var cursor = new BatchSourceState("train", "records", 0, 0, new byte[]{1, 2});
+        var progress = new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0);
+        var run = RunFiles.encode(new RunCheckpoint(annotated, RunOptions.epochs(1), cursor, progress));
+        var revision = ModelRevision.open(run);
+        var use = revision.definition().children().getLast().useId().orElseThrow();
+        var output = directory.resolve("renamed.synmodel");
+        Artifacts.save(output, revision.withUseName(use, "rectify").build(true).artifact());
+        var resumed = RunFiles.load(output);
+        assertEquals(cursor, resumed.source());
+        assertEquals(progress, resumed.progress());
+        assertEquals(program.phaseOrigins(), resumed.model().program().phaseOrigins());
+        assertEquals("rectify", resumed.model().program().annotations().orElseThrow().nodes().get(node).name());
+        for (var entry : run.state().schema().entries())
+            assertEquals(-1L, run.state().data(entry.name()).mismatch(resumed.model().state().data(entry.name())));
+    }
 
     @Test void bindsTheSelectedPhaseAndExactSnapshotButNotPortLabels() throws Exception {
         var checkpoint = validationCheckpoint();

@@ -142,6 +142,8 @@ class OnnxAuthoredImportTest {
                 .withBlockBeforeUse(id, 0, "smooth", tanh, 0, List.of()).build(true).artifact();
         var edited = reopen(changed, "b");
         var reopened = ModelRevision.open(edited);
+        assertEquals(List.of("linear", "rectify"), edited.program().annotations().orElseThrow().nodes().values()
+                .stream().map(node -> node.name()).toList());
         assertEquals(id, use(reopened, "linear").useId().orElseThrow());
         assertEquals(relu, use(reopened, "rectify").useId().orElseThrow());
         assertEquals(List.of("features/čísla", "state_1", "other"), edited.program().inputNames());
@@ -151,6 +153,12 @@ class OnnxAuthoredImportTest {
             assertEquals(-1L, original.state().data(entry.name()).mismatch(edited.state().data(entry.name())));
         var duplicate = reopen(revision.withPublication(0, linear.anchor().orElseThrow()).build(true).artifact(), "c");
         assertEquals(original.program().outputNames(), duplicate.program().outputNames());
+        var retained = duplicate.program().annotations().orElseThrow();
+        assertTrue(retained.exportGraph().isPresent());
+        retained.check(duplicate.program().inference().graph().graph());
+        var restored = ModelRevision.open(duplicate).withPublication(0, use(ModelRevision.open(duplicate), "activation")
+                .anchor().orElseThrow()).build(true).artifact();
+        assertEquals(original.program().annotations().orElseThrow().nodes(), restored.program().annotations().orElseThrow().nodes());
         var first = HostValue.floats(Shape.of(1, 3), 1, 0, 0);
         var other = HostValue.floats(Shape.of(1, 3), -1, 0, 0);
         var side = HostValue.floats(Shape.scalar(), 7);
