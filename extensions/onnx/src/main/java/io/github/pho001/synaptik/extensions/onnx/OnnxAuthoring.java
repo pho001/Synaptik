@@ -46,8 +46,8 @@ final class OnnxAuthoring {
     private final Map<String, Model.StateSlot> slots = new LinkedHashMap<>();
     private final BitSet emitted = new BitSet();
 
-    private OnnxAuthoring(StatefulGraph inference) {
-        graph = inference.graph().graph();
+    private OnnxAuthoring(StatefulGraph inference, Graph graph) {
+        this.graph = graph;
         ports = new AuthoredPorts(graph);
         values = new ArrayList<>(graph.values());
         for (int i = 0; i < inference.bindings().size(); i++) {
@@ -61,16 +61,17 @@ final class OnnxAuthoring {
                 (node.getDomain().isEmpty() || node.getDomain().equals("ai.onnx"))
                         && switch (node.getOpType()) {
                             case "Gemm", "Relu", "Sigmoid", "Tanh", "Gelu", "Elu", "LeakyRelu", "Softplus",
-                                    "Softmax", "LogSoftmax", "Cast", "Identity", "Dropout" -> true;
+                                    "Softmax", "LogSoftmax", "Cast", "Identity", "Dropout", "Concat", "Gather", "TopK" -> true;
                             default -> false;
                         });
     }
 
     static ModelArtifact finish(ModelArtifact imported, List<NodeProto> instructions, Map<String, Tensor> tensors,
-                                Map<Tensor, ValueId> captured, Map<NodeProto, OnnxImport.NativeInvocation> plans) {
+                                Map<Tensor, ValueId> captured, Map<NodeProto, OnnxImport.NativeInvocation> plans,
+                                Graph graph) {
         var program = imported.program();
         if (program.inputNames().isEmpty()) return imported;
-        var author = new OnnxAuthoring(program.inference());
+        var author = new OnnxAuthoring(program.inference(), graph);
         for (var node : instructions) {
             var plan = plans.get(node);
             List<String> operands = node.getInputList();
@@ -80,6 +81,10 @@ final class OnnxAuthoring {
                     return imported;
                 operands = operands.subList(0, 1);
             }
+            if (node.getOpType().equals("TopK")) {
+                if (!(plan.operation() instanceof OnnxImport.TopKPlan top) || top.fixed() <= 0) return imported;
+                operands = operands.subList(0, 1);
+            }
             var inputs = operands.stream().filter(name -> !name.isEmpty())
                     .map(name -> captured.get(tensors.get(name))).toList();
             var output = captured.get(tensors.get(node.getOutput(0)));
@@ -87,11 +92,37 @@ final class OnnxAuthoring {
                     || author.descriptor(output).hasLogicalFormat() || author.descriptor(inputs.getFirst()).hasLogicalFormat())
                 return imported;
             String name = node.getName().isBlank() ? node.getOpType() + "/" + author.uses.size() : node.getName();
+            if (node.getOpType().equals("Gather")) {
+                var gather = (OnnxIndexing.Gather) plan.operation();
+                if (gather.foldedIndices() || inputs.getFirst().equals(inputs.getLast())) return imported;
+                author.block(node, name, "IndexedGather", inputs, List.of("data", "indices"), List.of(output),
+                        List.of("output"), Map.of("axis", Integer.toString(gather.axis())));
+                continue;
+            }
             if (author.state.containsKey(inputs.getFirst())) return imported;
             if (node.getOpType().equals("Gemm")) {
                 if (author.descriptor(output).dataType() != DataType.FLOAT32) return imported;
                 if (!inputs.subList(1, inputs.size()).stream().allMatch(author.state::containsKey)) return imported;
-                author.gemm(name, node, inputs, output, (OnnxImport.GemmPlan) plan.operation());
+                var gemm = (OnnxImport.GemmPlan) plan.operation();
+                author.block(node, name, "Gemm", inputs, List.of("data", "weight", "bias"), List.of(output),
+                        List.of("output"), Map.of("alpha", Float.toString(gemm.alpha()), "beta", Float.toString(gemm.beta()),
+                                "transA", Boolean.toString(gemm.transA()), "transB", Boolean.toString(gemm.transB()),
+                                "exactBias", Boolean.toString(gemm.exactBias())));
+            } else if (node.getOpType().equals("TopK")) {
+                var top = (OnnxImport.TopKPlan) plan.operation();
+                var indices = captured.get(tensors.get(node.getOutput(1)));
+                if (indices == null) return imported;
+                author.block(node, name, "RankedSelection", inputs, List.of("data"), List.of(output, indices),
+                        List.of("values", "indices"), Map.of("axis", Integer.toString(top.signedAxis()),
+                                "largest", Boolean.toString(top.largest()), "k", Long.toString(top.fixed())));
+            } else if (node.getOpType().equals("Concat")) {
+                if (inputs.stream().anyMatch(author.state::containsKey)) return imported;
+                var concat = (OnnxImport.ConcatPlan) plan.operation();
+                author.copy(output, Map.of());
+                var layer = new LayerInfo(name, "Concat", inputs.stream().map(author::descriptor).toList(),
+                        List.of(author.descriptor(output)), List.of());
+                author.uses.add(use(layer, List.of(), Map.of("axis", Integer.toString(concat.axis())),
+                        UUID.randomUUID(), List.of(), output));
             } else if (!author.unary(name, node, inputs.getFirst(), output, plan)) return imported;
         }
         var defaults = new ArrayList<ModelStructure.StateUse>();
@@ -126,6 +157,53 @@ final class OnnxAuthoring {
             pending.addAll(use.children());
         }
         return labels;
+    }
+
+    private void block(NodeProto node, String name, String kind, List<ValueId> inputs, List<String> roles,
+                       List<ValueId> outputs,
+                       List<String> outputRoles, Map<String, String> options) {
+        var owner = UUID.randomUUID();
+        var inlets = new ArrayList<ModelStructure>();
+        var aliases = new HashMap<ValueId, ValueId>();
+        var states = new ArrayList<ModelStructure.StateUse>();
+        var attrs = new LinkedHashMap<>(options);
+        for (int i = 0, port = 0; port < inputs.size(); i++) {
+            if (node.getInput(i).isEmpty()) continue;
+            var id = inputs.get(port++);
+            var role = roles.get(i);
+            if (state.containsKey(id)) {
+                var slot = state.get(id);
+                attrs.put("stateName/" + role, node.getInput(i));
+                slots.putIfAbsent(slot, new Model.StateSlot(owner, role, false, Optional.empty()));
+                states.add(new ModelStructure.StateUse(role, slot));
+            } else {
+                var inlet = marker(name + "/input/" + i, "ScopeInput", id,
+                        Map.of("role", role, "operand", Integer.toString(i)));
+                inlets.add(inlet);
+                aliases.put(id, inlet.anchor().orElseThrow().result());
+            }
+        }
+        for (var output : outputs) copy(output, aliases);
+        var data = inlets.stream().map(inlet -> inlet.layer().inputs().getFirst()).toList();
+        attrs.put("blockBoundary", "true");
+        var names = states.stream().map(ModelStructure.StateUse::slot).toList();
+        var primary = new LayerInfo(name, kind, data, List.of(descriptor(outputs.getFirst())), names);
+        if (outputs.size() > 1) attrs.put("outputRole", outputRoles.getFirst());
+        var first = use(primary, inlets, attrs, owner, states, outputs.getFirst());
+        if (outputs.size() == 1) {
+            uses.add(first);
+            return;
+        }
+        var children = new ArrayList<ModelStructure>();
+        children.add(first);
+        for (int i = 1; i < outputs.size(); i++) {
+            var role = outputRoles.get(i);
+            var port = new LayerInfo(name + "/" + role, "BlockOutput", List.of(), List.of(descriptor(outputs.get(i))), List.of());
+            children.add(use(port, List.of(), Map.of("outputRole", role), UUID.randomUUID(), List.of(), outputs.get(i)));
+        }
+        var tuple = new LayerInfo(name, kind, data, outputs.stream().map(this::descriptor).toList(), names);
+        attrs.remove("outputRole");
+        uses.add(new ModelStructure(tuple, children, attrs, Optional.of(UUID.randomUUID()), List.of(), Optional.empty()));
     }
 
     private boolean unary(String name, NodeProto node, ValueId input, ValueId output, OnnxImport.NativeInvocation plan) {
@@ -193,27 +271,6 @@ final class OnnxAuthoring {
         };
     }
 
-    private void gemm(String name, NodeProto node, List<ValueId> inputs, ValueId output, OnnxImport.GemmPlan plan) {
-        var owner = UUID.randomUUID();
-        var roles = new ArrayList<ModelStructure.StateUse>();
-        for (int i = 1; i < inputs.size(); i++) {
-            var role = i == 1 ? "weight" : "bias";
-            var slot = state.get(inputs.get(i));
-            slots.putIfAbsent(slot, new Model.StateSlot(owner, role, false, Optional.empty()));
-            roles.add(new ModelStructure.StateUse(role, slot));
-        }
-        var data = inputs.getFirst();
-        var inlet = marker(name + "/input/0", "ScopeInput", data);
-        copy(output, Map.of(data, inlet.anchor().orElseThrow().result()));
-        var layer = new LayerInfo(name, "Gemm", List.of(descriptor(data)), List.of(descriptor(output)),
-                roles.stream().map(ModelStructure.StateUse::slot).toList());
-        var attributes = new LinkedHashMap<>(Map.of("blockBoundary", "true", "alpha", Float.toString(plan.alpha()),
-                "beta", Float.toString(plan.beta()), "transA", Boolean.toString(plan.transA()),
-                "transB", Boolean.toString(plan.transB()), "exactBias", Boolean.toString(plan.exactBias())));
-        for (int i = 0; i < roles.size(); i++) attributes.put("stateName/" + roles.get(i).role(), node.getInput(i + 1));
-        uses.add(use(layer, List.of(inlet), attributes, owner, roles, output));
-    }
-
     // Follow this result back to its own inputs. Other uses of the same input must bypass this inlet.
     private void copy(ValueId output, Map<ValueId, ValueId> inlets) {
         var pending = new ArrayDeque<ValueId>();
@@ -238,11 +295,15 @@ final class OnnxAuthoring {
     private TensorDescriptor descriptor(ValueId id) { return values.get(id.value()).descriptor(); }
 
     private ModelStructure marker(String name, String kind, ValueId from) {
+        return marker(name, kind, from, Map.of());
+    }
+
+    private ModelStructure marker(String name, String kind, ValueId from, Map<String, String> attributes) {
         var output = new ValueId(values.size());
         var type = descriptor(from);
         values.add(new GraphValue(output, type));
         nodes.add(new GraphNode(new NodeId(nodes.size()), new GraphOperation.Alias(), List.of(from), List.of(output)));
-        return use(new LayerInfo(name, kind, List.of(type), List.of(type), List.of()), List.of(), Map.of(),
+        return use(new LayerInfo(name, kind, List.of(type), List.of(type), List.of()), List.of(), attributes,
                 UUID.randomUUID(), List.of(), output);
     }
 

@@ -504,6 +504,26 @@ class StudioWorkflowTest {
         }
     }
 
+    @Test void importedTopKOpensWithBothNativePortsAndReversedPublications() throws Exception {
+        var input = directory.resolve("ranked.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/ranked.onnx")) {
+            Files.copy(stream, input);
+        }
+        var path = directory.resolve("ranked.synmodel");
+        Artifacts.save(path, Onnx.read(input));
+        Files.delete(input);
+        var artifact = Artifacts.load(path);
+        assertEquals(List.of("ids", "values"), artifact.program().outputNames());
+        var rank = ModelRevision.open(artifact).authoredSource().orElseThrow().structure().children().getFirst();
+        assertEquals("rank", rank.layer().name());
+        assertEquals(2, rank.layer().outputs().size());
+        try (var io = inspect(path)) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Edit rank");
+        }
+    }
+
     @Test void capturedTopKReconnectionShowsTheNewOutputTypeBeforeSaveAndAfterReopen() throws Exception {
         Path source = directory.resolve("captured-top-k.synmodel"), target = directory.resolve("captured-indices.synmodel");
         var captured = saveCapturedTopK(source);

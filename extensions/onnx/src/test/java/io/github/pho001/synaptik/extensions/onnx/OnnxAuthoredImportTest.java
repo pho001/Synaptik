@@ -9,9 +9,12 @@ import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.DeviceConfigurationProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ModelProto;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.NodeDeviceConfigurationProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.OperatorSetIdProto;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ShardingSpecProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.TrainingInfoProto;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -133,6 +136,150 @@ class OnnxAuthoredImportTest {
             assertEquals(7, results.getFirst().toFloatArray()[0]);
             assertEquals(3, results.getLast().toFloatArray()[0]);
         }
+    }
+
+    @Test void rewireOnlyTheSecondOperandOfTwoIdenticalBranches() throws IOException {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(1));
+        var original = read(GraphProto.newBuilder().addInput(valueInfo("x", type)).addInput(valueInfo("y", type))
+                .addNode(node("Identity", "a", "x").setName("same"))
+                .addNode(node("Identity", "b", "x").setName("same"))
+                .addNode(node("Concat", "z", "a", "b").setName("join").addAttribute(OnnxExport.integer("axis", 0)))
+                .addOutput(valueInfo("z", OnnxTensor.FLOAT32.descriptor(Shape.of(2)))));
+        var revision = ModelRevision.open(original);
+        var join = use(revision, "join");
+        var id = join.useId().orElseThrow();
+        var children = revision.definition().children();
+        assertNotEquals(children.get(0).anchor(), children.get(1).anchor());
+        assertThrows(IllegalArgumentException.class, () -> revision.withOperand(id, 1, join.anchor().orElseThrow()));
+        var edited = reopen(revision.withOperand(id, 1, input(revision, 1)).build(true).artifact(), "joined");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            for (var artifact : List.of(original, edited)) {
+                try (var session = Execution.on(runtime).load(artifact).compileInference()) {
+                    var out = session.run(List.of(HostValue.floats(Shape.of(1), 3), HostValue.floats(Shape.of(1), 7)));
+                    assertArrayEquals(new float[]{3, artifact == edited ? 7 : 3}, out.getFirst().toFloatArray());
+                }
+            }
+        }
+    }
+
+    @Test void gatherIndicesKeepTheirPositionAfterAHiddenTable() throws IOException {
+        var ids = OnnxTensor.INT64.descriptor(Shape.of(1));
+        var original = read(GraphProto.newBuilder().addInput(valueInfo("ids", ids)).addInput(valueInfo("other", ids))
+                .addInitializer(OnnxQuantizedTest.tensor("table", OnnxTensor.FLOAT32, Shape.of(2, 2))
+                        .addAllFloatData(List.of(2f, 3f, 4f, 5f)))
+                .addNode(node("Gather", "z", "table", "ids").setName("pick").addAttribute(OnnxExport.integer("axis", -1)))
+                .addOutput(valueInfo("z", OnnxTensor.FLOAT32.descriptor(Shape.of(2, 1)))));
+        var revision = ModelRevision.open(original);
+        var gather = use(revision, "pick");
+        assertEquals("-1", gather.attributes().get("axis"));
+        assertEquals("data", gather.stateUses().getFirst().role());
+        assertEquals(Map.of("role", "indices", "operand", "1"), gather.children().getFirst().attributes());
+        var edited = reopen(revision.withOperand(gather.useId().orElseThrow(), 0, input(revision, 1))
+                .build(true).artifact(), "indexed");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            for (var artifact : List.of(original, edited)) {
+                try (var session = Execution.on(runtime).load(artifact).compileInference()) {
+                    var out = session.run(List.of(HostValue.longs(Shape.of(1), 0), HostValue.longs(Shape.of(1), -1)));
+                    assertArrayEquals(artifact == edited ? new float[]{3, 5} : new float[]{2, 4}, out.getFirst().toFloatArray());
+                }
+            }
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void topKPublishesIndicesBeforeOptionalValues(boolean both) throws IOException {
+        var scores = OnnxTensor.FLOAT32.descriptor(Shape.of(4));
+        var values = OnnxTensor.FLOAT32.descriptor(Shape.of(2));
+        var indices = OnnxTensor.INT64.descriptor(Shape.of(2));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("scores", scores))
+                .addInitializer(OnnxQuantizedTest.tensor("k", OnnxTensor.INT64, Shape.of(1)).addInt64Data(2))
+                .addNode(node("TopK", "values", "scores", "k").addOutput("ids").setName("rank"))
+                .addOutput(valueInfo("ids", indices));
+        if (both) graph.addOutput(valueInfo("values", values));
+        var revision = ModelRevision.open(read(graph));
+        var layer = use(revision, "rank");
+        assertEquals(List.of(values, indices), layer.layer().outputs());
+        var edited = reopen(revision.withUseName(layer.useId().orElseThrow(), "best").build(true).artifact(), "ranked");
+        assertEquals(layer.useId(), use(ModelRevision.open(edited), "best").useId());
+        checkExportedName(edited, "best");
+        assertEquals("best", edited.program().annotations().orElseThrow().nodes().values().iterator().next().name());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(edited).compileInference()) {
+            var out = session.run(List.of(HostValue.floats(scores.shape(), 4, 8, 2, 7)));
+            assertEquals(both ? 2 : 1, out.size());
+            assertEquals(indices, out.getFirst().descriptor());
+            assertArrayEquals(new long[]{1, 3}, out.getFirst().toLongArray());
+            if (both) {
+                assertEquals(values, out.getLast().descriptor());
+                assertArrayEquals(new float[]{8, 7}, out.getLast().toFloatArray());
+            }
+        }
+    }
+
+    private void checkExportedName(ModelArtifact edited, String name) throws IOException {
+        var file = directory.resolve("renamed.onnx");
+        Onnx.write(file, edited);
+        var graph = ModelProto.parseFrom(Files.readAllBytes(file)).getGraph();
+        assertEquals(1, graph.getNodeList().stream().filter(n -> n.getName().equals(name)).count());
+        assertTrue(graph.getNodeList().stream().noneMatch(n -> n.getName().equals("rank")));
+    }
+
+    @ParameterizedTest @ValueSource(ints = {0, 1, 2})
+    void privateTupleResultsFollowAllDeclarationsIncludingUnusedAnnotatedLayers(int depth) throws IOException {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(4));
+        var ids = OnnxTensor.INT64.descriptor(Shape.of(2));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("a", type)).addInput(valueInfo("b", type))
+                .addInitializer(OnnxQuantizedTest.tensor("k", OnnxTensor.INT64, Shape.of(1)).addInt64Data(2))
+                .addNode(depth > 0 ? node("Relu", "inactive", "a").setName(depth == 1 ? "dormant" : "")
+                        : node("TopK", "first", "a", "k").addOutput("i"))
+                .addNode(node("TopK", "second", "b", "k").addOutput("j").setName("rank"))
+                .addOutput(depth > 0 ? valueInfo("a", type) : valueInfo("i", ids)).addOutput(valueInfo("j", ids));
+        if (depth == 2) graph.addNode(node("Tanh", "unused", "inactive").setName("dormant"));
+        var revision = ModelRevision.open(read(graph));
+        var renamed = revision.withUseName(use(revision, "rank").useId().orElseThrow(), "best").build(true).artifact();
+        var annotations = reopen(renamed, "private").program().annotations().orElseThrow();
+        assertTrue(annotations.nodes().values().stream().anyMatch(node -> node.name().equals("best")));
+        assertEquals(depth > 0 ? 2 : 1, annotations.nodes().size());
+    }
+
+    @Test void integralTopKHasOneOwnerAndCanPlaceItsSecondPort() throws IOException {
+        var scores = OnnxTensor.INT32.descriptor(Shape.of(4));
+        var graph = GraphProto.newBuilder().setName("scores").addInput(valueInfo("x", scores))
+                .addInitializer(OnnxQuantizedTest.tensor("k", OnnxTensor.INT64, Shape.of(1)).addInt64Data(2))
+                .addNode(node("TopK", "values", "x", "k").addOutput("ids").setName("rank")
+                        .addDeviceConfigurations(NodeDeviceConfigurationProto.newBuilder().setConfigurationId("cpu")
+                                .addShardingSpec(ShardingSpecProto.newBuilder().setTensorName("ids").addDevice(0))))
+                .addOutput(valueInfo("ids", OnnxTensor.INT64.descriptor(Shape.of(2))))
+                .addOutput(valueInfo("values", OnnxTensor.INT32.descriptor(Shape.of(2))));
+        var file = directory.resolve("placed.onnx");
+        Files.write(file, ModelProto.newBuilder().setIrVersion(11).addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(20))
+                .addConfiguration(DeviceConfigurationProto.newBuilder().setName("cpu").setNumDevices(1))
+                .setGraph(graph).build().toByteArray());
+        var revision = ModelRevision.open(Onnx.read(file));
+        var edited = revision.withUseName(use(revision, "rank").useId().orElseThrow(), "best").build(true).artifact();
+        checkExportedName(edited, "best");
+        var saved = reopen(edited, "placed").program();
+        var description = saved.annotations().orElseThrow().nodes().values().iterator().next();
+        assertEquals("best", description.name());
+        assertEquals(saved.inference().graph().forwardOutputs().getFirst().value(),
+                description.placements().getFirst().tensors().getFirst().valueIndex());
+    }
+
+    @Test void unnamedTopKRequiresNeitherAnnotationsNorDormantWeights() throws IOException {
+        var scores = OnnxTensor.FLOAT32.descriptor(Shape.of(4));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("scores", scores))
+                .addInitializer(OnnxQuantizedTest.tensor("k", OnnxTensor.INT64, Shape.of(1)).addInt64Data(2))
+                .addNode(node("TopK", "values", "scores", "k").addOutput("ids"))
+                .addOutput(valueInfo("ids", OnnxTensor.INT64.descriptor(Shape.of(2))));
+        var live = read(graph);
+        assertTrue(live.program().source().isPresent());
+        assertTrue(live.program().annotations().isEmpty());
+        graph.getNodeBuilder(0).setInput(0, "weight");
+        graph.addInitializer(OnnxQuantizedTest.tensor("weight", OnnxTensor.FLOAT32, Shape.of(4))
+                .addAllFloatData(List.of(1f, 4f, 2f, 3f))).clearOutput().addOutput(valueInfo("scores", scores));
+        var unused = read(graph);
+        assertEquals(List.of("scores"), unused.program().outputNames());
+        assertTrue(unused.state().schema().entries().isEmpty());
     }
 
     @Test void distinguishesAndEditsBothGeluFormsAndExplicitCast() throws IOException {

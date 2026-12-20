@@ -391,6 +391,51 @@ class OnnxDropoutTest {
         }
     }
 
+    @Test void cannotReplaceDropoutWithALiveModeOrAPublishedMask() throws Exception {
+        for (boolean controlled : List.of(false, true)) {
+            var graph = GraphProto.newBuilder().setName("controlled")
+                    .addInput(port("x", OnnxTensor.FLOAT32, SIZE)).addOutput(port("y", OnnxTensor.FLOAT32, SIZE));
+            if (controlled) graph.addInput(port("mode", OnnxTensor.BOOL))
+                    .addNode(seededDropout(List.of("x", "", "mode"), "y"));
+            else graph.addNode(seededDropout(List.of("x"), "y", "mask")).addOutput(port("mask", OnnxTensor.BOOL, SIZE));
+            var artifact = importGraph(18, graph);
+            var revision = ModelRevision.open(artifact);
+            var id = java.util.UUID.randomUUID();
+            assertTrue(revision.authoredSource().isEmpty());
+            assertFalse(revision.canReplaceWithTrainingDropout(id));
+            assertThrows(IllegalArgumentException.class, () -> revision.withTrainingDropout(id, .5, SEED));
+            assertEquals(artifact.program().inference(), revision.build(true).artifact().program().inference());
+        }
+    }
+
+    @Test void onlyTheSecondConcatenatedDropoutDrawsAMask() throws Exception {
+        var original = importGraph(18, GraphProto.newBuilder().setName("branches")
+                .addInput(port("x", OnnxTensor.FLOAT32, SIZE))
+                .addNode(seededDropout(List.of("x"), "a").setName("plain"))
+                .addNode(seededDropout(List.of("x"), "b").setName("gate"))
+                .addNode(NodeProto.newBuilder().setOpType("Concat").addAllInput(List.of("a", "b"))
+                        .addAttribute(OnnxExport.integer("axis", 0)).addOutput("y"))
+                .addOutput(port("y", OnnxTensor.FLOAT32, 2 * SIZE)));
+        var initial = ModelRevision.open(original);
+        var gate = initial.definition().children().get(1).useId().orElseThrow();
+        var path = directory.resolve("branches.synmodel");
+        Artifacts.save(path, initial.withTrainingDropout(gate, .5, SEED).build(true).artifact());
+        var saved = Artifacts.load(path);
+        var model = ModelRevision.open(saved).build(true).model().orElseThrow();
+        var data = data();
+        var reference = Model.builder().inputExact(data.descriptor()).seed(SEED).named("gate").dropout(.5).build();
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var joined = Execution.on(runtime).load(trainingForward(model, saved.state())).compileInference();
+             var expected = Execution.on(runtime).load(trainingForward(reference, reference.initialState())).compileInference()) {
+            var out = joined.run(List.of(data)).getFirst().toFloatArray();
+            var masked = expected.run(List.of(data)).getFirst().toFloatArray();
+            assertFalse(Arrays.equals(masked, data.toFloatArray()));
+            assertArrayEquals(data.toFloatArray(), Arrays.copyOfRange(out, 0, SIZE));
+            assertArrayEquals(masked, Arrays.copyOfRange(out, SIZE, 2 * SIZE));
+            assertArrayEquals(rng(expected.snapshot()), rng(joined.snapshot()));
+        }
+    }
+
     @Test void explicitlyReplacesOnlyTheInactiveBranchAndResumesItsStream() throws Exception {
         var original = importGraph(18, GraphProto.newBuilder().setName("inactive")
                 .addInput(port("x", OnnxTensor.FLOAT32, SIZE))

@@ -541,7 +541,7 @@ final class OnnxImport {
             for (var root : annotations.validationRoots) if (published.add(root)) outputs.add(root);
         }
         var projection = OnnxGraphAnnotations.select(schedule.nodes(), values, ir);
-        constants.retainUsedWeights(outputs, projection.selected(), defaultStates.values());
+        var live = constants.retainUsedWeights(outputs, projection.selected(), defaultStates.values());
         orderedInputs.addAll(constants.weights.values());
         var schema = new StateSchema(constants.entries);
         var updates = constants.rngCurrent == null ? Map.<String, Tensor>of() : Map.of(RNG_NAME, constants.rngCurrent);
@@ -549,6 +549,7 @@ final class OnnxImport {
         StatefulGraph inference;
         GraphAnnotations graphAnnotations = null;
         Map<Tensor, ValueId> captured = Map.of();
+        Graph authoredGraph = null;
         if (projection.selected().isEmpty() && !author) {
             inference = effectOnly ? StateCapture.captureUpdates(orderedInputs, schema, constants.weights, updates)
                     : StateCapture.capture(request, schema, constants.weights, updates);
@@ -563,19 +564,41 @@ final class OnnxImport {
             captured = mapped.values();
             inference = mapped.graph();
             var executable = inference.graph().graph();
-            if (mapped.values().keySet().containsAll(projection.selected())) {
-                graphAnnotations = projection.resolve(executable, mapped.values(), configurations, Optional.empty());
-            } else {
-                // Visit the same publications (including private state updates) first, so
-                // annotation-only expressions append to the native graph without renumbering it.
+            var extra = new LinkedHashSet<Tensor>();
+            boolean extendAnnotations = !captured.keySet().containsAll(projection.selected());
+            if (!extendAnnotations)
+                graphAnnotations = projection.resolve(executable, captured, configurations, Optional.empty());
+            if (author) {
+                // Replay private roots in declaration order, just like revision capture. A float TopK may lower
+                // values to a separate gather even when only the indices are published.
+                for (var node : schedule.nodes()) {
+                    boolean tuple = node.getOpType().equals("TopK") && node.getOutputList().stream()
+                            .map(values::get).anyMatch(live::contains);
+                    for (String name : node.getOutputList()) {
+                        var value = values.get(name);
+                        if (value != null && (tuple || live.contains(value)) && !captured.containsKey(value))
+                            extra.add(value);
+                    }
+                }
+            }
+            if (extendAnnotations) {
+                for (var value : projection.selected()) if (!captured.containsKey(value)) extra.add(value);
+            }
+            if (!extra.isEmpty()) {
+                // Visit the original publications first so private expressions append without renumbering.
                 var roots = new ArrayList<>(outputs);
                 roots.addAll(updates.values());
-                for (var value : projection.selected()) if (!mapped.values().containsKey(value)) roots.add(value);
+                roots.addAll(extra);
                 var retained = StateCapture.captureForwardWithValues(CaptureRequest.forward(roots).withInputs(orderedInputs),
                         schema, constants.weights, Map.of(), selected);
                 var expandedGraph = retained.graph().graph().graph();
                 var exportGraph = new Graph(expandedGraph.values(), expandedGraph.nodes(), expandedGraph.inputs(), executable.outputs());
-                graphAnnotations = projection.resolve(exportGraph, retained.values(), configurations, Optional.of(exportGraph));
+                if (author) {
+                    authoredGraph = exportGraph;
+                    captured = retained.values();
+                }
+                if (extendAnnotations)
+                    graphAnnotations = projection.resolve(exportGraph, retained.values(), configurations, Optional.of(exportGraph));
             }
         }
         if (outputs.size() != publicOutputCount)
@@ -645,7 +668,8 @@ final class OnnxImport {
             }
             var artifact = new ModelArtifact(program, snapshot);
             if (!author || outputs.size() != publicOutputCount) return artifact;
-            return OnnxAuthoring.finish(artifact, schedule.nodes(), values, captured, constants.retainedInvocations);
+            return OnnxAuthoring.finish(artifact, schedule.nodes(), values, captured, constants.retainedInvocations,
+                    authoredGraph == null ? inference.graph().graph() : authoredGraph);
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }
@@ -2211,7 +2235,7 @@ final class OnnxImport {
             return rngCurrent = rngInput;
         }
 
-        void retainUsedWeights(List<Tensor> outputs, List<Tensor> annotationRoots, java.util.Collection<String> defaults) {
+        Set<Tensor> retainUsedWeights(List<Tensor> outputs, List<Tensor> annotationRoots, java.util.Collection<String> defaults) {
             var live = Collections.newSetFromMap(new IdentityHashMap<Tensor, Boolean>());
             var pending = new ArrayDeque<>(outputs);
             pending.addAll(annotationRoots);
@@ -2224,6 +2248,7 @@ final class OnnxImport {
             weights.values().removeIf(weight -> !live.contains(weight));
             entries.removeIf(entry -> !weights.containsKey(entry.name()));
             payloads.keySet().retainAll(weights.keySet());
+            return live;
         }
 
         void resolveLiteralInputs(NodeProto node, Map<String, Tensor> values) {

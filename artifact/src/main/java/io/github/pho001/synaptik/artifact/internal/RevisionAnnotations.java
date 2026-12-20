@@ -69,14 +69,14 @@ public final class RevisionAnnotations {
         return Optional.of(result);
     }
 
-    private record Site(UUID id, String name, GraphNode producer, List<ValueId> inputs, ValueId result) {
+    private record Site(UUID id, String name, GraphNode producer, List<ValueId> ports, ValueId result) {
         int rebind(int index, Site target) {
             var value = new ValueId(index);
             if (result.equals(value)) return target.result.value();
-            int port = inputs.indexOf(value);
-            if (port < 0 || port >= target.inputs.size() || port != inputs.lastIndexOf(value))
+            int port = ports.indexOf(value);
+            if (port < 0 || port >= target.ports.size() || port != ports.lastIndexOf(value))
                 throw new IllegalArgumentException("Cannot identify annotated operand of " + name);
-            return target.inputs.get(port).value();
+            return target.ports.get(port).value();
         }
     }
 
@@ -114,6 +114,12 @@ public final class RevisionAnnotations {
         }
         var declarations = new LinkedHashMap<UUID, ModelStructure>();
         collect(source.structure(), declarations);
+        // A tuple owns the annotation of its primary result. Other results may share the same producer.
+        var tuples = new HashMap<UUID, ModelStructure>();
+        for (var use : declarations.values()) {
+            if (use.anchor().isEmpty() && use.attributes().containsKey("blockBoundary") && use.layer().outputs().size() > 1)
+                tuples.put(use.children().getFirst().useId().orElseThrow(), use);
+        }
         var anchored = declarations.values().stream().filter(use -> use.anchor().filter(anchor -> anchor.region().isEmpty()).isPresent()
                 && !use.layer().kind().equals("ScopeInput") && !use.layer().kind().equals("ScopeOutput")).toList();
         var roots = new ArrayList<Tensor>();
@@ -133,6 +139,7 @@ public final class RevisionAnnotations {
         var uses = new HashMap<UUID, Site>();
         var owners = new HashMap<Integer, List<UUID>>();
         for (var use : anchored) {
+            if (use.layer().kind().equals("BlockOutput")) continue;
             var anchor = use.anchor().orElseThrow().result();
             var node = logical.producer(anchor);
             if (node == null || node.operation() instanceof GraphOperation.Alias) continue;
@@ -144,8 +151,15 @@ public final class RevisionAnnotations {
             for (var role : use.stateUses()) operands.add(capture.values().get(state.get(role.slot())));
             // Specializing a mode branch can return its input. Its producer still belongs to the upstream use.
             if (operands.contains(result)) continue;
-            var id = use.useId().orElseThrow();
-            uses.put(id, new Site(id, use.layer().name(), producer, operands, result));
+            var owner = tuples.getOrDefault(use.useId().orElseThrow(), use);
+            if (owner != use) {
+                for (int i = 1; i < owner.layer().outputs().size(); i++) {
+                    var port = owner.children().get(i).anchor().orElseThrow();
+                    operands.add(capture.values().get(values.get(port.result().value())));
+                }
+            }
+            var id = owner.useId().orElseThrow();
+            uses.put(id, new Site(id, owner.layer().name(), producer, operands, result));
             owners.computeIfAbsent(producer.id().value(), unused -> new ArrayList<>()).add(id);
         }
         return new Projection(retained, declarations, uses, owners);
