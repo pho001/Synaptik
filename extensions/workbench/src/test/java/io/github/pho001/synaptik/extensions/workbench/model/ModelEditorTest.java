@@ -2046,10 +2046,11 @@ class ModelEditorTest {
                 var version = assertDoesNotThrow(() -> Artifacts.versionToken(linearFile));
                 button(editor.view(), "Undo").doClick(0);
                 assertTrue(editor.needsSave());
-                var refused = assertThrows(IOException.class, () -> editor.save(linearFile));
-                assertTrue(refused.getMessage().contains("Save As"), refused::getMessage);
-                assertEquals(version, assertDoesNotThrow(() -> Artifacts.versionToken(linearFile)));
+                assertDoesNotThrow(() -> editor.save(linearFile));
+                assertNotEquals(version, assertDoesNotThrow(() -> Artifacts.versionToken(linearFile)));
                 button(editor.view(), "Redo").doClick(0);
+                assertTrue(editor.needsSave());
+                assertDoesNotThrow(() -> editor.save(linearFile));
                 assertFalse(editor.needsSave());
 
                 tree = layoutCatalog(editor, "relu");
@@ -2088,7 +2089,7 @@ class ModelEditorTest {
         }
     }
 
-    @Test void replacesRunWithAnIndependentNativeDraftAndRefusesOriginalAliasOrConflictingSave(@TempDir Path temp)
+    @Test void freshReplacementCanOverwriteTheRunOrAnotherExistingDocument(@TempDir Path temp)
             throws Exception {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
         var model = Model.builder().inputExact(input).input("context", input).named("original").linear(1).build();
@@ -2118,11 +2119,9 @@ class ModelEditorTest {
                 try {
                     assertTrue(replacement.needsSave());
                     assertNull(replacement.path());
-                    assertThrows(IOException.class, () -> replacement.save(original));
-                    assertThrows(IOException.class, () -> replacement.save(alias));
-                    assertThrows(IOException.class, () -> replacement.save(conflict));
-                    assertTrue(replacement.needsSave());
-                    assertNull(replacement.path());
+                    assertDoesNotThrow(() -> replacement.save(original));
+                    assertDoesNotThrow(() -> replacement.save(alias));
+                    assertDoesNotThrow(() -> replacement.save(conflict));
                     assertDoesNotThrow(() -> replacement.save(replacementFile));
                     assertFalse(replacement.needsSave());
                     assertTrue(originalEditor.needsSave(), "the original editor keeps its unsaved layout");
@@ -2136,10 +2135,10 @@ class ModelEditorTest {
         assertTrue(replacement.state().schema().entries().isEmpty());
         assertTrue(replacement.program().training().isEmpty());
         assertTrue(replacement.runSection().isEmpty());
-        assertEquals(version, Artifacts.versionToken(original));
-        assertEquals(version, Artifacts.versionToken(alias));
-        assertEquals(conflictVersion, Artifacts.versionToken(conflict));
-        assertRunPreserved(opened.artifact(), Artifacts.load(original));
+        assertNotEquals(version, Artifacts.versionToken(original));
+        assertNotEquals(conflictVersion, Artifacts.versionToken(conflict));
+        for (var file : List.of(original, alias, conflict))
+            assertEquals(replacement.program(), Artifacts.load(file).program());
         try (var runtime = Runtimes.open(); var predictor = Execution.on(runtime).load(replacement).compileInference()) {
             var result = predictor.run(List.of(HostValue.floats(input.shape(), 1, 2), HostValue.floats(input.shape(), 3, 4)));
             assertArrayEquals(new float[]{1, 2}, result.getFirst().toFloatArray());
@@ -2427,7 +2426,7 @@ class ModelEditorTest {
         }
     }
 
-    @Test void refusesToReplaceExistingLearnedWeightsWhenInputResizeKeepsTheirOwner(@TempDir Path temp) throws Exception {
+    @Test void inputResizeCanReplaceAnExistingModelAndKeepTheOwner(@TempDir Path temp) throws Exception {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
         var model = Model.builder().inputExact(input).named("encoder").linear(2).build();
         var learned = StateSnapshot.copyOf(model.schema(), Map.of(
@@ -2445,22 +2444,21 @@ class ModelEditorTest {
                 control(editor.parameters, JTextField.class, "Input 1 shape").setText("3");
                 button(editor.parameters, "Apply input shapes").doClick(0);
                 assertTrue(editor.needsSave(), editor.status::getText);
-                var refused = assertThrows(IOException.class, () -> editor.save(source));
-                assertTrue(refused.getMessage().contains("Save As"), refused::getMessage);
+                assertDoesNotThrow(() -> editor.save(source));
                 assertDoesNotThrow(() -> editor.save(copy));
             } finally { editor.close(); }
         });
 
-        assertEquals(version, Artifacts.versionToken(source));
-        assertSnapshot(learned, Artifacts.load(source).state());
+        assertNotEquals(version, Artifacts.versionToken(source));
         var resized = Artifacts.load(copy);
+        assertSnapshot(resized.state(), Artifacts.load(source).state());
         var name = "encoder/weight";
         assertEquals(authored(loaded.artifact()).stateSlots().get(name).ownerId(),
                 authored(resized).stateSlots().get(name).ownerId());
         assertEquals(Shape.of(2, 3), resized.state().schema().entry(name).descriptor().shape());
     }
 
-    @Test void originalProtectionTracksAnUpdatedPublicationAfterSaveAs(@TempDir Path temp) throws Exception {
+    @Test void saveAfterUndoCanRemoveStateAtTheOriginalPath(@TempDir Path temp) throws Exception {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
         var original = temp.resolve("original.synmodel");
         var copy = temp.resolve("copy.synmodel");
@@ -2477,17 +2475,54 @@ class ModelEditorTest {
                 assertDoesNotThrow(() -> editor.save(copy));
 
                 button(editor.view(), "Undo").doClick(0);
-                var refused = assertThrows(IOException.class, () -> editor.save(original));
-                assertTrue(refused.getMessage().contains("Save As"), refused::getMessage);
-                assertEquals(version, assertDoesNotThrow(() -> Artifacts.versionToken(original)));
+                assertDoesNotThrow(() -> editor.save(original));
+                assertNotEquals(version, assertDoesNotThrow(() -> Artifacts.versionToken(original)));
             } finally { editor.close(); }
         });
-        var originalState = Artifacts.load(original).state();
-        assertFalse(originalState.schema().entries().isEmpty());
-        assertSnapshot(originalState, Artifacts.load(copy).state());
+        assertTrue(Artifacts.load(original).state().schema().entries().isEmpty());
+        assertFalse(Artifacts.load(copy).state().schema().entries().isEmpty());
     }
 
-    @Test void freshDraftFirstSaveIsCreateOnlyButLaterSaveAsMayReplaceAnUnrelatedArtifact(@TempDir Path temp) throws Exception {
+    @Test void firstSaveOfAnImportAndReplacementOfATrainedHeadUseTheChosenPath(@TempDir Path temp) throws Exception {
+        var input = temp.resolve("linear.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/named-linear-relu.onnx")) {
+            Files.copy(stream, input);
+        }
+        var imported = ModelFixtures.load(input);
+        var target = temp.resolve("existing.synmodel");
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).named("encoder").linear(4).named("head").linear(2).build();
+        var trained = monitoredTraining(model);
+        Artifacts.save(target, trained);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, imported, () -> {});
+            try {
+                assertDoesNotThrow(() -> editor.save(target));
+                assertEquals(target, editor.path());
+            } finally { editor.close(); }
+        });
+        assertSnapshot(imported.artifact().state(), Artifacts.load(target).state());
+        RunFiles.save(target, new RunCheckpoint(trained, RunOptions.epochs(1),
+                new BatchSourceState("train", "data", 0, 0, new byte[0]),
+                new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0)));
+        var loaded = ModelFixtures.load(target);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(target, loaded, () -> {});
+            try {
+                assertEquals(target, editor.path());
+                button(canvas(editor), "head").doClick(0);
+                control(editor.parameters, JTextField.class, "New output features").setText("3");
+                button(editor.parameters, "Replace Linear head").doClick(0);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+        var result = Artifacts.load(target);
+        assertTrue(result.runSection().isEmpty());
+        assertTrue(result.program().training().isEmpty());
+        assertEquals(Shape.of(1, 3), authored(result).structure().layer().outputs().getFirst().shape());
+        for (var key : List.of("encoder/weight", "encoder/bias")) assertSlot(trained.state(), result.state(), key);
+    }
+
+    @Test void firstSaveAndSaveAsCanBothReplaceExistingArtifacts(@TempDir Path temp) throws Exception {
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(2));
         var first = temp.resolve("first.synmodel");
         var existing = temp.resolve("existing.synmodel");
@@ -2496,9 +2531,9 @@ class ModelEditorTest {
         SwingUtilities.invokeAndWait(() -> {
             var editor = ModelEditor.newDraft(input, () -> {});
             try {
-                assertThrows(IOException.class, () -> editor.save(existing));
-                assertEquals(originalVersion, assertDoesNotThrow(() -> Artifacts.versionToken(existing)));
-                assertNull(editor.path());
+                assertDoesNotThrow(() -> editor.save(existing));
+                assertNotEquals(originalVersion, assertDoesNotThrow(() -> Artifacts.versionToken(existing)));
+                assertEquals(existing, editor.path());
                 assertDoesNotThrow(() -> editor.save(first));
                 assertDoesNotThrow(() -> editor.save(existing));
                 assertEquals(existing, editor.path());
@@ -2634,8 +2669,7 @@ class ModelEditorTest {
                 }
                 var replacement = replacementEditor(editor);
                 try {
-                    assertThrows(IOException.class, () -> replacement.save(originalPath));
-                    if (captured) assertThrows(IOException.class, () -> replacement.save(copy));
+                    if (!captured) assertThrows(IOException.class, () -> replacement.save(originalPath));
                     assertDoesNotThrow(() -> replacement.save(target));
                 } finally { replacement.close(); }
                 assertFalse(editor.needsSave());
@@ -3373,8 +3407,6 @@ class ModelEditorTest {
             assertEquals(transfer, editor.status.getText(), "renaming must not classify freshly initialized weights as learned");
             assertTrue(labels(editor.parameters).containsAll(List.of("Initialized state", "head/weight", "head/bias")));
             button(editor.view(), "Undo").doClick(0);
-            var refusal = assertThrows(IOException.class, () -> editor.save(input));
-            assertTrue(refusal.getMessage().contains("Save As"), refusal::getMessage);
             assertDoesNotThrow(() -> editor.save(output));
         } finally { editor.close(); }
     }
@@ -4178,8 +4210,6 @@ class ModelEditorTest {
                 control(editor.parameters, JTextField.class, "New output features").setText("3");
                 button(editor.parameters, "Replace Linear head").doClick(0);
                 assertTrue(editor.status.getText().contains("2 initialized"), editor.status::getText);
-                var derivative = assertThrows(IOException.class, () -> editor.save(best));
-                assertTrue(derivative.getMessage().contains("cannot replace the monitored file"), derivative::getMessage);
                 assertDoesNotThrow(() -> editor.save(derivedFile));
             } finally { editor.close(); }
         });
@@ -4196,18 +4226,23 @@ class ModelEditorTest {
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(linkedRun, linkedOpening, () -> {});
             try {
-                button(canvas(editor), "head").doClick(0);
-                control(editor.parameters, JTextField.class, "New output features").setText("3");
-                button(editor.parameters, "Replace Linear head").doClick(0);
                 var middle = assertThrows(IOException.class, () -> editor.save(intermediate));
                 assertTrue(middle.getMessage().contains("cannot replace the monitored file"), middle::getMessage);
                 var refused = assertThrows(IOException.class, () -> editor.save(resolved));
                 assertTrue(refused.getMessage().contains("cannot replace the monitored file"), refused::getMessage);
+                button(canvas(editor), "head").doClick(0);
+                control(editor.parameters, JTextField.class, "New output features").setText("3");
+                button(editor.parameters, "Replace Linear head").doClick(0);
                 assertDoesNotThrow(() -> editor.save(separateEntry));
+                assertDoesNotThrow(() -> editor.save(best));
             } finally { editor.close(); }
         });
-        assertEquals(latestBestVersion, Artifacts.versionToken(monitoredLink));
-        assertTrue(Artifacts.load(separateEntry).runSection().isEmpty());
+        assertNotEquals(latestBestVersion, Artifacts.versionToken(monitoredLink));
+        for (var file : List.of(separateEntry, best)) {
+            var replaced = Artifacts.load(file);
+            assertTrue(replaced.runSection().isEmpty());
+            assertEquals(3L, authored(replaced).structure().layer().outputs().getFirst().shape().toLongArray()[1]);
+        }
 
         var opening = ModelEditor.readSource(original, false);
         var elsewhere = Files.createDirectory(temp.resolve("elsewhere")).resolve("recovered.synmodel");

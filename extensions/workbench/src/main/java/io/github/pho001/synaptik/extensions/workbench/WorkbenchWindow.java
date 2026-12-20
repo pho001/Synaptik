@@ -535,8 +535,7 @@ final class WorkbenchWindow {
                 var existing = opened(target);
                 if (existing != null && existing != workbench)
                     throw new IOException("This document is already open in another tab.");
-                if ((model == null || model.hasSource() || model.path() != null)
-                        && Files.exists(target) && !target.equals(workbench.path()) && JOptionPane.showConfirmDialog(frame,
+                if (Files.exists(target) && !target.equals(workbench.path()) && JOptionPane.showConfirmDialog(frame,
                         "Replace " + name(target) + "?", "Save Document", JOptionPane.YES_NO_OPTION)
                         != JOptionPane.YES_OPTION) return false;
             }

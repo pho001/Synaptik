@@ -147,7 +147,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         opened = loaded;
         checkpoint = loaded.checkpoint();
         var artifact = loaded.artifact();
-        path = loaded.origin() == null || hasTraining(artifact) ? null : editor.source();
+        path = loaded.origin() == null ? null : editor.source();
         draft = new Draft(artifact, loaded.revision(), layoutOf(artifact), inputBindings(artifact), Set.of(), null);
         if (loaded.origin() != null) {
             saved = draft;
@@ -1703,12 +1703,6 @@ final class AuthoredModel implements ModelEditor.GraphContent {
 
     private void message(String text) { editor.status.setText(text); editor.status.setCaretPosition(0); }
 
-    private static boolean hasTraining(ModelArtifact artifact) {
-        var program = artifact.program();
-        return artifact.runSection().isPresent() || program.training().isPresent()
-                || program.statefulTraining().isPresent() || program.evaluation().isPresent();
-    }
-
     @Override public void save(Path target) throws IOException {
         if (!draft.disconnected().isEmpty()) throw new IOException(missingInput());
         var destination = ModelFile.documentPath(target);
@@ -1717,8 +1711,6 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         boolean replacesOriginal = original != null && ArtifactPaths.sameTarget(original.path(), destination);
         boolean replacesCurrent = publication == originalPublication ? replacesOriginal
                 : ArtifactPaths.sameTarget(publication.path(), destination);
-        if (replacesCurrent) protectState(publication, artifact);
-        if (replacesOriginal && originalPublication != publication) protectState(originalPublication, artifact);
         var priorBindings = inputBindings(artifact);
         boolean layoutChanged = !draft.layout().equals(layoutOf(artifact));
         boolean bindingsChanged = !draft.inputBindings().equals(priorBindings);
@@ -1734,8 +1726,8 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         boolean writesOriginalEntry = replacesOriginal && ArtifactPaths.samePublicationPath(original.path(), destination);
         var expected = replacesOriginal ? original : replacesCurrent ? publication : null;
         // Don't probe the alias again: an atomic competing publication can have split a hard link.
-        var version = expected == null && publication != null ? Artifacts.save(destination, runSave.artifact())
-                : Artifacts.replace(destination, expected == null ? null : expected.version(), runSave.artifact());
+        var version = expected == null ? Artifacts.save(destination, runSave.artifact())
+                : Artifacts.replace(destination, expected.version(), runSave.artifact());
         publication = new ModelFile.Origin(destination, version, runSave.artifact());
         if (originalPublication == null || writesOriginalEntry) originalPublication = publication;
         if (runSave.updatesBest()) checkpoint = checkpoint.withOpeningVersion(version);
@@ -1743,31 +1735,5 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         saved = draft;
         message("Ready");
         editor.modelChanged();
-    }
-
-    private static void protectState(ModelFile.Origin publication, ModelArtifact after) throws IOException {
-        var before = publication.artifact();
-        if ((hasTraining(before) && !hasTraining(after)) || !retainsState(before, after))
-            throw new IOException("Save As a new .synmodel to keep the original model and its state: " + publication.path());
-    }
-
-    private static boolean retainsState(ModelArtifact before, ModelArtifact after) {
-        var oldSlots = before.program().source().orElseThrow().stateSlots();
-        var newSlots = after.program().source().orElseThrow().stateSlots();
-        if (!newSlots.entrySet().containsAll(oldSlots.entrySet())) return false;
-        var oldState = before.state();
-        var newState = after.state();
-        if (oldState == newState) return true;
-        var revisedEntries = newState.schema().entries();
-        int slot = 0;
-        for (var entry : oldState.schema().entries()) {
-            var name = entry.name();
-            while (slot < revisedEntries.size() && revisedEntries.get(slot).name().compareTo(name) < 0) slot++;
-            if (slot == revisedEntries.size() || !entry.equals(revisedEntries.get(slot++))) return false;
-            var original = oldState.data(name);
-            var revised = newState.data(name);
-            if (!original.equals(revised) && original.mismatch(revised) != -1) return false;
-        }
-        return true;
     }
 }

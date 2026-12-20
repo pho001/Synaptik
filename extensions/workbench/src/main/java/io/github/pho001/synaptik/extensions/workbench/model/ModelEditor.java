@@ -5,7 +5,6 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.ValueType;
-import io.github.pho001.synaptik.execution.ArtifactPaths;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.extensions.workbench.WorkbenchDocument;
 import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
@@ -25,7 +24,6 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -94,7 +92,6 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     private final Path source;
-    private final List<Path> protectedSources;
     private final Runnable changed;
     private final JPanel root = new JPanel(new BorderLayout());
     private final JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 4));
@@ -155,7 +152,7 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     static ModelEditor newDraft(TensorDescriptor input, Runnable changed) {
-        return draft(ModelRevision.createNative(List.of(input), precisionFor(input.dataType())), List.of(), changed);
+        return draft(ModelRevision.createNative(List.of(input), precisionFor(input.dataType())), changed);
     }
 
     public ModelEditor replacementDraft(Runnable changed) {
@@ -163,17 +160,13 @@ public final class ModelEditor implements WorkbenchDocument {
             throw new IllegalStateException("The structured model has no editable tensor network to replace.");
         if (!(content instanceof GraphContent graph)) throw new IllegalStateException("No model is ready to replace.");
         var signature = graph.inputSignature();
-        var paths = new LinkedHashSet<>(protectedSources);
-        if (source != null) paths.add(source);
-        if (path() != null) paths.add(path());
-        return draft(ModelRevision.createNative(signature.inputs(), signature.names(), signature.precision()),
-                List.copyOf(paths), changed);
+        return draft(ModelRevision.createNative(signature.inputs(), signature.names(), signature.precision()), changed);
     }
 
-    private static ModelEditor draft(ModelRevision revision, List<Path> protectedSources, Runnable changed) {
+    private static ModelEditor draft(ModelRevision revision, Runnable changed) {
         var artifact = revision.build(false).artifact();
         return new ModelEditor(null, new Loaded(artifact, ModelRevision.open(artifact), null, null),
-                changed, Map.of(), protectedSources);
+                changed, Map.of());
     }
 
     private static PrecisionPolicy precisionFor(DataType type) {
@@ -190,13 +183,7 @@ public final class ModelEditor implements WorkbenchDocument {
     public ModelEditor(Runnable changed) { this(null, null, changed); }
 
     public ModelEditor(Path source, Source loaded, Runnable changed, Map<Integer, ModelEditor.InputFeatures> inputSources) {
-        this(source, loaded, changed, inputSources, List.of());
-    }
-
-    private ModelEditor(Path source, Source loaded, Runnable changed, Map<Integer, InputFeatures> inputSources,
-                        List<Path> protectedSources) {
         this.source = source;
-        this.protectedSources = protectedSources;
         this.changed = changed;
         content = switch (loaded) {
             case Loaded synaptik -> synaptik.artifact().program().source().isPresent()
@@ -360,7 +347,6 @@ public final class ModelEditor implements WorkbenchDocument {
 
     public boolean editable() { return content instanceof AuthoredModel; }
     public boolean hasModel() { return content != null; }
-    public boolean hasSource() { return source != null; }
     public Path source() { return source; }
 
     @Override public JPanel view() { return root; }
@@ -369,13 +355,8 @@ public final class ModelEditor implements WorkbenchDocument {
     @Override public boolean needsSave() { return content != null && content.needsSave(); }
     @Override public void save(Path target) throws IOException {
         if (content == null) throw new IOException("Choose a model to save.");
-        if (!protectedSources.isEmpty()) {
-            var destination = ModelFile.documentPath(target);
-            for (var original : protectedSources) {
-                if (ArtifactPaths.sameTarget(original, destination))
-                    throw new IOException("Save the new network to a different file to keep the original model: " + original);
-            }
-        }
+        if (!target.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(EXTENSION))
+            throw new IOException("Choose a .synmodel destination for a native model.");
         content.save(target);
     }
     @Override public void close() {
