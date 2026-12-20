@@ -5,16 +5,23 @@ import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.RuntimeDescriptor;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.Set;
 import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -60,6 +67,43 @@ class RuntimeProfileTest {
             assertEquals(target, RuntimeOptimization.savedSelection(bad).orElseThrow());
             assertThrows(IllegalArgumentException.class, () -> RuntimeOptimization.restore(target, settings, workload, bad));
         }
+    }
+
+    @Test void numericalCheckAndPinnedBindingsFollowTheDeclaredDevicePolicy() {
+        var reference = RuntimeConfiguration.cpu("demo");
+        var lowering = Runtimes.catalog().getFirst().targets().getFirst().profiles().getFirst().target();
+        var profiles = List.of(new RuntimeDescriptor.Profile("Base", Map.of(), lowering),
+                new RuntimeDescriptor.Profile("Fast", Map.of("driver", "plugin", "digest", "a"), lowering));
+        var device = new RuntimeDescriptor.Target("accelerator", "gpu", profiles,
+                Set.of("driver", "digest"), Optional.of(reference));
+        var catalog = List.of(new RuntimeDescriptor("demo", "1", List.of(device)));
+        var request = new RuntimeConfiguration("demo", "accelerator", 0, Map.of());
+        var settings = new RuntimeOptimization.Settings(RuntimeOptimization.Autotuning.ON, 30, false);
+        var candidates = RuntimeOptimization.candidates(request, settings, catalog);
+        assertEquals(2, candidates.size());
+        assertTrue(candidates.stream().allMatch(item -> reference.equals(item.reference())));
+        var pinned = request.option("driver", "private").option("digest", "b");
+        var explicit = RuntimeOptimization.candidates(pinned, settings, catalog);
+        assertEquals(1, explicit.size());
+        assertEquals(pinned, explicit.getFirst().target());
+        assertNull(explicit.getFirst().reference());
+
+        var selected = candidates.getLast().target();
+        var checked = measurement(settings, selected, "DEMO CPU parity");
+        assertSame(checked, RuntimeOptimization.compatible(checked, request, candidates));
+        assertNull(RuntimeOptimization.compatible(measurement(settings, selected, ""), request, candidates));
+        assertNull(RuntimeOptimization.compatible(measurement(settings, request, "DEMO CPU parity"), request, candidates));
+        assertNull(RuntimeOptimization.compatible(measurement(settings, selected.option("digest", "b"), "DEMO CPU parity"),
+                request, candidates));
+    }
+
+    private static RuntimeOptimization.Result measurement(RuntimeOptimization.Settings settings,
+                                                           RuntimeConfiguration selected, String verification) {
+        var attempt = new RuntimeOptimization.Attempt("DEMO / ACCELERATOR / Fast", RuntimeOptimization.Outcome.MEASURED,
+                OptionalLong.of(30), OptionalLong.of(5), OptionalLong.empty(), "{digest=a, driver=plugin}", verification);
+        var profile = new RuntimeOptimization.Profile("demo", "accelerator", settings, selected, "Device", "Fast",
+                30, OptionalLong.of(5), List.of(attempt));
+        return new RuntimeOptimization.Result(profile, Map.of(), true);
     }
 
     @Test void automaticRequestCannotBeRestoredAsItsOwnDevice() throws Exception {

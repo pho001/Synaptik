@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -36,12 +37,15 @@ public final class XlaBackend implements RuntimeProvider {
 
     @Override public String id() { return "xla"; }
     @Override public RuntimeDescriptor descriptor() {
+        var cpu = cpuProfile(DEFAULT_OPTIONS);
+        var reference = new RuntimeConfiguration(id(), "cpu", 0, cpu.parameters());
         return new RuntimeDescriptor(id(), "profile-v2/" + RuntimeDescriptor.resourceVersion(XlaBackend.class,
                 "/io/github/pho001/synaptik/xla/internal/native/toolchain.properties",
                 "/io/github/pho001/synaptik/xla/internal/native/graft-metal.properties"), List.of(
                 new RuntimeDescriptor.Target("cpu", "cpu", List.of(
-                        cpuProfile(DEFAULT_OPTIONS), cpuProfile(DEFAULT_OPTIONS.optimizationLevel(2)))),
-                new RuntimeDescriptor.Target("metal", "gpu", metalProfiles())));
+                        cpu, cpuProfile(DEFAULT_OPTIONS.optimizationLevel(2)))),
+                new RuntimeDescriptor.Target("metal", "gpu", metalProfiles(),
+                        Set.of("library", "sha256"), Optional.of(reference))));
     }
 
     private static RuntimeDescriptor.Profile cpuProfile(XlaRuntimeOptions options) {

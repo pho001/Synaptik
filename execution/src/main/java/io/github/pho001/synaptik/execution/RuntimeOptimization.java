@@ -216,9 +216,8 @@ public final class RuntimeOptimization {
     public record Attempt(String target, Outcome outcome, OptionalLong preparationNanos, OptionalLong medianBatchNanos,
                           OptionalLong elapsedNanos, String parameters, String details) {}
 
-    private record Candidate(RuntimeConfiguration target, String name, boolean additional) {}
+    record Candidate(RuntimeConfiguration target, String name, boolean additional, RuntimeConfiguration reference) {}
     private record Measurement(Candidate candidate, String device, long compileNanos, long medianNanos) {}
-    private static final String METAL_VALIDATION = "XLA CPU parity";
     private static final int MAX_REUSABLE_CANDIDATES = 128;
 
     /**
@@ -271,23 +270,25 @@ public final class RuntimeOptimization {
         Objects.requireNonNull(cancelled); Objects.requireNonNull(progress);
         check(cancelled);
         var catalog = Runtimes.catalog();
-        boolean metalParity = requiresMetalParity(requested, settings, catalog);
-        String fingerprint = fingerprint(requested, settings, workload, catalog, metalParity);
+        String fingerprint = fingerprint(requested, settings, workload, catalog);
+        var candidates = eligibleCandidates(requested, settings, catalog);
         Path cache = cacheDirectory == null ? null : cacheDirectory.resolve(fingerprint + ".properties");
         if (!settings.refresh()) {
-            var reused = compatible(reuse(saved, fingerprint),
-                    requested, settings, catalog, metalParity);
+            var reused = compatible(reuse(saved, fingerprint), requested, candidates);
             if (reused == null && cache != null)
-                reused = compatible(reuse(read(cache), fingerprint), requested, settings, catalog, metalParity);
+                reused = compatible(reuse(read(cache), fingerprint), requested, candidates);
             if (reused != null) { progress.accept("Using saved optimization profile"); return reused; }
         }
-        var candidates = eligibleCandidates(requested, settings, catalog);
         // Explicit selections keep their existing compilation path unless tuning/measurement is requested.
         if (!requiresMeasurement(requested, settings)) {
             var selected = candidates.getFirst();
             return result(requested, settings, fingerprint, unmeasured(selected), List.of(), false);
         }
-        var parity = metalParity ? new MetalParity(workload, catalog) : null;
+        var references = new HashMap<RuntimeConfiguration, ReferenceCheck>();
+        for (var candidate : candidates) {
+            if (candidate.reference() != null)
+                references.computeIfAbsent(candidate.reference(), target -> new ReferenceCheck(workload, target));
+        }
         long started = System.nanoTime();
         long budget = settings.budgetSeconds() * 1_000_000_000L;
         Measurement best = null;
@@ -304,11 +305,12 @@ public final class RuntimeOptimization {
                     + " (" + (attempts.size() + 1) + "/" + candidates.size() + ")");
             long attemptStarted = System.nanoTime();
             try {
-                boolean verify = metalParity && isXlaMetal(candidate.target());
+                boolean verify = candidate.reference() != null;
+                var parity = references.get(verify ? candidate.reference() : candidate.target());
                 var measured = measure(candidate, workload, parity, verify, cancelled);
                 attempts.add(new Attempt(target, Outcome.MEASURED, OptionalLong.of(measured.compileNanos()),
                         OptionalLong.of(measured.medianNanos()), OptionalLong.of(System.nanoTime() - attemptStarted),
-                        parameters(candidate), verify ? METAL_VALIDATION : ""));
+                        parameters(candidate), verify ? validationLabel(candidate.reference()) : ""));
                 if (best == null || measured.medianNanos() < best.medianNanos()) best = measured;
             } catch (CancellationException failure) { throw failure; }
             catch (RuntimeException | LinkageError failure) {
@@ -354,33 +356,7 @@ public final class RuntimeOptimization {
                 || request.deviceType().equals(target.deviceType());
     }
 
-    private static boolean isXlaMetal(RuntimeConfiguration target) {
-        return target.provider().equals("xla") && target.deviceType().equals("metal");
-    }
-
-    private static boolean hasNativeBinding(Map<String, String> options) {
-        return options.containsKey("library") || options.containsKey("sha256");
-    }
-
-    private static boolean requiresMetalParity(RuntimeConfiguration request, Settings settings, List<RuntimeDescriptor> catalog) {
-        if (settings.autotuning() != Autotuning.ON || hasNativeBinding(request.options())
-                || !(request.provider().equals("xla") || request.provider().equals("auto"))) return false;
-        for (var provider : catalog) {
-            if (!provider.id().equals("xla")) continue;
-            for (var target : provider.targets()) {
-                if (!target.deviceType().equals("metal") || !selectsDevice(request, target)) continue;
-                var profiles = target.profiles();
-                if (hasNativeBinding(profiles.getFirst().parameters())) continue;
-                for (int i = 1; i < profiles.size(); i++) {
-                    var parameters = profiles.get(i).parameters();
-                    if (parameters.containsKey("library") && parameters.containsKey("sha256")) return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static List<Candidate> candidates(RuntimeConfiguration request, Settings settings, List<RuntimeDescriptor> catalog) {
+    static List<Candidate> candidates(RuntimeConfiguration request, Settings settings, List<RuntimeDescriptor> catalog) {
         var defaults = new ArrayList<Candidate>(); var extra = new ArrayList<Candidate>();
         for (var provider : catalog) {
             if (!request.provider().equals("auto") && !request.provider().equals(provider.id())) continue;
@@ -388,24 +364,26 @@ public final class RuntimeOptimization {
                 if (!selectsDevice(request, target)) continue;
                 var base = new RuntimeConfiguration(provider.id(), target.deviceType(), request.deviceOrdinal(), request.options());
                 var profiles = target.profiles();
+                boolean compare = settings.autotuning() == Autotuning.ON && target.supportsAutotuning()
+                        && !target.pinned(request.options());
+                var reference = compare ? target.tuningReference().orElse(null) : null;
                 var parameters = new HashMap<>(profiles.getFirst().parameters()); parameters.putAll(request.options());
                 defaults.add(new Candidate(new RuntimeConfiguration(base.provider(), base.deviceType(), base.deviceOrdinal(), parameters),
-                        parameters.equals(profiles.getFirst().parameters()) ? profiles.getFirst().name() : "Explicit parameters", false));
-                // An explicitly pinned plugin binding must not be replaced by a process-configured one.
-                if (settings.autotuning() == Autotuning.ON && !(isXlaMetal(base) && hasNativeBinding(request.options()))) {
+                        parameters.equals(profiles.getFirst().parameters()) ? profiles.getFirst().name() : "Explicit parameters", false, reference));
+                if (compare) {
                     for (int i = 1; i < profiles.size(); i++) {
                         var profile = profiles.get(i); parameters = new HashMap<>(request.options()); parameters.putAll(profile.parameters());
-                        extra.add(new Candidate(new RuntimeConfiguration(base.provider(), base.deviceType(), base.deviceOrdinal(), parameters), profile.name(), true));
+                        extra.add(new Candidate(new RuntimeConfiguration(base.provider(), base.deviceType(), base.deviceOrdinal(), parameters), profile.name(), true, reference));
                     }
                 }
             }
         }
         if (defaults.isEmpty() && !request.provider().equals("auto") && !Set.of("auto", "cpu", "gpu").contains(request.deviceType()))
-            defaults.add(new Candidate(request, "Explicit target", false));
+            defaults.add(new Candidate(request, "Explicit target", false, null));
         defaults.addAll(extra); return List.copyOf(defaults);
     }
 
-    private static Measurement measure(Candidate candidate, Workload workload, MetalParity parity, boolean verify,
+    private static Measurement measure(Candidate candidate, Workload workload, ReferenceCheck parity, boolean verify,
                                        BooleanSupplier cancelled) {
         check(cancelled);
         if (verify) parity.checkAvailable();
@@ -487,31 +465,32 @@ public final class RuntimeOptimization {
 
     private record TrainingReference(long step, List<HostValue> losses, StateSnapshot state) {}
 
-    // At most one CPU traversal, retained as detached host results so each Metal candidate opens only once.
-    private static final class MetalParity {
+    private static String validationLabel(RuntimeConfiguration reference) {
+        return reference.provider().toUpperCase(Locale.ROOT) + " " + reference.deviceType().toUpperCase(Locale.ROOT) + " parity";
+    }
+
+    // Keep one detached reference per target across candidates in this selection.
+    private static final class ReferenceCheck {
         private final Workload workload;
         private final RuntimeConfiguration target;
         private TrainingReference training;
         private List<List<HostValue>> inference;
         private IllegalStateException unavailable;
 
-        private MetalParity(Workload workload, List<RuntimeDescriptor> catalog) {
+        private ReferenceCheck(Workload workload, RuntimeConfiguration target) {
             this.workload = workload;
-            var parameters = catalog.stream().filter(provider -> provider.id().equals("xla"))
-                    .flatMap(provider -> provider.targets().stream()).filter(device -> device.deviceType().equals("cpu"))
-                    .findFirst().map(device -> device.profiles().getFirst().parameters()).orElse(Map.of());
-            this.target = new RuntimeConfiguration("xla", "cpu", 0, parameters);
+            this.target = target;
         }
 
         private boolean missing() { return training == null && inference == null; }
         private boolean needsCapture(RuntimeConfiguration candidate) { return unavailable == null && missing() && target.equals(candidate); }
         private void referenceFailed(Throwable failure) {
-            unavailable = new IllegalStateException("XLA CPU reference unavailable: " + diagnostic(failure), failure);
+            unavailable = new IllegalStateException(validationLabel(target) + " reference unavailable: " + diagnostic(failure), failure);
         }
         private void checkAvailable() { if (unavailable != null) throw unavailable; }
 
-        // A matching CPU candidate can supply the reference during its own first warmup.
-        // Otherwise open a private reference only once an eligible Metal session has compiled.
+        // A matching candidate can supply the reference during its own first warmup.
+        // Otherwise open a private reference only once a candidate session has compiled.
         private long prepare(BooleanSupplier cancelled) {
             checkAvailable();
             if (!missing()) return 0;
@@ -549,7 +528,7 @@ public final class RuntimeOptimization {
 
         private void verifyTraining(TrainingSession session, long step, BooleanSupplier cancelled) {
             if (step != training.step())
-                throw new IllegalArgumentException(METAL_VALIDATION + " changed initial pending gradient batches");
+                throw new IllegalArgumentException(validationLabel(target) + " changed initial pending gradient batches");
             int index = 0;
             for (var batch : workload.batches()) {
                 check(cancelled);
@@ -561,7 +540,7 @@ public final class RuntimeOptimization {
             var actual = session.snapshot();
             var expected = training.state();
             if (!expected.schema().equals(actual.schema()))
-                throw new IllegalArgumentException(METAL_VALIDATION + " changed the final training state schema");
+                throw new IllegalArgumentException(validationLabel(target) + " changed the final training state schema");
             for (var entry : expected.schema().entries())
                 compare("state/" + entry.name(), entry.descriptor(), expected.data(entry.name()), actual.data(entry.name()), cancelled);
         }
@@ -582,26 +561,26 @@ public final class RuntimeOptimization {
                 var actual = session.run(batch.inputs());
                 var expected = inference.get(index);
                 if (expected.size() != actual.size())
-                    throw new IllegalArgumentException(METAL_VALIDATION + " changed the output count for batch " + index);
+                    throw new IllegalArgumentException(validationLabel(target) + " changed the output count for batch " + index);
                 for (int output = 0; output < expected.size(); output++)
                     compareValue("output/" + index + "/" + output, expected.get(output), actual.get(output), cancelled);
                 index++;
             }
         }
-    }
 
-    private static void compareValue(String name, HostValue expected, HostValue actual, BooleanSupplier cancelled) {
-        if (!expected.descriptor().equals(actual.descriptor()))
-            throw new IllegalArgumentException(METAL_VALIDATION + " changed the tensor type or shape: " + name);
-        compare(name, expected.descriptor(), expected.data(), actual.data(), cancelled);
-    }
+        private void compareValue(String name, HostValue expected, HostValue actual, BooleanSupplier cancelled) {
+            if (!expected.descriptor().equals(actual.descriptor()))
+                throw new IllegalArgumentException(validationLabel(target) + " changed the tensor type or shape: " + name);
+            compare(name, expected.descriptor(), expected.data(), actual.data(), cancelled);
+        }
 
-    private static void compare(String name, TensorDescriptor descriptor, MemorySegment expected, MemorySegment actual,
-                                BooleanSupplier cancelled) {
-        check(cancelled);
-        try { RuntimeTransition.compare(name, descriptor, expected, actual); }
-        catch (IllegalArgumentException mismatch) {
-            throw new IllegalArgumentException(METAL_VALIDATION + ": " + mismatch.getMessage(), mismatch);
+        private void compare(String name, TensorDescriptor descriptor, MemorySegment expected, MemorySegment actual,
+                                    BooleanSupplier cancelled) {
+            check(cancelled);
+            try { RuntimeTransition.compare(name, descriptor, expected, actual); }
+            catch (IllegalArgumentException mismatch) {
+                throw new IllegalArgumentException(validationLabel(target) + ": " + mismatch.getMessage(), mismatch);
+            }
         }
     }
 
@@ -737,22 +716,19 @@ public final class RuntimeOptimization {
         return new Result(profile, configuration, true);
     }
 
-    private static Result compatible(Result reused, RuntimeConfiguration requested, Settings settings,
-                                     List<RuntimeDescriptor> catalog, boolean metalParity) {
+    static Result compatible(Result reused, RuntimeConfiguration requested, List<Candidate> available) {
         if (reused == null) return null;
         var selected = reused.selected();
-        var available = candidates(requested, settings, catalog);
-        // An unmeasured explicit request may omit the provider's default profile parameters.
-        if (!available.isEmpty() && !metalParity && concrete(requested) && selected.equals(requested)
-                && reused.profile().medianBatchNanos().isEmpty()) return reused;
+        if (!available.isEmpty() && concrete(requested) && selected.equals(requested)
+                && reused.profile().medianBatchNanos().isEmpty() && available.getFirst().reference() == null) return reused;
         for (var candidate : available) {
             if (!candidate.target().equals(selected)) continue;
-            if (!metalParity || !isXlaMetal(selected)) return reused;
+            if (candidate.reference() == null) return reused;
             if (!candidate.name().equals(reused.profile().name())) continue;
             String target = label(candidate), parameters = parameters(candidate);
             for (var attempt : reused.profile().attempts()) {
                 if (target.equals(attempt.target()) && parameters.equals(attempt.parameters())
-                        && attempt.outcome() == Outcome.MEASURED && METAL_VALIDATION.equals(attempt.details()))
+                        && attempt.outcome() == Outcome.MEASURED && validationLabel(candidate.reference()).equals(attempt.details()))
                     return reused;
             }
         }
@@ -774,18 +750,16 @@ public final class RuntimeOptimization {
     public static Result restore(RuntimeConfiguration requested, Settings settings, Workload workload,
                                  Map<String, String> saved) {
         var catalog = Runtimes.catalog();
-        boolean metalParity = requiresMetalParity(requested, settings, catalog);
-        String fingerprint = fingerprint(requested, settings, workload, catalog, metalParity);
-        var restored = compatible(reuse(saved, fingerprint),
-                requested, settings, catalog, metalParity);
+        String fingerprint = fingerprint(requested, settings, workload, catalog);
+        var available = candidates(requested, settings, catalog);
+        var restored = compatible(reuse(saved, fingerprint), requested, available);
         if (restored != null) return restored;
-        if (hasProfile(saved) || !concrete(requested) || metalParity)
+        if (hasProfile(saved) || !concrete(requested) || available.stream().anyMatch(candidate -> candidate.reference() != null))
             throw new IllegalArgumentException("Saved profile unavailable for this configuration or machine. "
                     + "Use Change execution settings or Rebenchmark / retune before resuming.");
         // A concrete target can be requested without a measured profile.
-        var explicit = candidates(requested, new Settings(Autotuning.OFF, settings.budgetSeconds(), false), catalog);
-        if (explicit.isEmpty()) throw new IllegalArgumentException("Saved compiler/device is not installed; use Change execution settings before resuming");
-        return result(requested, settings, fingerprint, unmeasured(new Candidate(requested, "Explicit target", false)), List.of(), false);
+        if (available.isEmpty()) throw new IllegalArgumentException("Saved compiler/device is not installed; use Change execution settings before resuming");
+        return result(requested, settings, fingerprint, unmeasured(new Candidate(requested, "Explicit target", false, null)), List.of(), false);
     }
 
     private static boolean hasProfile(Map<String, String> values) {
@@ -812,16 +786,18 @@ public final class RuntimeOptimization {
                 values.get("optimization.selected.device"), Integer.parseInt(values.get("optimization.selected.ordinal")), options));
     }
     private static String fingerprint(RuntimeConfiguration request, Settings settings, Workload workload,
-                                      List<RuntimeDescriptor> catalog, boolean metalParity) {
+                                      List<RuntimeDescriptor> catalog) {
         String identity = Artifacts.programFingerprint(workload.model().program());
         String text = "synaptik-profile-v2\n" + identity + "\n" + request.provider() + "/" + request.deviceType() + "/" + request.deviceOrdinal()
                 + new TreeMap<>(request.options()) + "\n" + settings.autotuning() + "/" + settings.budgetSeconds() + "\n" + workload.training() + "/" + workload.accumulationSteps() + "\n"
                 + workload.sourceIdentity() + "\n" + workload.batches().stream().map(b -> b.inputs().stream().map(HostValue::descriptor).toList()).toList()
                 + "\nvalidation=" + workload.validationBatches().stream().map(b -> b.inputs().stream().map(HostValue::descriptor).toList()).toList()
                 + "\n" + catalog.stream().map(p -> p.id() + "/" + p.version() + p.targets().stream().map(t -> t.deviceType() + "/" + t.deviceClass()
+                        + t.bindingOptions().stream().sorted().toList()
+                        + t.tuningReference().map(ref -> ref.provider() + "/" + ref.deviceType() + "/" + ref.deviceOrdinal()
+                                + new TreeMap<>(ref.options())).orElse("")
                         + t.profiles().stream().map(profile -> profile.name() + new TreeMap<>(profile.parameters())).toList()).toList()).toList() + "\n" + hostIdentity()
-                + (catalog.stream().anyMatch(p -> p.version().equals("unversioned")) ? "/" + ProcessHandle.current().pid() : "")
-                + (metalParity ? "\nmetal-validation=xla-cpu-parity-v1" : "");
+                + (catalog.stream().anyMatch(p -> p.version().equals("unversioned")) ? "/" + ProcessHandle.current().pid() : "");
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8))); }
         catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
     }

@@ -207,6 +207,10 @@ class IreeBackendTest {
     @Test
     void coldCpuProfileProducesAModuleForTheLiveDevice() {
         var provider = new IreeBackend();
+        for (var device : provider.descriptor().targets()) {
+            assertTrue(device.bindingOptions().isEmpty());
+            assertTrue(device.tuningReference().isEmpty());
+        }
         var profile = provider.descriptor().targets().stream()
                 .filter(target -> target.deviceType().equals("cpu")).findFirst().orElseThrow().profiles().stream()
                 .filter(candidate -> "3".equals(candidate.parameters().get("optimization-level"))).findFirst().orElseThrow();

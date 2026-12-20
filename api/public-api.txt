@@ -664,9 +664,11 @@ APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor#versio
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#name:java.lang.String position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#parameters:java.util.Map<java.lang.String,java.lang.String> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#target:io.github.pho001.synaptik.stablehlo.StableHloTarget position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#bindingOptions:java.util.Set<java.lang.String> position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#deviceClass:java.lang.String position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#deviceType:java.lang.String position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#profiles:java.util.List<io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile> position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#tuningReference:java.util.Optional<io.github.pho001.synaptik.runtime.RuntimeConfiguration> position=4
 APPLICATION COMPONENT io.github.pho001.synaptik.signal.Filters.WienerResult#gain:io.github.pho001.synaptik.tensor.Tensor position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.signal.Filters.WienerResult#signal:io.github.pho001.synaptik.tensor.Tensor position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.signal.FirDesign.KaiserOrder#beta:double position=1
@@ -1629,6 +1631,7 @@ APPLICATION CTOR io.github.pho001.synaptik.runtime.RuntimeConfiguration#<init>(j
 APPLICATION CTOR io.github.pho001.synaptik.runtime.RuntimeDescriptor#<init>(java.lang.String,java.lang.String,java.util.List<io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target>):void public
 APPLICATION CTOR io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#<init>(java.lang.String,java.util.Map<java.lang.String,java.lang.String>,io.github.pho001.synaptik.stablehlo.StableHloTarget):void public
 APPLICATION CTOR io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#<init>(java.lang.String,java.lang.String,java.util.List<io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile>):void public
+APPLICATION CTOR io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#<init>(java.lang.String,java.lang.String,java.util.List<io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile>,java.util.Set<java.lang.String>,java.util.Optional<io.github.pho001.synaptik.runtime.RuntimeConfiguration>):void public
 APPLICATION CTOR io.github.pho001.synaptik.signal.Filters.WienerResult#<init>(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):void public
 APPLICATION CTOR io.github.pho001.synaptik.signal.FirDesign.KaiserOrder#<init>(int,double):void public
 APPLICATION CTOR io.github.pho001.synaptik.signal.Iir.Deconvolution#<init>(io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor):void public
@@ -5185,13 +5188,16 @@ APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#n
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#parameters():java.util.Map<java.lang.String,java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#target():io.github.pho001.synaptik.stablehlo.StableHloTarget public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#bindingOptions():java.util.Set<java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#deviceClass():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#deviceType():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#pinned(java.util.Map<java.lang.String,java.lang.String>):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#profiles():java.util.List<io.github.pho001.synaptik.runtime.RuntimeDescriptor.Profile> public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#supportsAutotuning():boolean public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.runtime.RuntimeDescriptor.Target#tuningReference():java.util.Optional<io.github.pho001.synaptik.runtime.RuntimeConfiguration> public
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#catalog():java.util.List<io.github.pho001.synaptik.runtime.RuntimeDescriptor> public static
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#open():io.github.pho001.synaptik.runtime.DeviceRuntime public static
 APPLICATION METHOD io.github.pho001.synaptik.runtime.Runtimes#open(io.github.pho001.synaptik.runtime.RuntimeConfiguration):io.github.pho001.synaptik.runtime.DeviceRuntime public static

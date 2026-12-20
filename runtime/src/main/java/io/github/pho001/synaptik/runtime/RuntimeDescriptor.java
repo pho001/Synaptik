@@ -5,6 +5,8 @@ import io.github.pho001.synaptik.stablehlo.StableHloTarget;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 
 /**
  * Detached, cold compiler catalogue; listing it never admits native code on the host.
@@ -71,19 +73,36 @@ public record RuntimeDescriptor(String id, String version, List<Target> targets)
      * @param deviceType provider selection token, such as {@code cpu} or {@code metal}
      * @param deviceClass exactly {@code cpu} or {@code gpu}
      * @param profiles nonempty ordered candidates; the first is the default
+     * @param bindingOptions request options that pin a native library and disable profile substitution
+     * @param tuningReference independent reference for numerical checks when comparing profiles
      */
-    public record Target(String deviceType, String deviceClass, List<Profile> profiles) {
+    public record Target(String deviceType, String deviceClass, List<Profile> profiles,
+                         Set<String> bindingOptions, Optional<RuntimeConfiguration> tuningReference) {
+        /** Declares ordinary compiler profiles with no library selection or comparison requirement. */
+        public Target(String deviceType, String deviceClass, List<Profile> profiles) {
+            this(deviceType, deviceClass, profiles, Set.of(), Optional.empty());
+        }
+
+        /** {@return whether the request explicitly binds the native implementation} */
+        public boolean pinned(Map<String, String> options) {
+            return bindingOptions.stream().anyMatch(options::containsKey);
+        }
+
         /**
          * Copies a declared device family and its default-first compilation profiles.
          * {@snippet class="io.github.pho001.synaptik.examples.docs.BackendExamples" region="providerContracts"}
          * @param deviceType concrete provider selection token, not a host-detected device
          * @param deviceClass exactly cpu or gpu, used to filter automatic target requests
          * @param profiles copied nonempty default-first list of compiler option candidates
+         * @param bindingOptions provider options that select a particular native library
+         * @param tuningReference target to compare against during automated profile search
          * @throws IllegalArgumentException if the class is invalid or no default profile exists
          */
         public Target {
             if (!List.of("cpu", "gpu").contains(deviceClass)) throw new IllegalArgumentException("Invalid device class");
             profiles = List.copyOf(profiles);
+            bindingOptions = Set.copyOf(bindingOptions);
+            Objects.requireNonNull(tuningReference, "tuningReference");
             if (profiles.isEmpty()) throw new IllegalArgumentException("A target requires a default profile");
         }
         /**

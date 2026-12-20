@@ -210,7 +210,14 @@ class XlaDevicesTest {
             System.setProperty(METALJAX_LIBRARY, directory.resolve("missing/../not-a-plugin.dylib").toString());
             System.setProperty(METALJAX_SHA256, digest);
             assertFalse(Files.exists(library));
-            var profiles = metalProfiles(backend.descriptor());
+            var configured = backend.descriptor();
+            var metal = configured.targets().getLast();
+            assertTrue(metal.pinned(Map.of("library", "explicit")));
+            assertTrue(metal.pinned(Map.of("sha256", digest)));
+            assertFalse(metal.pinned(Map.of()));
+            assertEquals(new RuntimeConfiguration("xla", "cpu", 0, configured.targets().getFirst().profiles().getFirst().parameters()),
+                    metal.tuningReference().orElseThrow());
+            var profiles = metalProfiles(configured);
             assertEquals(List.of(new RuntimeDescriptor.Profile("Graft", Map.of(), graftTarget),
                     new RuntimeDescriptor.Profile("metaljax",
                             Map.of("library", library.toString(), "sha256", digest.toLowerCase(Locale.ROOT)), metaljaxTarget)), profiles);
