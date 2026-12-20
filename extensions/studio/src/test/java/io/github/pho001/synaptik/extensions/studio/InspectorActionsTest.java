@@ -8,8 +8,14 @@ import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunProgress;
+import io.github.pho001.synaptik.execution.run.RunTrace;
+import io.github.pho001.synaptik.execution.run.TrainingRunner;
+import io.github.pho001.synaptik.execution.run.ValidationMonitor;
+import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
+import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
@@ -167,7 +173,7 @@ class InspectorActionsTest {
         assertArrayEquals(before, Files.readAllBytes(input));
     }
 
-    @Test void revisionSaveAsRebasesContinuationAndNeverReplacesAnExistingFile() throws Exception {
+    @Test void revisionSaveAsRebasesContinuationAndCanReplaceAnExistingFile() throws Exception {
         Path source = ExperimentFixture.checkpoint(directory);
         Path data = directory.resolve("source.synbatches");
         var checkpoint = RunFiles.load(source);
@@ -178,7 +184,7 @@ class InspectorActionsTest {
         var original = ArtifactInspection.open(source).document();
         byte[] sourceBytes = Files.readAllBytes(source);
         Path destination = directory.resolve("revisions/renamed.synmodel");
-        var saved = ArtifactInspection.publishRevisionAs(destination, original.model(), source, original.version());
+        var saved = ArtifactInspection.publishRevisionAs(destination, original.model(), source, original.version(), null);
         assertEquals(destination, saved.options().run());
         assertNull(saved.options().model());
 
@@ -192,22 +198,61 @@ class InspectorActionsTest {
         assertEquals(restored.opening(), publication.opening());
         assertEquals(restored.opening().orElseThrow().version(), saved.document().version());
 
-        byte[] savedBytes = Files.readAllBytes(destination);
-        assertThrows(IOException.class, () -> ArtifactInspection.publishRevisionAs(
-                destination, original.model().withoutRunSection(), source, original.version()));
-        assertArrayEquals(savedBytes, Files.readAllBytes(destination));
+        var replaced = ArtifactInspection.publishRevisionAs(
+                destination, original.model().withoutRunSection(), source, original.version(), saved.document().version());
+        assertNull(replaced.document().run());
+        assertTrue(Artifacts.load(destination).runSection().isEmpty());
         assertArrayEquals(sourceBytes, Files.readAllBytes(source));
     }
 
-    @Test void storedSaveAsProtectsRealInputIdentityAndRejectsMissingRunState() throws Exception {
+    @Test void aLiveRunCannotReplaceItsMonitoredBestWithACopy() throws Exception {
+        var best = directory.resolve("newdir/best.synmodel");
+        var source = directory.resolve("active.synmodel");
+        var data = ExperimentFixture.batches(directory.resolve("train.synbatches"), 3);
+        var options = RunOptions.epochs(1).monitor(ValidationMonitor.minimize("loss").saveBest(best));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var train = BatchFiles.open(data); var valid = BatchFiles.open(data);
+             var runner = TrainingRunner.create(runtime, ExperimentFixture.model(), train, valid, options, new RunTrace())) {
+            RunFiles.save(source, runner.checkpoint());
+        }
+        var original = ArtifactInspection.open(source);
+        var document = original.document();
+        assertFalse(Files.exists(best.getParent()));
+        assertThrows(IOException.class, () -> document.saveAs(original.options(), 'w', best));
+        assertFalse(Files.exists(best));
+        Artifacts.save(best, ExperimentFixture.model());
+        var version = Artifacts.open(best).version();
+        assertThrows(IOException.class, () -> document.saveAs(original.options(), 'w', best));
+        assertThrows(IOException.class, () -> ArtifactInspection.publishRevisionAs(
+                best, document.model(), source, document.version(), version));
+        assertEquals(version, Artifacts.open(best).version());
+        assertNull(ArtifactInspection.publishRevisionAs(
+                best, document.model().withoutRunSection(), source, document.version(), version).document().run());
+    }
+
+    @Test void aFileCreatedOrChangedAfterChoosingTheDestinationWins() throws Exception {
+        var path = directory.resolve("race.synmodel");
+        var model = ExperimentFixture.model();
+        Files.writeString(path, "another writer");
+        assertThrows(IOException.class, () -> ArtifactInspection.publishRevisionAs(path, model, null, null, null));
+        var version = Artifacts.versionToken(path);
+        Files.writeString(path, "changed");
+        assertThrows(IOException.class, () -> ArtifactInspection.publishRevisionAs(path, model, null, null, version));
+        assertEquals("changed", Files.readString(path));
+    }
+
+    @Test void storedSaveAsAcceptsTheOriginalDestinationAndRejectsMissingRunState() throws Exception {
         Path input = directory.resolve("model.synmodel"), alias = directory.resolve("same-model.synmodel");
         Artifacts.save(input, trainingModel());
         Files.createLink(alias, input);
         var options = CliOptions.parse("inspect", "--model", input.toString());
         var document = ArtifactInspection.from(Artifacts.load(input), null, "display caption, not a source path");
         byte[] before = Files.readAllBytes(input);
-        assertThrows(IllegalArgumentException.class, () -> document.saveAs(options, 'm', input));
-        assertThrows(IllegalArgumentException.class, () -> document.saveAs(options, 'i', alias));
+        var profile = io.github.pho001.synaptik.extensions.onnx.Onnx.ExportOptions.DEFAULT;
+        assertThrows(IOException.class, () -> document.saveAs(options, 'm', input));
+        assertEquals(input, document.saveAs(options, 'm', input, Artifacts.versionToken(input), profile).path());
+        assertEquals(alias, document.saveAs(options, 'i', alias, Artifacts.versionToken(alias), profile).path());
+        assertTrue(Artifacts.load(alias).program().training().isEmpty());
         Path nonexistent = directory.resolve("not-a-run.synmodel");
         assertThrows(IllegalArgumentException.class, () -> document.saveAs(options, 'w', nonexistent));
         assertFalse(Files.exists(nonexistent));

@@ -61,7 +61,7 @@ class TuiApplicationTest {
             io.send("\r", "ONNX .onnx");
             io.send(DOWN + "\r", "Directory or exact file path");
             io.send("\025" + directory + "\r", "external.ONNX");
-            io.send("/external.ONNX\r\r", "Save imported ONNX as a new .synmodel");
+            io.send("/external.ONNX\r\r", "Save imported ONNX as .synmodel");
             io.send("\r", "[model] external.synmodel");
             var imported = StudioArtifact.loadModel(directory.resolve("external.synmodel"));
             assertTrue(imported.program().training().isEmpty());
@@ -76,6 +76,7 @@ class TuiApplicationTest {
                 original.state());
         var source = directory.resolve("source.ONNX");
         Onnx.write(source, named);
+        Files.createFile(directory.resolve("source.synmodel"));
         Files.createDirectory(directory.resolve("a-folder"));
         Files.createFile(directory.resolve("b-notes.txt"));
         Files.createFile(directory.resolve("c-weights.synmodel"));
@@ -92,14 +93,15 @@ class TuiApplicationTest {
             assertFalse(picker.contains("b-notes.txt"));
             assertFalse(picker.contains("c-weights.synmodel"));
             io.send("/source.ONNX\r\r", source.toRealPath().toString());
-            io.send("\r", "Save imported ONNX as a new .synmodel");
-            io.send("\r", "Selected N0");
+            io.send("\r", "Save imported ONNX as .synmodel");
+            io.send("\r", "Replace existing file");
+            io.send(DOWN + "\r", "Selected N0");
             var imported = StudioArtifact.loadModel(directory.resolve("source.synmodel"));
             assertEquals(named.program().portNames(), imported.program().portNames());
             io.send("2", "features");
 
             io.go("Overview", "EXPERIMENT / Overview");
-            io.send("\r", "PREDICT / Input and output");
+            io.go("Predict", "PREDICT / Input and output");
             io.go("Overview", "EXPERIMENT / Overview");
             io.send("\033OS/Save or export active file\r\r", "SAVE / choose file type");
             io.send("/Export ONNX\r\r\r", "Export ONNX to .onnx");
@@ -209,7 +211,7 @@ class TuiApplicationTest {
         try (var io = new Session(null, null)) {
             io.await("EXPERIMENT / Overview", 0);
             io.send("\033OS/Import ONNX\r\r", "Import ONNX file");
-            io.send(source + "\r", "Save imported ONNX as a new .synmodel");
+            io.send(source + "\r", "Save imported ONNX as .synmodel");
             io.send("\r", "Optional<Sequence<");
             io.await("Sparse<STRING", 0);
             var restored = StudioArtifact.loadModel(directory.resolve("structured.synmodel"));
@@ -232,7 +234,7 @@ class TuiApplicationTest {
             io.send("\033OS/Import ONNX\r\r", "Import ONNX file");
             io.send(incomplete + "\r", missing.getFileName().toString());
             assertFalse(Files.exists(directory.resolve("incomplete.synmodel")));
-            io.send("\025" + complete + "\r", "Save imported ONNX as a new .synmodel");
+            io.send("\025" + complete + "\r", "Save imported ONNX as .synmodel");
             io.send("\r", "[model] complete.synmodel");
             assertSameWeights(model, StudioArtifact.loadModel(directory.resolve("complete.synmodel")));
             assertTrue(io.started.isEmpty());
@@ -254,9 +256,6 @@ class TuiApplicationTest {
             assertTrue(Files.size(destination) < 16 * 1024 * 1024);
             assertEquals((long) elements * Float.BYTES, Files.size(onlySidecar(destination.getParent())));
             assertSameWeights(original, Onnx.read(destination));
-            var collision = assertThrows(IOException.class,
-                    () -> SnapshotFiles.saveNewOnnx(destination, original, Onnx.ExportOptions.DEFAULT));
-            assertEquals("ONNX export already exists: " + destination, collision.getMessage());
             try (var files = Files.list(destination.getParent())) {
                 assertEquals(2, files.count(), "Only the published graph and sidecar should remain");
             }

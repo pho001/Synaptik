@@ -10,6 +10,7 @@ import io.github.pho001.synaptik.execution.ArtifactPaths;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
+import io.github.pho001.synaptik.execution.run.ValidationMonitor;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
@@ -41,7 +42,7 @@ import java.util.OptionalLong;
 /** Detached logical metadata only: browsing never compiles or evaluates the stored program. */
 final class ArtifactInspection {
     record Opened(CliOptions options, ArtifactInspection document) {}
-    record Saved(Path path, List<String> omittedPhases) {}
+    record Saved(Path path, List<String> omittedPhases, Opened current) {}
 
     /** Opens the native document once; its verified contents decide whether Resume is available. */
     static Opened open(Path path) throws IOException {
@@ -49,21 +50,45 @@ final class ArtifactInspection {
         return inspected(path, loaded(Artifacts.open(path), path));
     }
 
-    static Opened publishedModel(Path path, ModelArtifact model, String version) {
-        return inspected(path, new ArtifactInspection(model, null, path.toString(), version));
+    static Opened inspectPublication(Path path, ModelArtifact model, String version) throws IOException {
+        return inspected(path, loaded(new Artifacts.Opened(model, version), path));
     }
 
-    static Opened publishRevisionAs(Path destination, ModelArtifact revision, Path source, String sourceVersion)
-            throws IOException {
+    static Opened publishRevisionAs(Path destination, ModelArtifact revision, Path source, String sourceVersion,
+                                    String destinationVersion) throws IOException {
         destination = destination.toAbsolutePath().normalize();
-        if (revision.runSection().isEmpty())
-            return publishedModel(destination, revision, SnapshotFiles.saveNewModel(destination, revision));
+        boolean current = sameDocument(source, destination);
+        revision = prepareRevision(revision, source, sourceVersion, destination, current);
+        var token = SnapshotFiles.saveModel(destination, revision, current ? sourceVersion : destinationVersion);
+        return inspectPublication(destination, revision, token);
+    }
 
-        var run = RunFiles.decode(new Artifacts.Opened(revision, sourceVersion), source).orElseThrow();
-        var artifact = RunFiles.encode(RunFiles.rebase(run, source, destination));
-        var published = new Artifacts.Opened(artifact, SnapshotFiles.saveNewModel(destination, artifact));
-        // Inspect this publication, not a later replacement at the same path.
-        return inspected(destination, loaded(published, destination));
+    private static boolean sameDocument(Path source, Path destination) throws IOException {
+        return source != null && Files.isDirectory(destination.getParent())
+                && ArtifactPaths.samePublicationPath(source, destination);
+    }
+
+    static ModelArtifact prepareRevision(ModelArtifact revision, Path source, String version,
+                                         Path destination, boolean current) throws IOException {
+        if (revision.runSection().isEmpty()) return revision;
+        var run = loaded(new Artifacts.Opened(revision, version), source).run();
+        return prepareRun(revision, run, source, destination, current);
+    }
+
+    private static ModelArtifact prepareRun(ModelArtifact revision, RunCheckpoint run, Path source,
+                                            Path destination, boolean current) throws IOException {
+        var best = run.options().monitor().flatMap(ValidationMonitor::bestCheckpoint).orElse(null);
+        boolean guarded = run.bestDestinationVersion().isPresent()
+                || run.pendingBestSave().flatMap(RunCheckpoint.PendingBestSave::expectedVersion).isPresent();
+        if (best != null && (!current || guarded)) {
+            Files.createDirectories(destination.getParent());
+            if (ArtifactPaths.followsPublication(best, destination))
+                throw new IOException("A copy of this run cannot replace its monitored checkpoint: " + best);
+        }
+        var rebased = RunFiles.rebase(run, source, destination);
+        // Persist an implicit receipt before an edit changes the copied document's own version.
+        if (rebased == run && !guarded && revision.runSection().isPresent()) return revision;
+        return revision.withRunSection(RunFiles.encode(rebased).runSection().orElseThrow());
     }
 
     private static Opened inspected(Path path, ArtifactInspection document) {
@@ -84,7 +109,7 @@ final class ArtifactInspection {
             throw new IllegalArgumentException("Choose an .onnx filename: " + path);
     }
 
-    /** Saves detached stored state, protecting every configured input by filesystem identity. */
+    /** Publishes the selected phases while keeping training data separate from model outputs. */
     Path saveAs(CliOptions options, char kind, Path destination) throws IOException {
         return saveAs(options, kind, destination, null, Onnx.ExportOptions.DEFAULT).path();
     }
@@ -93,12 +118,11 @@ final class ArtifactInspection {
             throws IOException {
         if (kind != 'w' && kind != 'm' && kind != 'i' && kind != 'o') throw new IllegalArgumentException("Unknown export kind");
         if (kind == 'w' && run() == null) throw new IllegalArgumentException("This file has no saved training run");
-        for (Path source : new Path[] {options.model(), options.run(), options.data(), options.pipeline(),
+        for (Path source : new Path[] {options.data(), options.pipeline(),
                 options.validationData(), options.validationPipeline()}) {
             protect(destination, source);
         }
         if (run() != null) {
-            protect(destination, TrainingConfiguration.path(run().configuration(), "original.model", options.modelOrRun()));
             for (boolean validation : new boolean[] {false, true}) {
                 var source = TrainingConfiguration.savedSource(run(), options.modelOrRun(), validation);
                 protect(destination, source.data());
@@ -108,25 +132,27 @@ final class ArtifactInspection {
                 }
             }
         }
-        boolean replace = expectedVersion != null;
-        if (replace) SnapshotFiles.requireReplaceable(destination);
+        destination = destination.toAbsolutePath().normalize();
         if (kind == 'o') {
             requireOnnxPath(destination);
-            var result = replace ? Onnx.write(destination, model(), Onnx.WeightStorage.AUTO, onnx)
-                    : SnapshotFiles.saveNewOnnx(destination, model(), onnx);
-            return new Saved(replace ? destination : destination.toAbsolutePath().normalize(), result.omittedPhases());
+            if (Files.exists(destination, java.nio.file.LinkOption.NOFOLLOW_LINKS)) SnapshotFiles.requireReplaceable(destination);
+            Files.createDirectories(destination.getParent());
+            var result = expectedVersion == null
+                    ? Onnx.writeNew(destination, model(), Onnx.WeightStorage.AUTO, onnx)
+                    : Onnx.write(destination, model(), Onnx.WeightStorage.AUTO, onnx);
+            return new Saved(destination, result.omittedPhases(), null);
         }
         StudioArtifact.MODEL_FILE.requireName(destination);
-        if (kind == 'w') {
-            var checkpoint = RunFiles.rebase(run(), options.modelOrRun(), destination);
-            if (replace) Artifacts.replace(destination, expectedVersion, RunFiles.encode(checkpoint));
-            else SnapshotFiles.saveNew(destination, checkpoint);
-        } else {
-            var artifact = kind == 'i' ? model().inferenceOnly() : model().withoutRunSection();
-            if (replace) Artifacts.replace(destination, expectedVersion, artifact);
-            else SnapshotFiles.saveNewModel(destination, artifact);
-        }
-        return new Saved(destination, kind == 'i' ? omittedByNativeProjection() : List.of());
+        boolean current = sameDocument(options.modelOrRun(), destination);
+        var artifact = switch (kind) {
+            case 'w' -> prepareRun(model(), run(), options.modelOrRun(), destination, current);
+            case 'i' -> model().inferenceOnly();
+            default -> model().withoutRunSection();
+        };
+        if (version != null && current) expectedVersion = version;
+        var token = SnapshotFiles.saveModel(destination, artifact, expectedVersion);
+        return new Saved(destination, kind == 'i' ? omittedByNativeProjection() : List.of(),
+                current ? inspectPublication(destination, artifact, token) : null);
     }
 
     private List<String> omittedByNativeProjection() {

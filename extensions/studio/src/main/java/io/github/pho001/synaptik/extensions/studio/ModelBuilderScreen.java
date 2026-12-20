@@ -107,6 +107,8 @@ final class ModelBuilderScreen {
     private Version version;
     private RemovalEligibility removalEligibility;
     private WidthEligibility widthEligibility;
+    private ModelRevision eligibilityRevision;
+    private Set<String> convertibleBuffers;
     private NativeEdges edgeEligibility;
     private NativeTransform transform;
     private List<Integer> scopePath = List.of();
@@ -568,7 +570,10 @@ final class ModelBuilderScreen {
                     if (probability != null) {
                         if (version.revision().canChangeDropoutProbability(node.useId().orElseThrow()))
                             properties.add(new InspectorContent.Action("probability", "Probability · " + probability));
-                        else properties.add(new InspectorContent.Field("Probability (read-only)", probability));
+                        else if (version.revision().canReplaceWithTrainingDropout(node.useId().orElseThrow())) {
+                            properties.add(new InspectorContent.Field("Probability (read-only)", probability));
+                            properties.add(new InspectorContent.Action("training-dropout", "Replace with training Dropout…"));
+                        } else properties.add(new InspectorContent.Field("Probability (read-only)", probability));
                     }
                     switch (shapeOperation(node)) {
                         case IndexOperation.Permute permute ->
@@ -607,6 +612,16 @@ final class ModelBuilderScreen {
                                 "GELU approximation · " + geluLabel(block.kind().equals("geluTanhApproximation"))));
                         default -> {}
                     }
+                }
+                if (!node.stateUses().isEmpty()) {
+                    if (eligibilityRevision != version.revision()) {
+                        convertibleBuffers = version.revision().convertibleBuffers();
+                        eligibilityRevision = version.revision();
+                    }
+                    var shown = new java.util.HashSet<String>();
+                    for (var role : node.stateUses()) if (convertibleBuffers.contains(role.slot()) && shown.add(role.slot()))
+                        properties.add(new InspectorContent.Action("parameter/" + role.slot(),
+                                "Convert " + role.role() + " to parameter · " + role.slot()));
                 }
                 properties.add(new InspectorContent.Action("rename-use", "Rename use…"));
             }
@@ -732,6 +747,7 @@ final class ModelBuilderScreen {
             case "activation-axis" -> authoredAxis(true);
             case "activation-parameter" -> authoredNumber(selection().layer().kind().equals("leakyRelu") ? "negativeSlope" : "alpha");
             case "epsilon", "momentum", "probability", "base" -> authoredNumber(action);
+            case "training-dropout" -> replaceDropout();
             case "position-capacity" -> editPositionCapacity();
             case "gelu-approximation" -> geluApproximation();
             case "reduction-axes" -> reductionOptions(false);
@@ -752,7 +768,13 @@ final class ModelBuilderScreen {
                 check();
             }
             default -> {
-                if (action.startsWith("initialization/")) editInitialization(action.substring("initialization/".length()));
+                if (action.startsWith("parameter/")) {
+                    var slot = action.substring("parameter/".length());
+                    var choice = TuiScreens.choose(console, "Convert " + slot + " for every use",
+                            List.of("Trainable", "Frozen"), option -> option);
+                    if (choice != null) applyAuthored(version.revision().withParameters(Map.of(slot, choice.equals("Trainable"))),
+                            selection().useId().orElseThrow(), null);
+                } else if (action.startsWith("initialization/")) editInitialization(action.substring("initialization/".length()));
                 else if (action.startsWith("input-shape/")) editModelInput(Integer.parseInt(action.substring("input-shape/".length())), true);
                 else if (action.startsWith("input-type/")) editModelInput(Integer.parseInt(action.substring("input-type/".length())), false);
                 else if (action.startsWith("publication/")) rewirePublication(Integer.parseInt(action.substring("publication/".length())));
@@ -862,6 +884,19 @@ final class ModelBuilderScreen {
             };
         });
         if (next != null) applyAuthored(next, id, null);
+    }
+
+    private void replaceDropout() throws IOException {
+        var node = selection();
+        var probability = TuiScreens.prompt(console, "Training Dropout probability", node.attributes().get("probability"), text -> {
+            double value = Double.parseDouble(text.strip());
+            if (!(value >= 0 && value < 1)) throw new IllegalArgumentException("Expected 0 <= probability < 1");
+            return value;
+        });
+        if (probability == null) return;
+        var seed = TuiScreens.prompt(console, "Training Dropout seed", "0", text -> Long.parseLong(text.strip()));
+        if (seed != null) applyAuthored(version.revision().withTrainingDropout(node.useId().orElseThrow(), probability, seed),
+                null, null);
     }
 
     private void editPositionCapacity() throws IOException {
@@ -2005,6 +2040,7 @@ final class ModelBuilderScreen {
     }
 
     private ArtifactInspection.Opened publish(Path destination) throws IOException {
+        var version = destination == null ? null : TuiFiles.confirmDestination(console, destination, StudioArtifact.MODEL_FILE);
         ModelArtifact artifact = training() == null ? preflight.artifact() : training();
         var global = console.setGlobalActions(null);
         var local = console.setActions(null);
@@ -2012,7 +2048,7 @@ final class ModelBuilderScreen {
         try {
             return TuiScreens.commit(console, destination == null ? "Save model changes" : "Save new model version",
                     () -> destination == null ? editableFile.save(artifact)
-                            : ArtifactInspection.publishRevisionAs(destination, artifact, source, sourceVersion));
+                            : ArtifactInspection.publishRevisionAs(destination, artifact, source, sourceVersion, version));
         } finally {
             console.setWorkspace(workspace); console.setActions(local); console.setGlobalActions(global);
         }

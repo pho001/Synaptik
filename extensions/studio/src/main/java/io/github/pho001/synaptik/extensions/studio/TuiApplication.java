@@ -1,6 +1,5 @@
 package io.github.pho001.synaptik.extensions.studio;
 
-import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
@@ -219,6 +218,27 @@ final class TuiApplication {
                 : capturedInferenceOnly() ? "Inference model opened. Open Predict to run it."
                 : "Model file opened. Configure shared data and the training plan.";
     }
+    private void adoptPublication(ArtifactInspection.Opened opened, boolean keepSetup) {
+        var previousPlan = plan;
+        var previousPrediction = prediction;
+        var previousModel = model == null ? null : model.options().modelOrRun();
+        var receipt = splitReceipt;
+        var tuning = fineTuningPlan;
+        var reset = fineTuningReset;
+        adopt(new ModelInspector(opened.document(), opened.options()));
+        if (!keepSetup) return;
+        keepPredictionSettings(previousPrediction, previousModel);
+        if (previousPlan.command().equals("resume") && opened.document().run() == null) return;
+        plan = previousPlan;
+        boolean changed = plan.draftChanged();
+        plan.value("model", opened.document().model().program().training().isPresent() ? opened.options().modelOrRun() : "");
+        if (!changed) plan.rememberDraft();
+        plan.optimizationProfile(java.util.Map.of(), "Waiting for confirmed start");
+        splitReceipt = receipt;
+        fineTuningPlan = tuning;
+        fineTuningReset = reset;
+    }
+
     private void open() throws IOException {
         open(null);
     }
@@ -296,13 +316,14 @@ final class TuiApplication {
         if (converted == null || !confirmArtifactReplacement()) return null;
         String filename = source.getFileName().toString();
         var suggested = source.resolveSibling(filename.substring(0, filename.length() - StudioArtifact.ONNX_MODEL.extension().length()) + ".synmodel");
-        return TuiScreens.prompt(console, "Save imported ONNX as a new .synmodel / F2 browses", suggested.toString(),
+        return TuiScreens.prompt(console, "Save imported ONNX as .synmodel / F2 browses", suggested.toString(),
                 path -> TuiFiles.chooseDestination(console, path, StudioArtifact.MODEL_FILE), destination -> {
                     if (destination.isBlank()) throw new IllegalArgumentException("Choose a .synmodel filename");
                     var path = Path.of(destination);
                     StudioArtifact.MODEL_FILE.requireName(path);
+                    var version = TuiFiles.confirmDestination(console, path, StudioArtifact.MODEL_FILE);
                     return TuiScreens.commit(console, "Save imported ONNX model",
-                            () -> ArtifactInspection.publishedModel(path, converted, SnapshotFiles.saveNewModel(path, converted)));
+                            () -> ArtifactInspection.publishRevisionAs(path, converted, null, null, version));
                 });
     }
 
@@ -352,9 +373,8 @@ final class TuiApplication {
                     case IMPORT_ONNX, "New Model...", "Open…", "Go to Model", "Go to Data", "Go to Predict",
                             "Go to Training results", "View prediction results", "Create experiment directory / copy prepared data...",
                             "Open experiment snapshot...", "Fine-tune with new data...", "Resume from training snapshot",
-                            "Start new run from these weights" -> true;
-                    case "Edit model..." -> model == null || model.document().run() == null;
-                    case "Edit as New Model..." -> model != null && model.document().run() != null;
+                            "Start new run from these weights", "Edit model..." -> true;
+                    case "Edit as New Model..." -> model != null && (model.document().run() != null || !hasDeclaredDefinition());
                     default -> false;
                 } && !(action.equals("Open…") && model == null && builderDraft == null)
                         && !(action.equals("Go to Predict") && predictionOnly())
@@ -553,19 +573,7 @@ final class TuiApplication {
                 boolean sameFile = opened.options().modelOrRun().equals(previousModel);
                 boolean keepPlan = model == null || sameFile;
                 if (keepPlan || confirmSetupReplacement()) {
-                    var previousPlan = plan;
-                    var previousPrediction = prediction;
-                    var receipt = splitReceipt;
-                    adopt(new ModelInspector(opened.document(), opened.options()));
-                    if (keepPlan) {
-                        boolean changed = previousPlan.draftChanged();
-                        plan = previousPlan;
-                        plan.value("model", opened.document().model().program().training().isPresent() ? opened.options().model() : "");
-                        if (!changed) plan.rememberDraft();
-                        plan.optimizationProfile(java.util.Map.of(), "Waiting for confirmed start");
-                        splitReceipt = receipt;
-                        keepPredictionSettings(previousPrediction, previousModel);
-                    }
+                    adoptPublication(opened, keepPlan);
                     if (sameFile) notice = "Model changes saved.";
                     else if (opened.document().run() != null) notice = "New model version saved with its run. Resume uses the saved data and samplers.";
                     else if (opened.document().model().program().training().isPresent())
@@ -1004,17 +1012,8 @@ final class TuiApplication {
             planEditor = null;
             return false;
         }
-        var previousPlan = plan;
-        var previousPrediction = prediction;
-        var previousModel = model == null ? null : model.options().modelOrRun();
-        var receipt = splitReceipt;
-        adopt(new ModelInspector(opened.document(), opened.options()));
-        keepPredictionSettings(previousPrediction, previousModel);
-        plan = previousPlan;
+        adoptPublication(opened, true);
         var path = opened.options().modelOrRun();
-        plan.value("model", path);
-        plan.optimizationProfile(java.util.Map.of(), "Waiting for confirmed start");
-        splitReceipt = receipt;
         setBuilderDraft(null);
         builderReturnsToPlan = false;
         notice = "Training model saved: " + path;
@@ -1131,7 +1130,7 @@ final class TuiApplication {
         }
         if (predicting != null && !predicting.done()) choices.add("Stop prediction");
         if (!active() && !pendingResult()) {
-            if (!buildingDraft && (builderDraft != null || model != null && model.document().run() == null))
+            if (!buildingDraft && (builderDraft != null || model != null && hasDeclaredDefinition()))
                 choices.add("Edit model...");
             if (model != null) choices.add("Edit as New Model...");
         }
@@ -1432,21 +1431,18 @@ final class TuiApplication {
                     if (value.isBlank()) throw new IllegalArgumentException("Choose a destination");
                     Path path = Path.of(value).toAbsolutePath().normalize();
                     kind.requireName(path);
-                    boolean replace = java.nio.file.Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS);
-                    if (replace) SnapshotFiles.requireReplaceable(path);
-                    String version = !replace ? null : code == 'o' ? ""
-                            : TuiScreens.load(console, "Read destination version", () -> Artifacts.versionToken(path));
-                    if (replace && version == null) return null;
-                    if (replace && !TuiFiles.confirmReplacement(console, path))
-                        throw new IllegalArgumentException("Choose a new file or confirm replacement.");
+                    var version = TuiFiles.confirmDestination(console, path, kind);
                     return TuiScreens.commit(console, "Save " + format,
                             () -> model.document().saveAs(model.options(), code, path, version, onnx));
                 });
         if (saved != null) {
+            boolean omittedRun = code != 'w' && model.document().run() != null;
+            if (saved.current() != null) adoptPublication(saved.current(), true);
             notice = "Saved " + format + ": " + saved.path();
             if (!saved.omittedPhases().isEmpty()) notice += " · Omitted: " + String.join(", ", saved.omittedPhases());
-            if (code != 'w' && model.document().run() != null) notice += " · Native run checkpoint state not exported.";
+            if (omittedRun) notice += " · Native run checkpoint state not exported.";
             if (section == TuiNavigation.Section.MODEL) model.actionNotice = notice;
+            if (saved.current() != null) throw new TuiNavigation.Jump(section);
         }
     }
 

@@ -3,15 +3,12 @@ package io.github.pho001.synaptik.extensions.studio;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelRevision;
-import io.github.pho001.synaptik.state.StateSnapshot;
-import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import java.io.IOException;
-import java.lang.foreign.ValueLayout;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
-/** Permission to replace the verified initial version of one saved NN definition. */
+/** Permission to replace the verified on-disk version of one saved NN definition. */
 final class EditableModelFile {
     private final Path path;
     private final String version;
@@ -24,20 +21,12 @@ final class EditableModelFile {
     static EditableModelFile verify(Path path, ArtifactInspection document, ModelRevision revision) {
         path = path.toAbsolutePath().normalize();
         var base = document.model();
-        if (document.version() == null || document.run() != null
+        if (document.version() == null
                 || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
                 || base.program().statefulTraining().isPresent()
                 || revision.authoredSource().isEmpty()) return null;
         try {
             if (!editableLocation(path)) return null;
-            if (base.program().training().isPresent()) {
-                var optimizer = base.program().training().orElseThrow().optimizer();
-                long step = base.state().data(LearningRateState.stepState(optimizer)).get(ValueLayout.JAVA_LONG_UNALIGNED, 0);
-                if (step != 0) return null;
-            }
-            var initial = revision.build(false).artifact().state();
-            if (!sameState(initial, base.state().project(initial.schema()))) return null;
-            if (base.program().training().isPresent() && !sameState(base.state(), base.resetTrainingState().state())) return null;
             return new EditableModelFile(path, document.version());
         } catch (IOException | IllegalArgumentException | IllegalStateException unsupported) {
             return null;
@@ -46,8 +35,9 @@ final class EditableModelFile {
 
     ArtifactInspection.Opened save(ModelArtifact next) throws IOException {
         if (!editableLocation(path)) throw new IOException("Experiment changed; use Shift-W to save a new version: " + path);
-        var revision = next.withoutRunSection();
-        return ArtifactInspection.publishedModel(path, revision, Artifacts.replace(path, version, revision));
+        next = ArtifactInspection.prepareRevision(next, path, version, path, true);
+        var token = Artifacts.replace(path, version, next);
+        return ArtifactInspection.inspectPublication(path, next, token);
     }
 
     private static boolean editableLocation(Path path) throws IOException {
@@ -60,10 +50,5 @@ final class EditableModelFile {
         try (var files = Files.walk(snapshots)) {
             return files.noneMatch(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && StudioArtifact.canResume(file));
         }
-    }
-
-    private static boolean sameState(StateSnapshot first, StateSnapshot second) {
-        return first.schema().equals(second.schema()) && first.schema().entries().stream()
-                .allMatch(entry -> first.data(entry.name()).mismatch(second.data(entry.name())) == -1);
     }
 }

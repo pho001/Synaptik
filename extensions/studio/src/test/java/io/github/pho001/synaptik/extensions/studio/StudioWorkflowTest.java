@@ -19,6 +19,7 @@ import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.execution.run.RunTrace;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
+import io.github.pho001.synaptik.execution.run.ValidationMonitor;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.extensions.catalog.LayerPreset;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
@@ -622,9 +623,8 @@ class StudioWorkflowTest {
         return captured;
     }
 
-    @Test void capturedReplacementKeepsTheNamedSignatureWithoutOverwritingOrInheritingState() throws Exception {
-        Path source = directory.resolve("captured.synmodel"), target = directory.resolve("replacement.synmodel");
-        Path hardlink = directory.resolve("captured-link.synmodel");
+    @Test void capturedReplacementCanReuseASourceAliasWithoutInheritingState() throws Exception {
+        Path source = directory.resolve("captured.synmodel"), target = directory.resolve("captured-link.synmodel");
         var features = new TensorDescriptor(DataType.FLOAT64, Shape.of(1, 2));
         var codes = new TensorDescriptor(DataType.INT64, Shape.of(1, 1));
         var revision = ModelRevision.createNative(List.of(features, codes), List.of("features", "codes"), PrecisionPolicy.FLOAT64)
@@ -637,7 +637,7 @@ class StudioWorkflowTest {
                 .withPortNames(program.inputNames(), program.outputNames());
         Artifacts.save(source, new ModelArtifact(captured, trained.state()));
         assertEquals("Captured", ModelRevision.open(Artifacts.load(source)).definition().layer().kind());
-        Files.createLink(hardlink, source);
+        Files.createLink(target, source);
         byte[] original = Files.readAllBytes(source);
 
         try (var io = new Session(CliOptions.parse("inspect", "--model", source.toString()))) {
@@ -657,13 +657,11 @@ class StudioWorkflowTest {
             io.send("\033", "MODEL BUILDER");
             io.send("U", "Redo · Draft state restored");
             io.send("w", "Save new version as .synmodel");
-            io.send("\025" + hardlink + "\r", "save as a different file");
-            io.send("w", "Save new version as .synmodel");
-            io.send("\025" + target + "\r", "Selected N0");
+            io.send("\025" + target + "\r", "Replace existing file");
+            io.send(DOWN + "\r", "Selected N0");
         }
 
         assertArrayEquals(original, Files.readAllBytes(source));
-        assertArrayEquals(original, Files.readAllBytes(hardlink));
         var saved = Artifacts.load(target);
         assertEquals(List.of("features", "codes"), saved.program().inputNames());
         var authored = saved.program().source().orElseThrow();
@@ -1124,6 +1122,71 @@ class StudioWorkflowTest {
             io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
             io.send("\r", "Probability (read-only)");
             assertFalse(io.output().contains("Probability · 0.5"));
+            io.send("/Replace with training Dropout\r\r", "Training Dropout probability");
+            io.send("\0250.25\r", "Training Dropout seed");
+            io.send("\02542\r", "Preflight passed");
+            io.send("u", "Undo · Saved state restored");
+            io.send("U", "Redo · Draft state restored");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + path + "\r", "Replace existing file");
+            io.send(DOWN + "\r", "Selected N0");
+        }
+        var active = Artifacts.load(path);
+        assertTrue(active.program().source().orElseThrow().modeInputIndex().isPresent());
+        assertTrue(active.state().schema().entries().stream().anyMatch(entry -> entry.name().endsWith("/rng")));
+        assertEquals("0.25", ModelRevision.open(active).definition().children().getFirst().attributes().get("probability"));
+    }
+
+    @Test void importedAffineModelUsesNativeCommandsAndExportsOverTheSourcePath() throws Exception {
+        var input = directory.resolve("shared.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/shared-default.onnx")) {
+            Files.copy(stream, input);
+        }
+        var path = Files.writeString(directory.resolve("shared.synmodel"), "replace me");
+        var revised = directory.resolve("revision.synmodel");
+        try (var io = new Session(null)) {
+            io.await("EXPERIMENT / Overview", 0);
+            io.send("\033OS/Import ONNX\r\r", "Import ONNX file");
+            io.send(input + "\r", "Save imported ONNX as .synmodel");
+            io.send("\r", "Replace existing file");
+            io.send("\r", "Choose a new file or confirm replacement.");
+            assertEquals("replace me", Files.readString(path));
+            io.send("\r", "Replace existing file");
+            io.send(DOWN + "\r", "Selected N0");
+        }
+        var original = Artifacts.load(path);
+        var weight = ModelRevision.open(original).convertibleBuffers().iterator().next();
+        var bias = original.program().inputDefaults().getFirst().stateName();
+        try (var io = inspect(path)) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit as New Model\r\r", "Preflight passed");
+            io.send("\r", "Convert weight to parameter");
+            assertFalse(io.output().contains("Convert bias to parameter"));
+            io.send("/Convert weight\r\r", "for every use");
+            io.send("\r", "Preflight passed");
+            io.send("a", "Add a layer");
+            io.send("/ReLU\r\r", "Preflight passed");
+            io.send("w", "Save new version as .synmodel");
+            io.send("\025" + revised + "\r", "Selected N0");
+            io.send("\033OS/Save or export active file\r\r", "SAVE / choose file type");
+            io.send("/Export ONNX\r\r\r", "Export ONNX to .onnx");
+            io.send("\025" + input + "\r", "Replace existing file");
+            io.send(DOWN + "\r", "Saved ONNX export");
+        }
+        var result = Artifacts.load(revised);
+        assertEquals(List.of(weight), result.program().source().orElseThrow().trainableParameters());
+        assertEquals(StateRole.BUFFER, result.state().schema().entry(bias).role());
+        assertEquals(-1L, original.state().data(weight).mismatch(result.state().data(weight)));
+        var exported = Onnx.read(input);
+        assertEquals(result.program().portNames(), exported.program().portNames());
+        var values = List.of(HostValue.floats(Shape.of(1, 1), -2));
+        try (var runtime = Runtimes.open();
+             var before = Execution.on(runtime).load(original).compileInference();
+             var after = Execution.on(runtime).load(result).compileInference();
+             var external = Execution.on(runtime).load(exported).compileInference()) {
+            assertArrayEquals(new float[]{-6}, before.run(values).getFirst().toFloatArray());
+            assertArrayEquals(new float[]{0}, after.run(values).getFirst().toFloatArray());
+            assertArrayEquals(new float[]{0}, external.run(values).getFirst().toFloatArray());
         }
     }
 
@@ -1625,6 +1688,126 @@ class StudioWorkflowTest {
         var reopened = Artifacts.load(saved);
         assertInstanceOf(AdamW.class, reopened.program().training().orElseThrow().optimizer());
         assertEquals("head", ModelRevision.open(reopened).definition().children().getFirst().layer().name());
+    }
+
+    @Test void savingAnEditWithoutTheRunReplacesTheResumePlan() throws Exception {
+        var path = directory.resolve("trained.synmodel");
+        saveAuthoredRun(path);
+        try (var io = new Session(CliOptions.parse("inspect", "--run", path.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit model\r\r", "w Save changes");
+            io.send("\t\t\r", "axis · 1");
+            io.send("/axis\r\r", "Edit selected / axis");
+            io.send("\0250\r", "Preflight passed");
+            io.send("w", "The edited model needs a training program");
+            io.send("/Save for inference\r\r", "Selected N0");
+            assertTrue(Artifacts.load(path).runSection().isEmpty());
+            int mark = io.output().length();
+            io.send("\033OS/Go to Training plan\r\r", "TRAINING /");
+            var screen = io.output().substring(mark);
+            assertFalse(screen.contains("Continue from training snapshot"));
+            assertFalse(screen.contains("Review & resume"));
+        }
+    }
+
+    @Test void projectingOverTheActiveRunUpdatesTheInspectorAndItsVersion() throws Exception {
+        var path = directory.resolve("trained.synmodel");
+        saveAuthoredRun(path);
+        try (var io = new Session(CliOptions.parse("inspect", "--run", path.toString()))) {
+            io.await("Selected N0", 0);
+            for (int save = 0; save < 2; save++) {
+                int mark = io.output().length();
+                io.send("\033OS/Save or export active file\r\r", "SAVE / choose file type");
+                if (save == 1) assertFalse(io.output().substring(mark).contains("Model with saved run"));
+                io.send("/Model file (\r\r", "Export model file");
+                io.send("\025" + path + "\r", "Replace existing file");
+                io.send(DOWN + "\r", "Saved model file");
+                assertTrue(Artifacts.load(path).runSection().isEmpty());
+            }
+        }
+    }
+
+    @Test void renamingCopiesOfAMonitoredModelKeepsTheOriginalReceipt() throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).named("head").linear(1).build();
+        var target = model.outputDescriptor();
+        var prepared = ModelPreparation.training(model, model.initialState(),
+                new ModelPreparation.Objective(0, target, (x, y) -> x.sub(y).abs().mean(), Map.of()),
+                Optional.of(new ModelPreparation.Evaluation(0, target, Map.of(
+                        "loss", (x, y) -> MetricValue.mean(x.sub(y).abs())))),
+                new Sgd(.05), false, Optional.empty());
+        var batches = directory.resolve("batches.synbatches");
+        BatchFiles.save(batches, List.of(new TrainingBatch(List.of(
+                HostValue.floats(Shape.of(1, 2), 1, 2), HostValue.floats(target.shape(), 4)), 1)));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            for (var link : List.of(false, true)) {
+                var best = directory.resolve("best-" + link + ".synmodel");
+                var path = directory.resolve("copy-" + link + ".synmodel");
+                var options = RunOptions.epochs(1).monitor(ValidationMonitor.minimize("loss").saveBest(best));
+                try (var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
+                     var runner = TrainingRunner.create(runtime, prepared, train, valid, options, new RunTrace())) {
+                    RunFiles.save(best, runner.checkpoint());
+                }
+                var token = Artifacts.versionToken(best);
+                if (link) Files.createLink(path, best);
+                else Files.copy(best, path);
+                var document = ArtifactInspection.open(path).document();
+                var revision = ModelRevision.open(document.model());
+                var renamed = revision.withUseName(revision.definition().children().getFirst().useId().orElseThrow(),
+                        "projection").build(true).artifact();
+                EditableModelFile.verify(path, document, revision).save(renamed);
+                var reopened = RunFiles.load(path);
+                assertEquals(token, reopened.bestDestinationVersion().orElseThrow());
+                try (var train = BatchFiles.open(batches); var valid = BatchFiles.open(batches);
+                     var runner = TrainingRunner.resume(runtime, reopened, train, valid, new RunTrace())) {
+                    runner.run();
+                    assertEquals(1, runner.checkpoint().progress().completedBatches());
+                }
+            }
+        }
+    }
+
+    @Test void savingOverThePreviewModelRetainsItsTrainingData() throws Exception {
+        var path = directory.resolve("model.synmodel");
+        Artifacts.save(path, ExperimentFixture.model());
+        var data = ExperimentFixture.batches(directory.resolve("selected-data.synbatches"), 2);
+        try (var io = new Session(CliOptions.parse("preview", "--model", path.toString(), "--data", data.toString()))) {
+            io.await("DATA / Shared", 0);
+            io.send("\033OS/Save or export active file\r\r", "SAVE / choose file type");
+            io.send("/Model file (\r\r", "Export model file");
+            io.send("\025" + path + "\r", "Replace existing file");
+            io.send(DOWN + "\r", "DATA / Shared");
+            io.send("\033OR", "DATA PREVIEW / selected-data.synbatches");
+        }
+    }
+
+    @Test void inPlaceRenameKeepsTheRunAndReplacingTheHeadRetiresIt() throws Exception {
+        var path = directory.resolve("trained.synmodel");
+        var checkpoint = saveAuthoredRun(path);
+        try (var io = new Session(CliOptions.parse("inspect", "--run", path.toString()))) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Start new run from these weights\r\r", "New training plan");
+            io.send("\033OS/Edit model\r\r", "w Save changes");
+            io.send("\r", "Rename use…");
+            io.send("/Rename use\r\r", "Rename encoder");
+            io.send("\025backbone\r", "Preflight passed");
+            io.send("w", "Selected N0");
+            io.send("\033OS/Go to Training plan\r\r", "New training plan");
+        }
+        var reopened = ArtifactInspection.open(path).document();
+        assertEquals(checkpoint.progress(), reopened.run().progress());
+        assertEquals(checkpoint.source(), reopened.run().source());
+        assertSnapshotBytes(checkpoint.model().state(), reopened.model().state());
+        var revision = ModelRevision.open(reopened.model());
+        assertEquals("backbone", revision.definition().children().getFirst().layer().name());
+        var head = revision.definition().children().getLast().useId().orElseThrow();
+        var replacement = revision.withLinearHead(head, 3, 67).build(true).artifact();
+        var saved = EditableModelFile.verify(path, reopened, revision).save(replacement);
+        assertNull(saved.document().run());
+        var result = Artifacts.load(path);
+        assertTrue(result.runSection().isEmpty());
+        assertEquals(Shape.of(2, 3, 3), result.program().source().orElseThrow().structure().layer().outputs().getFirst().shape());
+        for (String name : List.of("encoder/weight", "encoder/bias"))
+            assertEquals(-1L, checkpoint.model().state().data(name).mismatch(result.state().data(name)));
     }
 
     @Test void authoredRenameSavedFromAFreshTrainingPlanKeepsItsModelPath() throws Exception {

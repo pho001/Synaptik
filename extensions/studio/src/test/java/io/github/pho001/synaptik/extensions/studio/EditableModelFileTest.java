@@ -65,7 +65,7 @@ class EditableModelFileTest {
         assertEquals(cursor, ArtifactInspection.open(path).document().run().source());
     }
 
-    @Test void optimizerProgressAndChangedWeightsProtectTheArtifact() throws IOException {
+    @Test void optimizerProgressAndLearnedWeightsAllowInPlaceEditing() throws IOException {
         var path = directory.resolve("model.synmodel");
         var built = linear(2);
         var optimizer = new Sgd(.01);
@@ -79,7 +79,7 @@ class EditableModelFileTest {
         values.put(LearningRateState.stepState(optimizer), MemorySegment.ofArray(new long[] {1}));
         var trained = new ModelArtifact(fresh.program(), StateSnapshot.copyOf(fresh.state().schema(), values));
         Artifacts.save(path, trained);
-        assertNull(editable(path));
+        assertNotNull(editable(path));
 
         var projected = trained.inferenceOnly();
         var learned = projected.state().data("head/weight").toArray(ValueLayout.JAVA_BYTE);
@@ -89,7 +89,7 @@ class EditableModelFileTest {
         values.put("head/weight", MemorySegment.ofArray(learned));
         var inference = new ModelArtifact(projected.program(), StateSnapshot.copyOf(projected.state().schema(), values));
         Artifacts.save(path, inference);
-        assertNull(editable(path));
+        assertNotNull(editable(path));
     }
 
     private static EditableModelFile editable(Path path) throws IOException {

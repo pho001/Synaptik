@@ -17,7 +17,7 @@ enum StudioArtifact {
     TRAINING_SNAPSHOT(".synmodel", "Training snapshot", "snapshot", TuiTheme.Role.TRAINING_SNAPSHOT,
             "A model file with saved training progress, optimizer state and samplers."),
     ONNX_MODEL(".onnx", "ONNX model", "onnx", TuiTheme.Role.MODEL_FILE,
-            "Import this inference model as a new .synmodel.");
+            "Import this model as .synmodel.");
 
     private final String extension, label, badge, description;
     private final TuiTheme.Role role;

@@ -4,16 +4,14 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
-import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import java.io.IOException;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 
-/** Append-only snapshot names and publication; an existing snapshot is never replaced. */
+/** Keep generated experiment snapshots distinct from explicit user saves. */
 final class SnapshotFiles {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd_HH-mm-ss.SSS'Z'").withZone(ZoneOffset.UTC);
     private SnapshotFiles() {}
@@ -26,31 +24,25 @@ final class SnapshotFiles {
         return candidate;
     }
     static Path saveNew(Path destination, RunCheckpoint checkpoint) throws IOException {
-        destination = newNativeDestination(destination);
+        destination = nativeDestination(destination);
         Artifacts.replace(destination, null, RunFiles.encode(checkpoint));
         return destination;
     }
     static String saveNewModel(Path destination, ModelArtifact model) throws IOException {
-        return Artifacts.replace(newNativeDestination(destination), null, model);
+        return Artifacts.replace(nativeDestination(destination), null, model);
     }
-    private static Path newNativeDestination(Path destination) throws IOException {
+    private static Path nativeDestination(Path destination) throws IOException {
         StudioArtifact.MODEL_FILE.requireName(destination);
         destination = destination.toAbsolutePath().normalize();
         Files.createDirectories(destination.getParent());
         return destination;
     }
-    static Onnx.ExportResult saveNewOnnx(Path destination, ModelArtifact model, Onnx.ExportOptions options) throws IOException {
-        StudioArtifact.ONNX_MODEL.requireName(destination);
-        destination = destination.toAbsolutePath().normalize();
-        if (Files.exists(destination, java.nio.file.LinkOption.NOFOLLOW_LINKS))
-            throw new IOException("ONNX export already exists: " + destination);
-        Files.createDirectories(destination.getParent());
-        try {
-            return Onnx.writeNew(destination, model, Onnx.WeightStorage.AUTO, options);
-        } catch (FileAlreadyExistsException collision) {
-            throw new IOException("ONNX export already exists: " + destination, collision);
-        }
+    static String saveModel(Path destination, ModelArtifact model, String expectedVersion) throws IOException {
+        destination = nativeDestination(destination);
+        if (Files.exists(destination, java.nio.file.LinkOption.NOFOLLOW_LINKS)) requireReplaceable(destination);
+        return Artifacts.replace(destination, expectedVersion, model);
     }
+
     static void requireReplaceable(Path destination) throws IOException {
         if (!Files.isRegularFile(destination, java.nio.file.LinkOption.NOFOLLOW_LINKS))
             throw new IOException("The destination is no longer a regular file: " + destination);

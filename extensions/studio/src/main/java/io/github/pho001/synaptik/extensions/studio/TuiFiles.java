@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.extensions.studio;
 
+import io.github.pho001.synaptik.artifact.Artifacts;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -48,6 +49,17 @@ final class TuiFiles {
     static Path chooseDestination(TuiConsole console, String initial, StudioArtifact kind) throws IOException {
         return choose(console, initial, true, false, kind == StudioArtifact.TRAINING_SNAPSHOT ? StudioArtifact.MODEL_FILE : kind,
                 FileBrowser.DataFiles.PREPARED, false);
+    }
+
+    /** Null means create only. ONNX uses an explicit replace decision without a native version token. */
+    static String confirmDestination(TuiConsole console, Path path, StudioArtifact type) throws IOException {
+        if (!Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null;
+        SnapshotFiles.requireReplaceable(path);
+        String version = type == StudioArtifact.ONNX_MODEL ? ""
+                : TuiScreens.load(console, "Read destination version", () -> Artifacts.versionToken(path));
+        if (version == null || !confirmReplacement(console, path))
+            throw new IllegalArgumentException("Choose a new file or confirm replacement.");
+        return version;
     }
 
     static boolean confirmReplacement(TuiConsole console, Path destination) throws IOException {
