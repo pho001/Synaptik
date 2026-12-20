@@ -282,6 +282,72 @@ class OnnxAuthoredImportTest {
         assertTrue(unused.state().schema().entries().isEmpty());
     }
 
+    @Test void editFixedReshapeAndSliceAfterRejectedChanges() throws IOException {
+        var vector = OnnxTensor.FLOAT32.descriptor(Shape.of(6));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("x", vector))
+                .addInitializer(OnnxQuantizedTest.tensor("shape", OnnxTensor.INT64, Shape.of(2)).addInt64Data(2).addInt64Data(3))
+                .addInitializer(OnnxQuantizedTest.tensor("start", OnnxTensor.INT64, Shape.of(1)).addInt64Data(0))
+                .addInitializer(OnnxQuantizedTest.tensor("end", OnnxTensor.INT64, Shape.of(1)).addInt64Data(6))
+                .addInitializer(OnnxQuantizedTest.tensor("step", OnnxTensor.INT64, Shape.of(1)).addInt64Data(2))
+                .addNode(node("Reshape", "matrix", "x", "shape").setName("view"))
+                .addNode(node("Slice", "evens", "x", "start", "end", "", "step").setName("pick"))
+                .addOutput(valueInfo("matrix", OnnxTensor.FLOAT32.descriptor(Shape.of(2, 3))))
+                .addOutput(valueInfo("evens", OnnxTensor.FLOAT32.descriptor(Shape.of(3))));
+        var revision = ModelRevision.open(read(graph));
+        var slice = use(revision, "pick").useId().orElseThrow();
+        var view = use(revision, "view").useId().orElseThrow();
+        assertThrows(IllegalArgumentException.class, () -> revision.withTransformShape(view, Shape.of(2, 2)));
+        assertThrows(IllegalArgumentException.class, () -> revision.withSliceRange(slice, 0, 0, 6, 0));
+        var bound = Long.parseLong(use(revision, "pick").attributes().get("end"));
+        assertEquals(6, bound);
+        assertEquals(Shape.of(6), use(revision.withSliceRange(slice, 0, 0, bound, 1), "pick").layer().outputs().getFirst().shape());
+        var edited = reopen(revision.withUseName(view, "matrix view").withTransformShape(view, Shape.of(3, 2))
+                .withSliceRange(slice, -1, 5, Long.MIN_VALUE, -2).build(true).artifact(), "transformed");
+        assertEquals("-2", use(ModelRevision.open(edited), "pick").attributes().get("step"));
+        assertTrue(edited.program().annotations().orElseThrow().nodes().values().stream()
+                .anyMatch(node -> node.name().equals("matrix view")));
+        var data = HostValue.floats(Shape.of(6), 1, 2, 3, 4, 5, 6);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(edited).compileInference()) {
+            var results = session.run(List.of(data));
+            assertEquals(Shape.of(3, 2), results.getFirst().descriptor().shape());
+            assertArrayEquals(data.toByteArray(), results.getFirst().toByteArray());
+            assertArrayEquals(new float[]{6, 4, 2}, results.getLast().toFloatArray());
+        }
+    }
+
+    @Test void signedSingletonAxisRejectsAnUpstreamEditThatWouldReinterpretIt() throws IOException {
+        var vector = OnnxTensor.FLOAT32.descriptor(Shape.of(6));
+        var revision = ModelRevision.open(read(GraphProto.newBuilder().addInput(valueInfo("x", vector))
+                .addInitializer(OnnxQuantizedTest.tensor("shape", OnnxTensor.INT64, Shape.of(1)).addInt64Data(6))
+                .addInitializer(OnnxQuantizedTest.tensor("axis", OnnxTensor.INT64, Shape.of(1)).addInt64Data(-1))
+                .addNode(node("Reshape", "v", "x", "shape").setName("view"))
+                .addNode(node("Unsqueeze", "y", "v", "axis").setName("insert"))
+                .addOutput(valueInfo("y", OnnxTensor.FLOAT32.descriptor(Shape.of(6, 1))))));
+        var view = use(revision, "view").useId().orElseThrow();
+        assertEquals("-1", use(revision, "insert").attributes().get("axis"));
+        assertThrows(IllegalArgumentException.class, () -> revision.withTransformShape(view, Shape.of(2, 3)));
+        assertEquals(Shape.of(6, 1), use(revision, "insert").layer().outputs().getFirst().shape());
+    }
+
+    @Test void editingOneSingletonAxisLeavesTheSharedAxisOfItsSiblingAlone() throws IOException {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(1, 2, 1));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("x", type))
+                .addInitializer(OnnxQuantizedTest.tensor("axis", OnnxTensor.INT64, Shape.of(1)).addInt64Data(0))
+                .addNode(node("Squeeze", "smaller", "x", "axis").setName("remove"))
+                .addNode(node("Unsqueeze", "larger", "x", "axis").setName("insert"))
+                .addOutput(valueInfo("smaller", OnnxTensor.FLOAT32.descriptor(Shape.of(2, 1))))
+                .addOutput(valueInfo("larger", OnnxTensor.FLOAT32.descriptor(Shape.of(1, 1, 2, 1))));
+        var revision = ModelRevision.open(read(graph));
+        var remove = use(revision, "remove").useId().orElseThrow();
+        var insert = use(revision, "insert").useId().orElseThrow();
+        var first = revision.withTransformAxes(remove, -1);
+        assertEquals("0", use(first, "insert").attributes().get("axis"));
+        var result = ModelRevision.open(reopen(first.withTransformAxes(insert, -1).build(true).artifact(), "axes"));
+        assertEquals(Shape.of(1, 2), use(result, "remove").layer().outputs().getFirst().shape());
+        assertEquals(Shape.of(1, 2, 1, 1), use(result, "insert").layer().outputs().getFirst().shape());
+    }
+
     @Test void distinguishesAndEditsBothGeluFormsAndExplicitCast() throws IOException {
         var type = OnnxTensor.FLOAT32.descriptor(Shape.of(1));
         var original = read(GraphProto.newBuilder().addInput(valueInfo("x", type))

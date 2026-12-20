@@ -23,6 +23,8 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
+import io.github.pho001.synaptik.tensor.operation.IndexOperation;
+import io.github.pho001.synaptik.tensor.operation.Operation;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -33,10 +35,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.UUID;
 
 /** Adds logical block boundaries to the completed public graph. The inference graph has no aliases. */
 final class OnnxAuthoring {
+    private static final Set<String> TRANSFORMS = Set.of("Reshape", "Slice", "Squeeze", "Unsqueeze");
     private final Graph graph;
     private final AuthoredPorts ports;
     private final List<GraphValue> values;
@@ -62,17 +66,18 @@ final class OnnxAuthoring {
                         && switch (node.getOpType()) {
                             case "Gemm", "Relu", "Sigmoid", "Tanh", "Gelu", "Elu", "LeakyRelu", "Softplus",
                                     "Softmax", "LogSoftmax", "Cast", "Identity", "Dropout", "Concat", "Gather", "TopK" -> true;
-                            default -> false;
+                            default -> TRANSFORMS.contains(node.getOpType());
                         });
     }
 
     static ModelArtifact finish(ModelArtifact imported, List<NodeProto> instructions, Map<String, Tensor> tensors,
                                 Map<Tensor, ValueId> captured, Map<NodeProto, OnnxImport.NativeInvocation> plans,
-                                Graph graph) {
+                                Map<String, OnnxTensor.Literal> literals, Graph graph) {
         var program = imported.program();
         if (program.inputNames().isEmpty()) return imported;
         var author = new OnnxAuthoring(program.inference(), graph);
         for (var node : instructions) {
+            String name = node.getName().isBlank() ? node.getOpType() + "/" + author.uses.size() : node.getName();
             var plan = plans.get(node);
             List<String> operands = node.getInputList();
             if (node.getOpType().equals("Dropout")) {
@@ -85,13 +90,18 @@ final class OnnxAuthoring {
                 if (!(plan.operation() instanceof OnnxImport.TopKPlan top) || top.fixed() <= 0) return imported;
                 operands = operands.subList(0, 1);
             }
-            var inputs = operands.stream().filter(name -> !name.isEmpty())
-                    .map(name -> captured.get(tensors.get(name))).toList();
+            if (TRANSFORMS.contains(node.getOpType())) {
+                var input = captured.get(tensors.get(operands.getFirst()));
+                var result = captured.get(tensors.get(node.getOutput(0)));
+                if (input == null || result == null || !author.transform(name, input, result, node, plan, literals)) return imported;
+                continue;
+            }
+            var inputs = operands.stream().filter(port -> !port.isEmpty())
+                    .map(port -> captured.get(tensors.get(port))).toList();
             var output = captured.get(tensors.get(node.getOutput(0)));
             if (output == null || inputs.stream().anyMatch(Objects::isNull)
                     || author.descriptor(output).hasLogicalFormat() || author.descriptor(inputs.getFirst()).hasLogicalFormat())
                 return imported;
-            String name = node.getName().isBlank() ? node.getOpType() + "/" + author.uses.size() : node.getName();
             if (node.getOpType().equals("Gather")) {
                 var gather = (OnnxIndexing.Gather) plan.operation();
                 if (gather.foldedIndices() || inputs.getFirst().equals(inputs.getLast())) return imported;
@@ -204,6 +214,57 @@ final class OnnxAuthoring {
         var tuple = new LayerInfo(name, kind, data, outputs.stream().map(this::descriptor).toList(), names);
         attrs.remove("outputRole");
         uses.add(new ModelStructure(tuple, children, attrs, Optional.of(UUID.randomUUID()), List.of(), Optional.empty()));
+    }
+
+    private boolean transform(String name, ValueId input, ValueId output, NodeProto wire,
+                              OnnxImport.NativeInvocation plan, Map<String, OnnxTensor.Literal> literals) {
+        var node = ports.producer(output);
+        if (state.containsKey(input) || descriptor(input).hasLogicalFormat() || node == null
+                || !node.inputs().equals(List.of(input)) || !(node.operation() instanceof GraphOperation.Primitive primitive))
+            return false;
+        var options = new LinkedHashMap<String, String>();
+        options.put("transformPrecision", precision(descriptor(input)).name());
+        String kind;
+        switch (primitive.operation()) {
+            case Operation.Reshape ignored -> kind = "reshape";
+            case Operation.Squeeze _, Operation.ExpandDims _ -> {
+                var singleton = (OnnxShapeOps.Singleton) plan.operation();
+                kind = singleton.squeeze() ? "squeeze" : "expandDims";
+                var axes = singleton.foldedAxes() ? OnnxShapeOps.vector(wire, literals, 1, 32, false, !singleton.squeeze())
+                        : singleton.attributeAxes();
+                if (axes == null || axes.length != 1) return false;
+                options.put("axis", Long.toString(axes[0]));
+            }
+            case IndexOperation.Slice sliced when sliced.slice().axes().size() == 1 -> {
+                kind = "sliceAxis";
+                // Normalized coordinates lose the requested end and the sign of the axis.
+                if (plan.operation() instanceof OnnxShapeOps.LegacySlice spec) {
+                    options.put("start", Long.toString(spec.starts()[0]));
+                    options.put("end", Long.toString(spec.ends()[0]));
+                    options.put("axis", spec.axes() == null ? "0" : Long.toString(spec.axes()[0]));
+                } else {
+                    for (int i = 1; i < wire.getInputCount(); i++)
+                        if (!wire.getInput(i).isEmpty() && !literals.containsKey(wire.getInput(i))) return false;
+                    options.put("start", Long.toString(OnnxShapeOps.vector(wire, literals, 1, 1, true)[0]));
+                    options.put("end", Long.toString(OnnxShapeOps.vector(wire, literals, 2, 1, true)[0]));
+                    options.put("axis", wire.getInputCount() < 4 || wire.getInput(3).isEmpty() ? "0"
+                            : Long.toString(OnnxShapeOps.vector(wire, literals, 3, 1, true)[0]));
+                }
+                options.put("step", sliced.slice().steps().getFirst().toString());
+            }
+            default -> { return false; }
+        }
+        // Keep the original result ID on the public alias so all consumers follow subsequent shape edits.
+        var inlet = marker(name + "/input/0", "ScopeInput", input);
+        var internal = new ValueId(values.size());
+        values.add(new GraphValue(internal, descriptor(output)));
+        emitted.set(node.id().value());
+        nodes.add(new GraphNode(new NodeId(nodes.size()), node.operation(),
+                List.of(inlet.anchor().orElseThrow().result()), List.of(internal)));
+        nodes.add(new GraphNode(new NodeId(nodes.size()), new GraphOperation.Alias(), List.of(internal), List.of(output)));
+        var layer = new LayerInfo(name, kind, List.of(descriptor(input)), List.of(descriptor(output)), List.of());
+        uses.add(use(layer, List.of(inlet), options, UUID.randomUUID(), List.of(), output));
+        return true;
     }
 
     private boolean unary(String name, NodeProto node, ValueId input, ValueId output, OnnxImport.NativeInvocation plan) {

@@ -142,7 +142,8 @@ public final class RevisionAnnotations {
             if (use.layer().kind().equals("BlockOutput")) continue;
             var anchor = use.anchor().orElseThrow().result();
             var node = logical.producer(anchor);
-            if (node == null || node.operation() instanceof GraphOperation.Alias) continue;
+            if (node == null || node.operation() instanceof GraphOperation.Alias
+                    && !use.attributes().containsKey("transformPrecision")) continue;
             var result = capture.values().get(values.get(anchor.value()));
             var producer = physical.producer(result);
             if (producer == null) continue;

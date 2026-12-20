@@ -669,7 +669,7 @@ final class OnnxImport {
             var artifact = new ModelArtifact(program, snapshot);
             if (!author || outputs.size() != publicOutputCount) return artifact;
             return OnnxAuthoring.finish(artifact, schedule.nodes(), values, captured, constants.retainedInvocations,
-                    authoredGraph == null ? inference.graph().graph() : authoredGraph);
+                    constants.literals, authoredGraph == null ? inference.graph().graph() : authoredGraph);
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }
