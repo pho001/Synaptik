@@ -159,7 +159,7 @@ public final class GraphSpecializer {
         return captured.graph().values().stream().anyMatch(value -> !value.descriptor().shape().isRanked())
                 || captured.graph().nodes().stream().anyMatch(node -> firstShapeOperand(node.operation()) >= 0
                         || node.operation() instanceof GraphOperation.Primitive p
-                        && (p.operation() instanceof Operation.RuntimeGridSample || p.operation() instanceof Operation.RuntimeGridSampleVjp)
+                        && RankBinding.requiresStage(p.operation())
                         || node.operation() instanceof GraphOperation.RuntimeIf
                         || node.operation() instanceof GraphOperation.RuntimeLoop);
     }

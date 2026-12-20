@@ -1,9 +1,17 @@
 package io.github.pho001.synaptik.graph.specialization;
 
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.CapturedGraph;
+import io.github.pho001.synaptik.graph.capture.GraphCapture;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.tensor.autograd.Autograd;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
+import io.github.pho001.synaptik.tensor.operation.OperationInference;
 import io.github.pho001.synaptik.tensor.operation.ReductionOperation;
+import io.github.pho001.synaptik.tensor.ops.CreationOps;
+import io.github.pho001.synaptik.tensor.ops.GridSampleOps;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpressions;
 import io.github.pho001.synaptik.tensor.shape.Shape;
@@ -17,6 +25,58 @@ import java.util.stream.IntStream;
 /** Resolves operation metadata once previously unknown input ranks are available. */
 public final class RankBinding {
     private RankBinding() {}
+
+    /** {@return whether the operation itself needs concrete ranks before lowering} */
+    public static boolean requiresStage(Operation operation) {
+        var target = switch (operation) {
+            case Operation.ReshapeFromShape op -> op.outputShape();
+            case Operation.ExpandFromShape op -> op.outputShape();
+            case Operation.FullFromShape op -> op.outputShape();
+            case Operation.ShapeTransformFrom op -> op.outputShape();
+            case Operation.SliceFromBounds op -> op.outputShape();
+            case Operation.ReduceWithAxes op -> op.outputShape();
+            case Operation.SumWithAxes op -> op.outputShape();
+            default -> null;
+        };
+        return target != null && !target.isRanked() || sampling(operation) != null;
+    }
+
+    private static Operation.RuntimeGridSample sampling(Operation operation) {
+        return switch (operation) {
+            case Operation.RuntimeGridSample sample -> sample;
+            case Operation.RuntimeGridSampleVjp vjp -> vjp.sampling();
+            default -> null;
+        };
+    }
+
+    /**
+     * Expands sampling and its pullback for concrete operand shapes. Ordinary primitives
+     * need only metadata binding and return an empty result.
+     */
+    public static Optional<CapturedGraph> expand(Operation operation, List<TensorDescriptor> inputs) {
+        var sample = sampling(operation);
+        if (sample == null) return Optional.empty();
+        if (inputs.stream().anyMatch(input -> !input.shape().isFullyStatic()))
+            throw new IllegalArgumentException("GridSample expansion requires concrete input shapes");
+        OperationInference.infer(operation, inputs);
+        var formals = inputs.stream().map(Tensor::input).toList();
+        var data = formals.getFirst();
+        var grid = formals.get(1);
+        List<Tensor> results;
+        if (operation instanceof Operation.RuntimeGridSampleVjp
+                && (data.descriptor().shape().elementCount() == 0 || inputs.getLast().shape().elementCount() == 0)) {
+            results = List.of(CreationOps.zerosLike(data), CreationOps.zerosLike(grid));
+        } else {
+            var value = GridSampleOps.sample(data, grid, sample.mode(), sample.padding(), sample.alignCorners());
+            if (operation instanceof Operation.RuntimeGridSampleVjp) {
+                var pullback = Autograd.vjp(value, formals.getLast());
+                results = List.of(pullback.get(data), pullback.get(grid));
+            } else {
+                results = List.of(value);
+            }
+        }
+        return Optional.of(GraphCapture.capture(CaptureRequest.forward(results).withInputs(formals)));
+    }
 
     /**
      * Binds rank-dependent metadata without reading input tensor values. Validate the returned

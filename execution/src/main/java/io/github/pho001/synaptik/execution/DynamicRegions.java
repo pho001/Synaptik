@@ -1,9 +1,7 @@
 package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.StructuredOps;
-import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
-import io.github.pho001.synaptik.graph.capture.GraphCapture;
 import io.github.pho001.synaptik.graph.capture.GradientPublication;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
@@ -21,17 +19,13 @@ import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.runtime.ExecutionResult;
 import io.github.pho001.synaptik.runtime.StatefulResult;
-import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
-import io.github.pho001.synaptik.tensor.autograd.Autograd;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.internal.RuntimeRandomResiduals;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.operation.OperationInference;
-import io.github.pho001.synaptik.tensor.ops.CreationOps;
-import io.github.pho001.synaptik.tensor.ops.GridSampleOps;
 import io.github.pho001.synaptik.tensor.shape.Dimension;
 import io.github.pho001.synaptik.tensor.shape.DimensionExpression;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
@@ -81,7 +75,7 @@ final class DynamicRegions implements AutoCloseable {
         return graph.values().stream().anyMatch(value -> !value.descriptor().shape().isRanked())
                 || graph.nodes().stream().anyMatch(node -> isControl(node.operation())
                 || node.operation() instanceof GraphOperation.Primitive primitive
-                && requiresRankStage(primitive.operation()) || stagedScan(node.operation()));
+                && RankBinding.requiresStage(primitive.operation()) || stagedScan(node.operation()));
     }
 
     private static boolean stagedScan(GraphOperation operation) {
@@ -266,12 +260,7 @@ final class DynamicRegions implements AutoCloseable {
 
     private static boolean isRankCut(Graph graph, GraphNode node) {
         return node.operation() instanceof GraphOperation.Primitive primitive
-                && (requiresRankStage(primitive.operation()) || hasUnrankedEdges(graph, node));
-    }
-
-    private static boolean requiresRankStage(Operation operation) {
-        return operation instanceof Operation.RuntimeGridSample || operation instanceof Operation.RuntimeGridSampleVjp
-                || RuntimeRanks.hasUnrankedTarget(operation);
+                && (RankBinding.requiresStage(primitive.operation()) || hasUnrankedEdges(graph, node));
     }
 
     private static boolean hasUnrankedEdges(Graph graph, GraphNode node) {
@@ -556,31 +545,9 @@ final class DynamicRegions implements AutoCloseable {
 
         private PolymorphicFunction specialize(StageSignature key) {
             var arguments = key.descriptors();
-            if (operation instanceof Operation.RuntimeGridSample || operation instanceof Operation.RuntimeGridSampleVjp) {
-                var sample = operation instanceof Operation.RuntimeGridSample forward ? forward
-                        : ((Operation.RuntimeGridSampleVjp) operation).sampling();
-                var formals = arguments.stream().map(Tensor::input).toList();
-                var data = formals.getFirst();
-                var grid = formals.get(1);
-                List<Tensor> results;
-                if (operation instanceof Operation.RuntimeGridSampleVjp) {
-                    if (arguments.getFirst().shape().knownElementCount().orElse(1) == 0
-                            || arguments.getLast().shape().knownElementCount().orElse(1) == 0) {
-                        // Validate even an empty cotangent, without constructing a window or
-                        // multiplying zero contributions by a degenerate coordinate scale.
-                        OperationInference.infer(operation, arguments);
-                        results = List.of(CreationOps.zerosLike(data), CreationOps.zerosLike(grid));
-                    } else {
-                        var value = GridSampleOps.sample(data, grid, sample.mode(), sample.padding(), sample.alignCorners());
-                        var pullback = Autograd.vjp(value, formals.getLast());
-                        results = List.of(pullback.get(data), pullback.get(grid));
-                    }
-                } else {
-                    results = List.of(GridSampleOps.sample(data, grid, sample.mode(), sample.padding(), sample.alignCorners()));
-                }
-                var ranked = GraphCapture.capture(CaptureRequest.forward(results).withInputs(formals));
-                return new PolymorphicFunction(runtime, ranked, key.bindings(), trace, maximum);
-            }
+            var expansion = RankBinding.expand(operation, arguments);
+            if (expansion.isPresent())
+                return new PolymorphicFunction(runtime, expansion.orElseThrow(), key.bindings(), trace, maximum);
             var ranked = RankBinding.bind(operation, arguments, unrankedData);
             var inferred = OperationInference.infer(ranked, arguments);
             if (inferred.size() != outputs().size())

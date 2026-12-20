@@ -163,6 +163,13 @@ class GridSampleTest {
                 assertGradient(Shape.of(1, 1, 2, 2), new float[]{1.0625f, 0.1875f, 0.1875f, -0.4375f}, plane.getFirst(), provider);
                 assertGradient(Shape.of(1, 1, 2, 2), new float[]{2, 4, -1, -2}, plane.getLast(), provider);
 
+                var again = session.run(List.of(pixels, positions, weights));
+                assertGradient(pixels.descriptor().shape(), line.getFirst().toFloatArray(), again.getFirst(), provider);
+                assertGradient(positions.descriptor().shape(), line.getLast().toFloatArray(), again.getLast(), provider);
+                var noPixels = session.run(List.of(HostValue.floats(Shape.of(1, 1, 0)), positions, weights));
+                assertGradient(Shape.of(1, 1, 0), new float[0], noPixels.getFirst(), provider);
+                assertGradient(positions.descriptor().shape(), new float[]{0, 0}, noPixels.getLast(), provider);
+
                 var empty = session.run(List.of(pixels, HostValue.floats(Shape.of(1, 0, 1)),
                         HostValue.floats(Shape.of(1, 1, 0))));
                 assertGradient(pixels.descriptor().shape(), new float[]{0, 0, 0}, empty.getFirst(), provider);
