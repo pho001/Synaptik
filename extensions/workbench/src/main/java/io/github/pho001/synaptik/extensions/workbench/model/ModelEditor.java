@@ -211,7 +211,7 @@ public final class ModelEditor implements WorkbenchDocument {
             return;
         }
         root.add(statusBar(), BorderLayout.SOUTH);
-        values.show(loaded.artifact());
+        values.show(loaded.artifact(), content instanceof AuthoredModel authored ? authored : null);
         if (content instanceof GraphContent graph) showContent(graph);
         else root.add(SwingControls.split(content.canvas(), values.view, .70, 635), BorderLayout.CENTER);
         if (!(content instanceof AuthoredModel graph)) {
@@ -353,7 +353,7 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     void modelChanged() {
-        if (content instanceof AuthoredModel graph) values.show(graph.artifact());
+        if (content instanceof AuthoredModel graph) values.show(graph.artifact(), graph);
         updateControls();
         changed.run();
     }

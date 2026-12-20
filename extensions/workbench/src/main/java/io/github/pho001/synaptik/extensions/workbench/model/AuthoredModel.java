@@ -328,6 +328,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
     }
 
     private Model publicationLayer(ModelLayerCatalog block, int index) {
+        if (draft.disconnected().contains(Inlet.publication(index))) return null;
         return candidate(block, draft.revision().definition().layer().outputs().get(index));
     }
 
@@ -584,6 +585,14 @@ final class AuthoredModel implements ModelEditor.GraphContent {
     }
 
     ModelArtifact artifact() { return draft.artifact(); }
+
+    Set<String> convertibleBuffers() {
+        return draft.disconnected().isEmpty() ? draft.revision().convertibleBuffers() : Set.of();
+    }
+
+    void convertParameter(String name, boolean trainable) {
+        edit(() -> draft.revision().withParameters(Map.of(name, trainable)), null, null, false);
+    }
 
     @Override public Direction direction() { return draft.layout().direction(); }
     @Override public Path path() { return path; }
@@ -866,7 +875,8 @@ final class AuthoredModel implements ModelEditor.GraphContent {
                 var connection = label("← " + source);
                 connection.setToolTipText(connection.getText());
                 editor.connections.add(SwingControls.row(connection));
-            } else if (use != null && draft.disconnected().contains(new Inlet(use.useId().orElseThrow(), operand))) {
+            } else if (use != null && draft.disconnected().contains(new Inlet(use.useId().orElseThrow(), operand))
+                    || output && scope.isEmpty() && displayedRegion == region && draft.disconnected().contains(Inlet.publication(i))) {
                 editor.connections.add(SwingControls.row(label("Disconnected")));
             }
             if (focusedRegion == region && use != null && editableInlet(use, operand)) sourceChooser(use, operand, name);
@@ -1080,7 +1090,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         var pendingUses = new LinkedHashSet<UUID>();
         var pending = new LinkedHashSet<ValueId>();
         for (var inlet : draft.disconnected()) {
-            if (!pendingUses.add(inlet.use()) || find(committed, inlet.use()) != null) continue;
+            if (inlet.publication() || !pendingUses.add(inlet.use()) || find(committed, inlet.use()) != null) continue;
             var use = find(definition, inlet.use());
             var retained = use.anchor().filter(anchor -> anchor.region().equals(region.path()))
                     .map(anchor -> AuthoredRegion.explicitOperands(use, ports)).orElseGet(List::of);
@@ -1172,8 +1182,16 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         uuid.setToolTipText(id.toString());
         var name = field("Use name", use.layer().name(), 16);
         button("Rename use", () -> edit(() -> draft.revision().withUseName(id, name.getText().strip()), use, null, false));
-        for (var role : use.stateUses())
+        for (var role : use.stateUses()) {
             field("State " + role.role(), role.slot(), 20).setEditable(false);
+            if (draft.disconnected().isEmpty() && draft.revision().canChangeScalarOperand(id, role.role())) {
+                var state = draft.artifact().state();
+                var value = ValueInspector.scalar(state.schema().entry(role.slot()).descriptor(), state.data(role.slot()));
+                var operand = field("Scalar " + role.role(), value, 16);
+                button("Apply " + role.role(), () -> edit(() -> draft.revision().withScalarOperand(id, role.role(),
+                        Double.parseDouble(operand.getText().strip())), use, null, false));
+            }
+        }
         var kind = use.layer().kind();
         var axis = kind.equalsIgnoreCase("gather") || kind.equalsIgnoreCase("gatherElements") ? use.attributes().get("axis") : null;
         if (axis != null) {
@@ -1251,6 +1269,12 @@ final class AuthoredModel implements ModelEditor.GraphContent {
             if (draft.revision().canChangeDropoutProbability(id))
                 decimalParameter(use, "Probability", "probability", value -> draft.revision().withDropoutProbability(id, value));
             else field("Probability", probability, 8).setEditable(false);
+            if (draft.disconnected().isEmpty() && draft.revision().canReplaceWithTrainingDropout(id)) {
+                var rate = field("Training probability", probability, 8);
+                var seed = field("Dropout seed", "0", 12);
+                button("Replace with training Dropout", () -> edit(() -> draft.revision().withTrainingDropout(id,
+                        Double.parseDouble(rate.getText().strip()), Long.parseLong(seed.getText().strip())), use, null, true));
+            }
         }
         use.attributes().entrySet().stream().filter(entry -> entry.getKey().startsWith(INITIALIZER))
                 .sorted(Map.Entry.comparingByKey()).forEach(entry -> {
@@ -1428,6 +1452,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
     }
 
     private Inlet inlet(NetworkCanvas.Port port) {
+        if (editablePublication(port)) return Inlet.publication(port.index());
         return port.output() || port.node().structure() == null ? null
                 : new Inlet(port.node().structure().useId().orElseThrow(), operandIndex(port.index()));
     }
@@ -1438,7 +1463,8 @@ final class AuthoredModel implements ModelEditor.GraphContent {
     }
 
     private boolean editableInlet(NetworkCanvas.Port port) {
-        return inlet(port) != null && editableInlet(port.node().structure(), operandIndex(port.index()));
+        var inlet = inlet(port);
+        return inlet != null && (inlet.publication() || editableInlet(port.node().structure(), inlet.operand()));
     }
 
     private static boolean positionUse(ModelStructure use) {
@@ -1476,8 +1502,8 @@ final class AuthoredModel implements ModelEditor.GraphContent {
     private boolean canConnect(NetworkLayout.Result layout, NetworkCanvas.Port from, NetworkCanvas.Port into) {
         var value = layout.authoredOutlets().get(from.geometry());
         return value != null && !pendingCatalogOutput(from.node().structure())
-                && (editableInlet(into) || editablePublication(into)
-                && (from.node().structure() != null || region.inputs().contains(value)));
+                && editableInlet(into) && (!editablePublication(into)
+                || from.node().structure() != null || region.inputs().contains(value));
     }
 
     private boolean editableTopologyRoot() {
@@ -1494,9 +1520,11 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         if (editablePublication(into)) {
             if (into.geometry().getIncomingEdges().stream().anyMatch(edge -> edge.getSources().contains(from.geometry()))) return;
             int index = into.index();
-            var reference = new Anchor(scope, layout.authoredOutlets().get(from.geometry()));
+            var previous = region.outputs().get(index);
+            var value = layout.operand(from.geometry(), previous);
             editor.inspector.setSelectedComponent(editor.inspector.getComponentAt(1));
-            edit(() -> draft.revision().withPublication(index, reference), null, null, false);
+            edit(() -> value.equals(previous) ? draft.revision()
+                    : draft.revision().withPublication(index, new Anchor(scope, value)), null, Inlet.publication(index), false);
             return;
         }
         var key = inlet(into);
@@ -1513,7 +1541,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         var missing = new LinkedHashSet<>(draft.disconnected());
         missing.add(inlet(port));
         change(new Draft(draft.artifact(), draft.revision(), draft.layout(), draft.inputBindings(), Set.copyOf(missing), draft.transfer()),
-                key(port.node().structure()));
+                NetworkCanvas.id(port.node()));
     }
 
     private boolean canDelete(ModelStructure use) {
@@ -1567,6 +1595,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
 
     private String missingInput() {
         var missing = draft.disconnected().stream().map(port -> {
+            if (port.publication()) return "Output " + (port.operand() + 1);
             var use = find(draft.revision().definition(), port.use());
             return use.layer().name() + "." + AuthoredPorts.inputRole(use, port.operand());
         }).sorted().collect(Collectors.joining(", "));
@@ -1574,6 +1603,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
     }
 
     private static ModelStructure find(ModelStructure structure, UUID use) {
+        if (use == null) return null;
         if (structure.useId().filter(use::equals).isPresent()) return structure;
         for (var child : structure.children()) {
             var found = find(child, use);
@@ -1605,11 +1635,14 @@ final class AuthoredModel implements ModelEditor.GraphContent {
             String focus = use == null ? selection : key(use);
             if (replace && revision != draft.revision()) {
                 String prior = focus;
-                focus = key(find(next.revision().definition(), use.anchor().orElseThrow()));
-                var points = new LinkedHashMap<>(next.layout().positions());
-                var position = points.remove(prior);
-                if (position != null) points.put(focus, position);
-                next = new Draft(next.artifact(), next.revision(), next.layout().withPositions(points),
+                var definition = next.revision().definition();
+                if (use.attributes().containsKey("probability")) {
+                    // Inserting the training computation renumbers local graph results.
+                    var old = draft.revision().definition().children().stream().map(ModelStructure::useId).collect(Collectors.toSet());
+                    focus = definition.children().stream().filter(child -> !old.contains(child.useId()))
+                            .map(AuthoredModel::key).findFirst().orElseThrow(() -> new IllegalStateException("Missing replacement Dropout"));
+                } else focus = key(find(definition, use.anchor().orElseThrow()));
+                next = new Draft(next.artifact(), next.revision(), next.layout().replaceUse(prior, focus),
                         next.inputBindings(), next.disconnected(), next.transfer());
             }
             change(next, focus);
@@ -1641,6 +1674,13 @@ final class AuthoredModel implements ModelEditor.GraphContent {
 
     private void change(Draft next, String focus) {
         if (next.equals(draft)) return;
+        if (next.disconnected().stream().anyMatch(Inlet::publication)) {
+            var root = AuthoredRegion.from(next.revision().authoredSource().orElseThrow(), next.revision().definition()).getFirst();
+            if (!NetworkLayout.fits(root, direction())) {
+                message("Keep all model outputs connected when switching to Focus.");
+                return;
+            }
+        }
         var enclosing = selectedEnclosingBlock();
         var before = new View(draft, selection, scope, focusView, enclosing);
         var after = new View(next, focus, scope, focusView, enclosing);

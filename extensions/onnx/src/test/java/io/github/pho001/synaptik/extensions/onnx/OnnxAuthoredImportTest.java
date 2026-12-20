@@ -857,6 +857,24 @@ class OnnxAuthoredImportTest {
         }
     }
 
+    @Test void retainsNativeExpAndLogBlocksAfterReopening() throws Exception {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(2));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("x", type))
+                .addNode(node("Exp", "e", "x").setName("exponential"))
+                .addNode(node("Log", "y", "e").setName("logarithm"))
+                .addOutput(valueInfo("y", type));
+        var revision = ModelRevision.open(read(graph));
+        var exp = use(revision, "exponential");
+        assertEquals("Exp", exp.layer().kind());
+        assertEquals("Log", use(revision, "logarithm").layer().kind());
+        var changed = reopen(revision.withPublication(0, exp.anchor().orElseThrow()).build(true).artifact(), "exp");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(changed).compileInference()) {
+            var input = HostValue.floats(Shape.of(2), 0, 1);
+            assertArrayEquals(new float[]{1, (float) Math.E}, session.run(List.of(input)).getFirst().toFloatArray(), 1e-6f);
+        }
+    }
+
     private ModelArtifact gemm() throws IOException {
         var path = directory.resolve("gemm.onnx");
         try (var stream = getClass().getResourceAsStream("/onnx/named-linear-relu.onnx")) {

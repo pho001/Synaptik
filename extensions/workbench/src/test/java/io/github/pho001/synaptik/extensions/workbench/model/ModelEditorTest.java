@@ -1551,6 +1551,121 @@ class ModelEditorTest {
         });
     }
 
+    @Test void sharedAffineRolesScalarEditsAndSecondOperandInsertionUseOneHistory(@TempDir Path temp) throws Exception {
+        var path = temp.resolve("shared.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/shared-affine.onnx")) {
+            Files.copy(stream, path);
+        }
+        var original = ModelFixtures.load(path);
+        var target = temp.resolve("changed.synmodel");
+        var first = namedUse(authored(original.artifact()), "first");
+        var weight = first.stateUses().getFirst().slot();
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, original, () -> {});
+            try {
+                var slots = control(editor.view(), JComboBox.class, "State slot");
+                assertEquals(1, java.util.stream.IntStream.range(0, slots.getItemCount())
+                        .filter(i -> slots.getItemAt(i).equals(weight)).count());
+                slots.setSelectedItem(weight);
+                var convert = button(editor.view(), "Convert to parameter");
+                assertTrue(convert.getParent().isVisible());
+                convert.doClick(0);
+                assertFalse(convert.getParent().isVisible(), editor.status::getText);
+                button(editor.view(), "Undo").doClick(0);
+                assertTrue(convert.getParent().isVisible());
+                button(editor.view(), "Redo").doClick(0);
+                button(canvas(editor), "shift").doClick(0);
+                var scalar = control(editor.parameters, JTextField.class, "Scalar right");
+                scalar.setText("NaN");
+                button(editor.parameters, "Apply right").doClick(0);
+                scalar.setText("3.5");
+                button(editor.parameters, "Apply right").doClick(0);
+                assertEquals("3.5", control(editor.parameters, JTextField.class, "Scalar right").getText(), editor.status::getText);
+                for (String layer : List.of("shift2", "merge")) {
+                    button(canvas(editor), layer).doClick(0);
+                    control(editor.parameters, JCheckBox.class, "Select for group").doClick(0);
+                }
+                control(editor.parameters, JTextField.class, "Group name").setText("tail");
+                button(editor.parameters, "Create group").doClick(0);
+                var tree = layoutCatalog(editor, "tanh");
+                var inlet = "Concat · Input 2";
+                dragCatalogLayer(tree, ModelLayerCatalog.TANH, canvas(editor), inlet);
+                button(editor.view(), "Undo").doClick(0);
+                dragCatalogLayer(tree, ModelLayerCatalog.TANH, canvas(editor), inlet);
+                dragWire(canvas(editor), "second · output", "tanh-1 · Input 1", 0);
+                button(editor.view(), "Undo").doClick(0);
+                button(editor.view(), "Redo").doClick(0);
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+        var result = Artifacts.load(target);
+        var source = authored(result);
+        assertEquals(List.of(weight), source.trainableParameters());
+        assertEquals(weight, namedUse(source, "second").stateUses().getFirst().slot());
+        assertSlot(original.artifact().state(), result.state(), weight);
+        assertEquals(3, ModelLayout.read(result.program().metadata().orElseThrow().applicationProperties()).groups().get("tail").size());
+        try (var runtime = Runtimes.open();
+             var inference = Execution.on(runtime).load(result).compileInference()) {
+            var data = HostValue.floats(Shape.of(1, 1), 1);
+            assertArrayEquals(new float[]{6.5f, (float) Math.tanh(3)}, inference.run(List.of(data)).getFirst().toFloatArray(), 1e-6f);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = ModelLayerCatalog.class, names = {"IDENTITY", "RELU", "SIGMOID", "TANH", "SOFTPLUS", "EXP", "LOG"})
+    void insertsUnaryCatalogBlocksIntoANativeDraft(ModelLayerCatalog block, @TempDir Path temp) throws Exception {
+        var path = temp.resolve("unary.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = ModelEditor.newDraft(new TensorDescriptor(DataType.FLOAT32, Shape.of(1)), () -> {});
+            try {
+                var tree = layoutCatalog(editor, block.toString());
+                dragCatalogLayer(tree, block, canvas(editor), "Output · Input 1");
+                assertDoesNotThrow(() -> editor.save(path));
+            } finally { editor.close(); }
+        });
+        assertTrue(ModelFixtures.load(path).definition().children().stream()
+                .anyMatch(child -> child.layer().name().equals(block.name().toLowerCase(java.util.Locale.ROOT) + "-1")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"relu", "softplus"})
+    void dropoutReplacementKeepsSelectionPositionAndGroupWhenGraphResultsMove(String tail, @TempDir Path temp) throws Exception {
+        var input = temp.resolve("inactive.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/inactive-dropout.onnx")) {
+            Files.copy(stream, input);
+        }
+        var original = Onnx.read(input);
+        var builder = Model.builder().inputExact(authored(original).structure().layer().outputs().getFirst()).named(tail);
+        var next = (tail.equals("relu") ? builder.relu() : builder.softplus()).build();
+        var model = ModelRevision.open(original).withBlockAtPublication(0, tail, next, 0, List.of()).build(true).artifact();
+        var old = "use/" + namedUse(authored(model), "gate").useId().orElseThrow();
+        var other = "use/" + namedUse(authored(model), tail).useId().orElseThrow();
+        var position = new Point(85, 110);
+        var placement = new ModelLayout(Direction.DOWN, Map.of(old, position), Map.of("stage", java.util.Set.of(old, other)));
+        var path = temp.resolve("grouped.synmodel");
+        Artifacts.save(path, ModelProperties.update(model, placement::write));
+        var loaded = ModelFixtures.load(path);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, loaded, () -> {});
+            try {
+                button(canvas(editor), "gate").doClick(0);
+                button(editor.parameters, "Replace with training Dropout").doClick(0);
+                assertTrue(control(editor.parameters, JTextField.class, "Probability").isEditable(), editor.status::getText);
+                button(editor.view(), "Undo").doClick(0);
+                button(editor.view(), "Redo").doClick(0);
+                assertEquals("gate", control(editor.parameters, JTextField.class, "Use name").getText());
+                assertTrue(button(canvas(editor), "gate").getToolTipText().startsWith("Group stage ·"));
+                assertDoesNotThrow(() -> editor.save(path));
+            } finally { editor.close(); }
+        });
+        var edited = Artifacts.load(path);
+        var current = "use/" + namedUse(authored(edited), "gate").useId().orElseThrow();
+        assertNotEquals(old, current);
+        var layout = ModelLayout.read(edited.program().metadata().orElseThrow().applicationProperties());
+        assertEquals(Map.of(current, position), layout.positions());
+        assertEquals(java.util.Set.of(current, other), layout.groups().get("stage"));
+    }
+
     @Test void importedInactiveDropoutProbabilityIsReadOnly(@TempDir Path temp) throws Exception {
         var input = temp.resolve("inactive.onnx");
         try (var stream = getClass().getResourceAsStream("/onnx/inactive-dropout.onnx")) {
@@ -1566,8 +1681,27 @@ class ModelEditorTest {
                 assertEquals("0.5", field.getText());
                 assertFalse(field.isEditable());
                 assertEquals(dirty, editor.needsSave());
+                control(editor.parameters, JTextField.class, "Training probability").setText("0.25");
+                control(editor.parameters, JTextField.class, "Dropout seed").setText("42");
+                button(editor.parameters, "Replace with training Dropout").doClick(0);
+                assertTrue(control(editor.parameters, JTextField.class, "Probability").isEditable(), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(temp.resolve("active.synmodel")));
+                button(editor.view(), "Undo").doClick(0);
+                assertFalse(control(editor.parameters, JTextField.class, "Probability").isEditable());
+                assertDoesNotThrow(() -> editor.save(temp.resolve("inactive.synmodel")));
+                button(editor.view(), "Redo").doClick(0);
+                assertDoesNotThrow(() -> editor.save(temp.resolve("restored.synmodel")));
             } finally { editor.close(); }
         });
+        var active = Artifacts.load(temp.resolve("active.synmodel"));
+        var inactive = Artifacts.load(temp.resolve("inactive.synmodel"));
+        var restored = Artifacts.load(temp.resolve("restored.synmodel"));
+        assertTrue(authored(inactive).modeInputIndex().isEmpty());
+        assertSnapshot(loaded.artifact().state(), inactive.state());
+        assertTrue(authored(restored).modeInputIndex().isPresent());
+        assertEquals("0.25", use(ModelRevision.open(restored).definition(), "gate").orElseThrow().attributes().get("probability"));
+        assertTrue(restored.state().schema().entries().stream().anyMatch(entry -> entry.name().endsWith("/rng")));
+        assertSnapshot(active.state(), restored.state());
     }
 
     @Test void authoredDropoutProbabilitySurvivesReopeningWithinAScan(@TempDir Path temp) throws Exception {
@@ -1853,6 +1987,17 @@ class ModelEditorTest {
                     dragWire(canvas(editor), "Input · Output 2", "Output · Input 2", 0);
                     assertFalse(editor.needsSave(), "the displayed passthrough is already connected");
                 }
+                var output = button(canvas(editor), "Output · Input 1");
+                ((JMenuItem) output.getComponentPopupMenu().getComponent(0)).doClick(0);
+                assertEquals("Disconnected", button(canvas(editor), "Output · Input 1").getAccessibleContext().getAccessibleDescription());
+                assertThrows(IOException.class, () -> editor.save(target));
+                assertFalse(Files.exists(target));
+                button(editor.view(), "Undo").doClick(0);
+                assertFalse(editor.needsSave());
+                button(editor.view(), "Redo").doClick(0);
+                assertThrows(IOException.class, () -> editor.save(target));
+                dragWire(canvas(editor), "concat · Output 1", "Output · Input 1", 0);
+                assertFalse(editor.needsSave(), editor.status::getText);
                 String producer = multiple ? "Input · Output 1" : "Input · Output 2";
                 dragWire(canvas(editor), producer, "Output · Input 1", 0);
                 assertTrue(editor.needsSave(), editor.status::getText);
@@ -2764,6 +2909,68 @@ class ModelEditorTest {
         });
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void disconnectedPublicationsReserveTheirEdgesAtTheFocusLimit(boolean pending, @TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1));
+        var revision = ModelRevision.createNative(List.of(input), PrecisionPolicy.FLOAT32);
+        var origin = new ModelStructure.Anchor(List.of(), revision.authoredSource().orElseThrow().graph().inputs().getFirst());
+        for (int i = 1; i < 1024; i++) revision = revision.withOutput("port-" + i, origin);
+        var path = temp.resolve("many-outputs.synmodel");
+        Artifacts.save(path, revision.build(true).artifact());
+        var loaded = ModelFixtures.load(path);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, loaded, () -> {});
+            try {
+                if (pending) {
+                    dragCatalogToBlankCanvas(layoutCatalog(editor, "add"), ModelLayerCatalog.ADD, canvas(editor));
+                    assertTrue(editor.status.getText().startsWith("Disconnected input: add-1."), editor.status::getText);
+                    var out = button(canvas(editor), "Output · Input 1");
+                    ((JMenuItem) out.getComponentPopupMenu().getComponent(0)).doClick(0);
+                    assertTrue(editor.status.getText().contains("Focus"), editor.status::getText);
+                    button(editor.view(), "Undo").doClick(0);
+                    assertFalse(editor.needsSave());
+                    return;
+                }
+                for (int i : List.of(1, 2)) {
+                    var out = button(canvas(editor), "Output · Input " + i);
+                    ((JMenuItem) out.getComponentPopupMenu().getComponent(0)).doClick(0);
+                }
+                var tree = layoutCatalog(editor, "relu");
+                tree.setSelectionPath(catalogPath(tree, ModelLayerCatalog.RELU));
+                control(editor.view(), JComboBox.class, "Catalog output").setSelectedIndex(2);
+                button(editor.view(), "Add block").doClick(0);
+                assertTrue(editor.status.getText().contains("Focus"), editor.status::getText);
+                for (int i : List.of(1, 2)) {
+                    button(canvas(editor), "Input · Output 1").doClick(0);
+                    button(canvas(editor), "Output · Input " + i).doClick(0);
+                }
+                assertFalse(editor.needsSave(), editor.status::getText);
+            } finally { editor.close(); }
+        });
+    }
+
+    @Test void disconnectedPublicationRemainsRepairableAtTheFocusLimit(@TempDir Path temp) throws Exception {
+        var builder = Model.builder().input(DataType.FLOAT32, 2);
+        for (int i = 0; i < 254; i++) builder.named("step-" + i).identity();
+        var model = builder.build();
+        var path = temp.resolve("limit.synmodel");
+        Artifacts.save(path, ModelPreparation.inference(model, model.initialState()));
+        var loaded = ModelFixtures.load(path);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, loaded, () -> {});
+            try {
+                var out = button(canvas(editor), "Output · Input 1");
+                ((JMenuItem) out.getComponentPopupMenu().getComponent(0)).doClick(0);
+                dragCatalogLayer(layoutCatalog(editor, "relu"), ModelLayerCatalog.RELU, canvas(editor), "step-2 · Input 1");
+                assertTrue(editor.status.getText().contains("Focus"), editor.status::getText);
+                dragWire(canvas(editor), "step-253 · Output 1", "Output · Input 1", 0);
+                assertFalse(editor.needsSave(), editor.status::getText);
+                assertDoesNotThrow(() -> editor.save(path));
+            } finally { editor.close(); }
+        });
+    }
+
     @Test void catalogAddWorksInTheFocusedViewOfALargeWiredRoot(@TempDir Path temp) throws Exception {
         var data = HostValue.floats(Shape.of(2), -1, 2);
         var builder = Model.builder().inputExact(data.descriptor());
@@ -3008,9 +3215,13 @@ class ModelEditorTest {
         });
     }
 
-    @Test void reconnectingAVisibleProjectionKeepsTheOriginalScopeOperandAndRun(@TempDir Path temp) throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reconnectingAVisibleProjectionKeepsTheOriginalScopeOperandAndRun(boolean output, @TempDir Path temp) throws Exception {
         var child = projectedChild().build();
-        var model = withProjectedChild(child).named("tail").identity().build();
+        var parent = withProjectedChild(child);
+        if (!output) parent.named("tail").identity();
+        var model = parent.build();
         var target = model.outputDescriptor();
         var trained = ModelPreparation.training(model, model.initialState(), new ModelPreparation.Objective(0, target,
                 (prediction, expected) -> prediction.sub(expected).abs().mean(), Map.of()),
@@ -3022,7 +3233,7 @@ class ModelEditorTest {
                 new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0)));
         var loaded = (ModelEditor.Loaded) ModelEditor.readSource(file, false);
         var source = authored(loaded.artifact());
-        var originalOperand = new AuthoredPorts(source.graph()).inputs(namedUse(source, "tail"));
+        var originalOperand = output ? List.of(source.computation().graph().forwardOutputs().getFirst()) : new AuthoredPorts(source.graph()).inputs(namedUse(source, "tail"));
         var projection = namedUse(source, "nested/skip");
         assertNotEquals(List.of(projection.anchor().orElseThrow().result()), originalOperand);
 
@@ -3030,19 +3241,20 @@ class ModelEditorTest {
             var editor = new ModelEditor(file, loaded, () -> {});
             try {
                 var canvas = canvas(editor);
-                button(canvas, "tail").doClick(0);
+                button(canvas, output ? "Output" : "tail").doClick(0);
                 assertTrue(labels(editor.connections).contains("← nested/skip"));
                 var sidePort = projection.children().getFirst().children().getLast();
                 var side = canvas.sourceOf(displayedUse(canvas, loaded, source.structure(), sidePort.layer().name()), 0);
                 assertEquals("Input", side.node().title());
                 assertEquals(1, side.index());
 
-                var inlet = button(canvas, "tail · Input 1");
+                var consumer = output ? "Output · Input 1" : "tail · Input 1";
+                var inlet = button(canvas, consumer);
                 ((JMenuItem) inlet.getComponentPopupMenu().getComponent(0)).doClick(0);
                 assertTrue(labels(editor.connections).contains("Disconnected"));
                 var disconnected = canvas(editor);
                 button(disconnected, "skip · Output 1").doClick(0);
-                button(disconnected, "tail · Input 1").doClick(0);
+                button(disconnected, consumer).doClick(0);
                 assertTrue(labels(editor.connections).contains("← nested/skip"));
                 assertFalse(editor.needsSave());
                 assertDoesNotThrow(() -> editor.save(copy));
@@ -3051,7 +3263,7 @@ class ModelEditorTest {
 
         var saved = Artifacts.load(copy);
         var reconnected = authored(saved);
-        assertEquals(originalOperand, new AuthoredPorts(reconnected.graph()).inputs(namedUse(reconnected, "tail")));
+        assertEquals(originalOperand, output ? List.of(reconnected.computation().graph().forwardOutputs().getFirst()) : new AuthoredPorts(reconnected.graph()).inputs(namedUse(reconnected, "tail")));
         assertRunPreserved(loaded.artifact(), saved);
     }
 
@@ -4497,6 +4709,7 @@ class ModelEditorTest {
         var bounds = tree.getPathBounds(path);
         var visible = canvas.getVisibleRect();
         var destination = new Point(visible.x + visible.width / 2, visible.y + visible.height / 2);
+        if (canvas.catalogInletAt(destination) != null) destination = new Point(5, 5);
         assertSame(canvas, canvas.getComponentAt(destination));
         assertNull(canvas.catalogInletAt(destination));
         mouse(tree, MouseEvent.MOUSE_PRESSED, new Point(bounds.x + bounds.width + 2, bounds.y + bounds.height / 2));

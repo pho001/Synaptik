@@ -38,6 +38,21 @@ record ModelLayout(Direction direction, Map<String, Point> positions, Map<String
 
     ModelLayout withPositions(Map<String, Point> points) { return new ModelLayout(direction, points, groups); }
 
+    ModelLayout replaceUse(String prior, String replacement) {
+        var points = new LinkedHashMap<>(positions);
+        var position = points.remove(prior);
+        if (position != null) points.put(replacement, position);
+        var updated = new LinkedHashMap<>(groups);
+        updated.replaceAll((name, members) -> {
+            if (!members.contains(prior)) return members;
+            var ids = new java.util.HashSet<>(members);
+            ids.remove(prior);
+            ids.add(replacement);
+            return ids;
+        });
+        return new ModelLayout(direction, points, updated);
+    }
+
     static ModelLayout read(Map<String, String> properties) {
         var points = new LinkedHashMap<String, Point>();
         var groups = new LinkedHashMap<String, Set<String>>();

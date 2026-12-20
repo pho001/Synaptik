@@ -29,7 +29,11 @@ record AuthoredRegion(String title, List<RegionStep> path, Graph graph, List<Mod
         path = List.copyOf(path);
     }
 
-    record Inlet(UUID use, int operand) {}
+    /** A root publication has no consuming layer. Its operand is the public output index. */
+    record Inlet(UUID use, int operand) {
+        static Inlet publication(int index) { return new Inlet(null, index); }
+        boolean publication() { return use == null; }
+    }
 
     static List<AuthoredRegion> from(Model.Source source, ModelStructure definition) {
         var uses = new LinkedHashMap<List<RegionStep>, List<ModelStructure>>();

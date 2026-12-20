@@ -84,6 +84,17 @@ final class NetworkLayout {
         return layout.finish(Map.copyOf(authored.valuesByPort), Map.copyOf(authored.portsByHiddenAlias));
     }
 
+    /** Check the full view limits before committing a draft that cannot be repaired in Focus. */
+    static boolean fits(AuthoredRegion root, Direction direction) {
+        var layout = new NetworkLayout(direction, true);
+        try {
+            layout.new Authored(root, Set.of(), null, -1, new AuthoredPorts(root.graph())).build();
+            return true;
+        } catch (ScopeLimit exceeded) {
+            return false;
+        }
+    }
+
     static Result compute(AuthoredRegion.View view, Direction direction) {
         var layout = new NetworkLayout(direction, true);
         var authored = layout.new Authored(view.region, Set.of(), null, -1, view.ports);
@@ -198,7 +209,7 @@ final class NetworkLayout {
         private void connect(Node target, UUID use, List<ValueId> values, int firstOperand) {
             for (int port = 0; port < values.size(); port++) {
                 var from = outlet(values.get(port));
-                if (use != null && !disconnected.isEmpty()
+                if (!disconnected.isEmpty() && (use != null || focus == null && region.path().isEmpty())
                         && disconnected.contains(new AuthoredRegion.Inlet(use, port + firstOperand))) continue;
                 link(from.node(), from.index(), target, port, boundaryCaption(from, target, port));
             }

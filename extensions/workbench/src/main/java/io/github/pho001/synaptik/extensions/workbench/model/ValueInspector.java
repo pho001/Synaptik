@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.function.IntFunction;
 import javax.swing.DefaultComboBoxModel;
+import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JPanel;
@@ -33,6 +34,11 @@ final class ValueInspector {
     private final JTextArea preview = new JTextArea();
     private final JCheckBox buffers = new JCheckBox("Show buffers and constants", true);
     private final JCheckBox uses = new JCheckBox("Show uses");
+    private final JCheckBox trainable = new JCheckBox("Trainable", true);
+    private final JButton convert = new JButton("Convert to parameter");
+    private final JPanel conversion = new JPanel();
+    private java.util.Set<String> eligible = java.util.Set.of();
+    private AuthoredModel editing;
     private String selected;
     private ModelArtifact model;
 
@@ -47,6 +53,10 @@ final class ValueInspector {
         preview.setEditable(false);
         preview.setLineWrap(true);
         view.add(controls, BorderLayout.NORTH);
+        conversion.add(trainable);
+        conversion.add(convert);
+        convert.addActionListener(event -> editing.convertParameter((String) slots.getSelectedItem(), trainable.isSelected()));
+        view.add(conversion, BorderLayout.SOUTH);
         view.add(new JScrollPane(preview), BorderLayout.CENTER);
         buffers.addActionListener(event -> populate());
         uses.addActionListener(event -> refresh());
@@ -56,8 +66,13 @@ final class ValueInspector {
         });
     }
 
-    void show(ModelArtifact artifact) {
-        if (model == artifact) return;
+    void show(ModelArtifact artifact, AuthoredModel editing) {
+        this.editing = editing;
+        eligible = editing == null ? java.util.Set.of() : editing.convertibleBuffers();
+        if (model == artifact) {
+            refresh();
+            return;
+        }
         model = artifact;
         populate();
     }
@@ -76,6 +91,7 @@ final class ValueInspector {
 
     private void refresh() {
         String name = (String) slots.getSelectedItem();
+        conversion.setVisible(name != null && eligible.contains(name));
         if (name == null) {
             preview.setText("No visible values");
             return;
@@ -99,6 +115,10 @@ final class ValueInspector {
         });
         preview.setText(text.toString());
         preview.setCaretPosition(0);
+    }
+
+    static String scalar(TensorDescriptor type, MemorySegment data) {
+        return lane(type, data, 0, ByteOrder.nativeOrder());
     }
 
     static String dense(TensorDescriptor type, MemorySegment data) {

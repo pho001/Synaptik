@@ -73,7 +73,7 @@ final class OnnxAuthoring {
         return graph.getInputCount() > 0 && graph.getNodeCount() > 0 && graph.getNodeList().stream().allMatch(node ->
                 (node.getDomain().isEmpty() || node.getDomain().equals("ai.onnx"))
                         && switch (node.getOpType()) {
-                            case "Gemm", "Relu", "Sigmoid", "Tanh", "Gelu", "Elu", "LeakyRelu", "Softplus",
+                            case "Gemm", "Relu", "Sigmoid", "Tanh", "Gelu", "Elu", "LeakyRelu", "Softplus", "Exp", "Log",
                                     "Softmax", "LogSoftmax", "Cast", "Identity", "Dropout", "Concat", "Gather", "TopK", "Clip" -> true;
                             default -> TRANSFORMS.contains(node.getOpType()) || ARITHMETIC.contains(node.getOpType())
                                     || SPATIAL.contains(node.getOpType()) || NORMALIZATIONS.contains(node.getOpType())
@@ -510,6 +510,8 @@ final class OnnxAuthoring {
             var drop = (OnnxImport.InferenceDropoutPlan) plan.operation();
             attributes.put("probability", Double.toString(drop.probability()));
             attributes.put("mode", "inference");
+        } else if (op.equals("Exp") || op.equals("Log")) {
+            kind = op;
         } else if (op.equals("Cast")) {
             kind = "cast";
             attributes.put("targetType", descriptor(output).dataType().name());
