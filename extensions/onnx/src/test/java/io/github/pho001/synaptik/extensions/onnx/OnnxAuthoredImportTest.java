@@ -830,6 +830,33 @@ class OnnxAuthoredImportTest {
         }
     }
 
+    @ParameterizedTest @ValueSource(strings = {"xla", "iree"})
+    void bindsDoubleDigitInitializerSlotsToTheirOriginalBranches(String backend) throws Exception {
+        var matrix = Shape.of(1, 1);
+        var type = OnnxTensor.FLOAT32;
+        var graph = GraphProto.newBuilder().addInput(valueInfo("x", type.descriptor(matrix)));
+        for (int i = 0; i < 11; i++) {
+            graph.addInitializer(OnnxQuantizedTest.tensor("w" + i, type, matrix).addFloatData(i + 1))
+                    .addNode(node("Gemm", "y" + i, "x", "w" + i).setName("branch" + i))
+                    .addOutput(valueInfo("y" + i, type.descriptor(matrix)));
+        }
+        var original = read(graph);
+        var revision = ModelRevision.open(original);
+        assertEquals(11, revision.convertibleBuffers().size());
+        var weight = use(revision, "branch10").stateUses().getFirst().slot();
+        var promoted = reopen(revision.withParameters(Map.of(weight, true)).build(true).artifact(), "promoted");
+        assertEquals(List.of(weight), promoted.program().source().orElseThrow().trainableParameters());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu(backend))) {
+            for (var artifact : List.of(original, promoted)) {
+                try (var session = Execution.on(runtime).load(artifact).compileInference()) {
+                    var values = session.run(List.of(HostValue.floats(matrix, 2)));
+                    for (int i = 0; i < 11; i++)
+                        assertArrayEquals(new float[]{2 * (i + 1)}, values.get(i).toFloatArray());
+                }
+            }
+        }
+    }
+
     private ModelArtifact gemm() throws IOException {
         var path = directory.resolve("gemm.onnx");
         try (var stream = getClass().getResourceAsStream("/onnx/named-linear-relu.onnx")) {

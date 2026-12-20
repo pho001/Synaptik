@@ -542,8 +542,9 @@ final class OnnxImport {
         }
         var projection = OnnxGraphAnnotations.select(schedule.nodes(), values, ir);
         var live = constants.retainUsedWeights(outputs, projection.selected(), defaultStates.values());
-        orderedInputs.addAll(constants.weights.values());
         var schema = new StateSchema(constants.entries);
+        // Model capture binds state inputs in schema order, including initializer_10 before initializer_2.
+        for (var entry : schema.entries()) orderedInputs.add(constants.weights.get(entry.name()));
         var updates = constants.rngCurrent == null ? Map.<String, Tensor>of() : Map.of(RNG_NAME, constants.rngCurrent);
         var request = effectOnly ? null : CaptureRequest.forward(outputs).withInputs(orderedInputs);
         StatefulGraph inference;
