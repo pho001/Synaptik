@@ -1,5 +1,6 @@
 package io.github.pho001.synaptik.extensions.onnx;
 
+import com.google.protobuf.ByteString;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
@@ -7,6 +8,7 @@ import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ModelProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.OperatorSetIdProto;
@@ -15,6 +17,7 @@ import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -96,6 +99,125 @@ class OnnxAuthoredImportTest {
         var error = assertThrows(IOException.class, () -> Artifacts.save(bad, new ModelArtifact(swapped, original.state())));
         assertTrue(error.getMessage().contains("inference"), error::getMessage);
         assertFalse(Files.exists(bad));
+    }
+
+    private ModelArtifact read(GraphProto.Builder graph) throws IOException {
+        var file = directory.resolve("test.onnx");
+        var model = ModelProto.newBuilder().setIrVersion(10).addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(20))
+                .setGraph(graph.setName("test")).build();
+        Files.write(file, model.toByteArray());
+        var artifact = Onnx.read(file);
+        Files.delete(file);
+        return reopen(artifact, "original");
+    }
+
+    @Test void identitiesSharingAnInputKeepIndependentAnchorsAndPublications() throws IOException {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.scalar());
+        var original = read(GraphProto.newBuilder().addInput(valueInfo("x", type)).addInput(valueInfo("y", type))
+                .addNode(node("Identity", "a", "x").setName("first"))
+                .addNode(node("Identity", "b", "x").setName("second"))
+                .addOutput(valueInfo("b", type)).addOutput(valueInfo("a", type)));
+        var revision = ModelRevision.open(original);
+        var first = use(revision, "first");
+        var second = use(revision, "second");
+        assertEquals("identity", second.layer().kind());
+        assertNotEquals(first.useId(), second.useId());
+        assertNotEquals(first.anchor(), second.anchor());
+        var changed = reopen(revision.withOperand(second.useId().orElseThrow(), 0, input(revision, 1))
+                .build(true).artifact(), "rewired");
+        assertEquals(List.of("b", "a"), changed.program().outputNames());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(changed).compileInference()) {
+            var results = session.run(List.of(HostValue.floats(Shape.scalar(), 3), HostValue.floats(Shape.scalar(), 7)));
+            assertEquals(7, results.getFirst().toFloatArray()[0]);
+            assertEquals(3, results.getLast().toFloatArray()[0]);
+        }
+    }
+
+    @Test void distinguishesAndEditsBothGeluFormsAndExplicitCast() throws IOException {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(1));
+        var original = read(GraphProto.newBuilder().addInput(valueInfo("x", type))
+                .addNode(node("Gelu", "exact", "x").setName("a"))
+                .addNode(node("Gelu", "approx", "x").setName("b").addAttribute(AttributeProto.newBuilder()
+                        .setName("approximate").setType(AttributeProto.AttributeType.STRING).setS(ByteString.copyFromUtf8("tanh"))))
+                .addNode(node("Cast", "widened", "x").setName("c").addAttribute(OnnxExport.integer("to", 11)))
+                .addOutput(valueInfo("exact", type)).addOutput(valueInfo("approx", type))
+                .addOutput(valueInfo("widened", OnnxTensor.FLOAT64.descriptor(Shape.of(1)))));
+        var revision = ModelRevision.open(original);
+        assertEquals("gelu", use(revision, "a").layer().kind());
+        assertEquals("geluTanhApproximation", use(revision, "b").layer().kind());
+        assertEquals("FLOAT64", use(revision, "c").attributes().get("targetType"));
+        var changed = reopen(revision.withGeluApproximation(use(revision, "a").useId().orElseThrow(), true)
+                .withGeluApproximation(use(revision, "b").useId().orElseThrow(), false)
+                .withCastType(use(revision, "c").useId().orElseThrow(), DataType.INT32).build(true).artifact(), "edited");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            for (var artifact : List.of(original, changed)) {
+                try (var session = Execution.on(runtime).load(artifact).compileInference()) {
+                    var results = session.run(List.of(HostValue.floats(Shape.of(1), 1)));
+                    int exact = artifact == original ? 0 : 1;
+                    assertEquals(0.84134475, results.get(exact).toFloatArray()[0], 1e-6);
+                    assertEquals(0.84119199, results.get(1 - exact).toFloatArray()[0], 1e-6);
+                    assertEquals(artifact == original ? DataType.FLOAT64 : DataType.INT32, results.getLast().descriptor().dataType());
+                }
+            }
+        }
+    }
+
+    @Test void widensOnnxEluAlphaExactlyAndPreservesDoubleEdits() throws IOException {
+        var type = OnnxTensor.FLOAT64.descriptor(Shape.of(1));
+        var original = read(GraphProto.newBuilder().addInput(valueInfo("x", type))
+                .addNode(node("Elu", "y", "x").setName("elu").addAttribute(AttributeProto.newBuilder()
+                        .setName("alpha").setType(AttributeProto.AttributeType.FLOAT).setF(.1f)))
+                .addOutput(valueInfo("y", type)));
+        var revision = ModelRevision.open(original);
+        var elu = use(revision, "elu");
+        assertEquals((double) .1f, Double.parseDouble(elu.attributes().get("alpha")));
+        var changed = reopen(revision.withActivationParameter(elu.useId().orElseThrow(), .1)
+                .build(true).artifact(), "edited");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            for (var artifact : List.of(original, changed)) {
+                try (var session = Execution.on(runtime).load(artifact).compileInference()) {
+                    var y = session.run(List.of(HostValue.doubles(Shape.of(1), -1))).getFirst();
+                    assertEquals((artifact == original ? (double) .1f : .1) * Math.expm1(-1), y.toDoubleArray()[0], 1e-15);
+                }
+            }
+        }
+    }
+
+    @Test void unitLeakyReluCanBeEditedWithoutChangingAPublicationOfItsInput() throws IOException {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(1));
+        var original = read(GraphProto.newBuilder().addInput(valueInfo("x", type))
+                .addNode(node("LeakyRelu", "y", "x").setName("slope").addAttribute(AttributeProto.newBuilder()
+                        .setName("alpha").setType(AttributeProto.AttributeType.FLOAT).setF(1)))
+                .addNode(node("Identity", "z", "y").setName("pass"))
+                .addOutput(valueInfo("x", type)).addOutput(valueInfo("z", type)));
+        var revision = ModelRevision.open(original);
+        var changed = reopen(revision.withActivationParameter(use(revision, "slope").useId().orElseThrow(), .5)
+                .build(true).artifact(), "slope");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(changed).compileInference()) {
+            var results = session.run(List.of(HostValue.floats(Shape.of(1), -2)));
+            assertEquals(-2, results.getFirst().toFloatArray()[0]);
+            assertEquals(-1, results.getLast().toFloatArray()[0]);
+        }
+    }
+
+    @Test void reconnectsCompositeActivationsAtTheirInputAndEditsAxes() throws IOException {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(2, 2));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("x", type));
+        String value = "x";
+        for (var kind : List.of("Tanh", "Sigmoid", "LeakyRelu", "Softplus", "Softmax", "LogSoftmax")) {
+            graph.addNode(node(kind, kind, value).setName(kind));
+            value = kind;
+        }
+        var original = read(graph.addOutput(valueInfo(value, type)));
+        var revision = ModelRevision.open(original);
+        var plus = use(revision, "Softplus").useId().orElseThrow();
+        var axis = use(revision, "Softmax").useId().orElseThrow();
+        assertTrue(revision.canInsertBeforeUse(plus, 0));
+        var changed = reopen(revision.withOperand(plus, 0, input(revision, 0)).withActivationAxis(axis, -2)
+                .build(true).artifact(), "activations");
+        assertEquals("-2", use(ModelRevision.open(changed), "Softmax").attributes().get("axis"));
     }
 
     private ModelArtifact gemm() throws IOException {

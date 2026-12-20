@@ -45,7 +45,9 @@ final class OnnxActivations {
                 case "Elu" -> ActivationOps.elu(input, alpha, 1);
                 case "Selu" -> selu(input, alpha, beta, opset);
                 case "Celu" -> ActivationOps.celu(input, alpha);
-                case "LeakyRelu" -> ActivationOps.leakyRelu(input, alpha);
+                // Keep a real producer even for slope 1, so that this use can be edited independently.
+                case "LeakyRelu" -> Float.isFinite(alpha) ? ActivationOps.leakyRelu(input, (double) alpha)
+                        : ActivationOps.leakyRelu(input, alpha);
                 case "HardSigmoid" -> ActivationOps.hardSigmoid(input, alpha, beta);
                 case "HardSwish" -> ActivationOps.hardSwish(input);
                 case "Swish" -> ActivationOps.swish(input, alpha);

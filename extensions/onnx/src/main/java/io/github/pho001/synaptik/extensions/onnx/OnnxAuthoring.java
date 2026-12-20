@@ -21,6 +21,7 @@ import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.operation.ElementwiseOperation;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -57,7 +58,11 @@ final class OnnxAuthoring {
     static boolean supports(GraphProto graph) {
         return graph.getInputCount() > 0 && graph.getNodeCount() > 0 && graph.getNodeList().stream().allMatch(node ->
                 (node.getDomain().isEmpty() || node.getDomain().equals("ai.onnx"))
-                        && (node.getOpType().equals("Gemm") || node.getOpType().equals("Relu")));
+                        && switch (node.getOpType()) {
+                            case "Gemm", "Relu", "Sigmoid", "Tanh", "Gelu", "Elu", "LeakyRelu", "Softplus",
+                                    "Softmax", "LogSoftmax", "Cast", "Identity" -> true;
+                            default -> false;
+                        });
     }
 
     static ModelArtifact finish(ModelArtifact imported, List<NodeProto> instructions, Map<String, Tensor> tensors,
@@ -70,19 +75,15 @@ final class OnnxAuthoring {
                     .map(name -> captured.get(tensors.get(name))).toList();
             var output = captured.get(tensors.get(node.getOutput(0)));
             if (output == null || inputs.stream().anyMatch(Objects::isNull)
-                    || author.descriptor(output).dataType() != DataType.FLOAT32) return imported;
+                    || author.descriptor(output).hasLogicalFormat() || author.descriptor(inputs.getFirst()).hasLogicalFormat())
+                return imported;
             String name = node.getName().isBlank() ? node.getOpType() + "/" + author.uses.size() : node.getName();
             if (author.state.containsKey(inputs.getFirst())) return imported;
             if (node.getOpType().equals("Gemm")) {
+                if (author.descriptor(output).dataType() != DataType.FLOAT32) return imported;
                 if (!inputs.subList(1, inputs.size()).stream().allMatch(author.state::containsKey)) return imported;
                 author.gemm(name, inputs, output, (OnnxImport.GemmPlan) plans.get(node).operation());
-            } else {
-                var layer = new LayerInfo(name, "ReLU", List.of(author.descriptor(inputs.getFirst())),
-                        List.of(author.descriptor(output)), List.of());
-                author.copy(output, Map.of());
-                author.uses.add(use(layer, List.of(), Map.of("activationPrecision", PrecisionPolicy.FLOAT32.name()),
-                        UUID.randomUUID(), List.of(), output));
-            }
+            } else if (!author.unary(name, node, inputs.getFirst(), output, plans.get(node))) return imported;
         }
         if (author.slots.size() != author.state.size()) return imported;
         var source = author.source(program.inference(), program.inputNames(), program.outputNames());
@@ -93,6 +94,66 @@ final class OnnxAuthoring {
         if (program.metadata().isPresent()) prepared = prepared.withMetadata(program.metadata().orElseThrow());
         if (program.annotations().isPresent()) prepared = prepared.withAnnotations(program.annotations().orElseThrow());
         return new ModelArtifact(prepared, imported.state());
+    }
+
+    private boolean unary(String name, NodeProto node, ValueId input, ValueId output, OnnxImport.NativeInvocation plan) {
+        var type = descriptor(input);
+        if (input.equals(output)) return false;
+        var attributes = new LinkedHashMap<String, String>();
+        boolean scoped = false;
+        String kind;
+        String op = node.getOpType();
+        if (op.equals("Identity")) {
+            kind = "identity";
+        } else if (op.equals("Cast")) {
+            kind = "cast";
+            attributes.put("targetType", descriptor(output).dataType().name());
+        } else {
+            if (!type.dataType().isFloating()) return false;
+            attributes.put("activationPrecision", precision(type).name());
+            switch (op) {
+                case "Relu" -> kind = "ReLU";
+                case "Tanh", "Sigmoid" -> kind = op;
+                case "Gelu" -> kind = ports.producer(output).operation() instanceof GraphOperation.Primitive primitive
+                        && primitive.operation() instanceof ElementwiseOperation.GeluTanhApproximation
+                        ? "geluTanhApproximation" : "gelu";
+                case "Softplus" -> {
+                    kind = "softplus";
+                    scoped = true;
+                }
+                case "Elu", "LeakyRelu" -> {
+                    scoped = true;
+                    var activation = (OnnxActivations.Plan) plan.operation();
+                    if (!Float.isFinite(activation.alpha())) return false;
+                    boolean elu = op.equals("Elu");
+                    kind = elu ? "elu" : "leakyRelu";
+                    // ONNX supplies a binary32 value. Widen it before formatting so F64 reproduces those bits.
+                    attributes.put(elu ? "alpha" : "negativeSlope", Double.toString(activation.alpha()));
+                }
+                case "Softmax", "LogSoftmax" -> {
+                    scoped = true;
+                    var softmax = (OnnxImport.SoftmaxPlan) plan.operation();
+                    if (softmax.suffix()) return false;
+                    kind = softmax.logarithm() ? "logSoftmax" : "softmax";
+                    attributes.put("axis", Integer.toString(softmax.axis()));
+                }
+                default -> throw new IllegalArgumentException("Unexpected unary block " + op);
+            }
+        }
+        List<ModelStructure> inlets = scoped ? List.of(marker(name + "/input/0", "ScopeInput", input)) : List.of();
+        copy(output, inlets.isEmpty() ? Map.of() : Map.of(input, inlets.getFirst().anchor().orElseThrow().result()));
+        var layer = new LayerInfo(name, kind, List.of(type), List.of(descriptor(output)), List.of());
+        uses.add(use(layer, inlets, attributes, UUID.randomUUID(), List.of(), output));
+        return true;
+    }
+
+    private static PrecisionPolicy precision(TensorDescriptor input) {
+        return switch (input.dataType()) {
+            case FLOAT64 -> PrecisionPolicy.FLOAT64;
+            case FLOAT16 -> PrecisionPolicy.FLOAT16;
+            case BFLOAT16 -> PrecisionPolicy.BFLOAT16;
+            default -> PrecisionPolicy.FLOAT32;
+        };
     }
 
     private void gemm(String name, List<ValueId> inputs, ValueId output, OnnxImport.GemmPlan plan) {
@@ -171,8 +232,9 @@ final class OnnxAuthoring {
                 inference.schema(), inference.bindings(), published.size());
         var layer = new LayerInfo("model", "Wired", inputs, published.stream().map(this::descriptor).toList(),
                 inference.schema().entries().stream().map(StateEntry::name).toList());
-        var root = new ModelStructure(layer, uses, Map.of("precision", PrecisionPolicy.FLOAT32.name()),
+        var precision = precision(inputs.getFirst());
+        var root = new ModelStructure(layer, uses, Map.of("precision", precision.name()),
                 Optional.of(UUID.randomUUID()), List.of(), Optional.empty());
-        return new Model.Source(computation, root, PrecisionPolicy.FLOAT32, data, outputNames, OptionalInt.empty(), slots);
+        return new Model.Source(computation, root, precision, data, outputNames, OptionalInt.empty(), slots);
     }
 }
