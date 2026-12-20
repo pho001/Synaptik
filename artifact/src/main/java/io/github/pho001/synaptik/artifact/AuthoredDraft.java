@@ -141,6 +141,19 @@ final class AuthoredDraft {
         StateEntry.validateName(name);
         if (root.children().stream().anyMatch(use -> use.layer().name().equals(name)))
             throw new IllegalArgumentException("There is already a root use named " + name);
+        return insert(host, name, piece, operands, before);
+    }
+
+    static Model.Source replacePassThrough(Model.Source host, ModelStructure use, Model.Source piece) {
+        var id = use.useId().orElseThrow();
+        var inlet = inlet(host, id, 0);
+        var block = insert(host, use.layer().name(), piece, List.of(inlet.value()), id);
+        var connected = inlet.reconnect(block.source(), block.output(0));
+        return AuthoredRemoval.automatic(connected, id).apply();
+    }
+
+    private static Block insert(Model.Source host, String name, Model.Source piece, List<ValueId> operands, UUID before) {
+        var root = wired(host);
         if (host.precision() != piece.precision() || operands.size() != piece.inputs().size())
             throw new IllegalArgumentException("Connect each native block input at the model's precision");
         var graph = new Assembly(host);

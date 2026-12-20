@@ -2740,6 +2740,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#build(boolea
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canChangeDropoutProbability(java.util.UUID):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canInsertBeforeUse(java.util.UUID,int):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canRemoveUse(java.util.UUID):boolean public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#canReplaceWithTrainingDropout(java.util.UUID):boolean public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#createNative(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.artifact.ModelRevision public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#createNative(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>,java.util.List<java.lang.String>,io.github.pho001.synaptik.nn.PrecisionPolicy):io.github.pho001.synaptik.artifact.ModelRevision public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#definition():io.github.pho001.synaptik.nn.model.ModelStructure public
@@ -2792,6 +2793,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withSingleto
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withSliceRange(java.util.UUID,int,long,long,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withTileRepeats(java.util.UUID,long[]):io.github.pho001.synaptik.artifact.ModelRevision public varargs
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withTopK(java.util.UUID,long,int):io.github.pho001.synaptik.artifact.ModelRevision public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withTrainingDropout(java.util.UUID,double,long):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withTransformAxes(java.util.UUID,int[]):io.github.pho001.synaptik.artifact.ModelRevision public varargs
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withTransformShape(java.util.UUID,io.github.pho001.synaptik.tensor.shape.Shape):io.github.pho001.synaptik.artifact.ModelRevision public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelRevision#withUseName(java.util.UUID,java.lang.String):io.github.pho001.synaptik.artifact.ModelRevision public

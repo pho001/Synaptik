@@ -572,6 +572,61 @@ public final class ModelRevision {
     }
 
     /**
+     * @param useId stable UUID of a root layer
+     * @return whether the layer is a disabled, one-input Dropout with no live controls or mask
+     */
+    public boolean canReplaceWithTrainingDropout(UUID useId) {
+        if (authored == null) return false;
+        try {
+            return inactiveDropout(authoredDraft(), useId) != null;
+        } catch (IllegalArgumentException unsupported) {
+            return false;
+        }
+    }
+
+    /**
+     * Explicitly replaces a disabled Dropout with a new mode-dependent layer and its own RNG.
+     * The old use is retired and all its consumers follow the replacement.
+     * @param useId stable UUID of the inactive root use
+     * @param probability finite training drop probability in [0,1)
+     * @param seed seed for the new named stream unless the model's initialization settings specify a root seed
+     * @return a revision with a new training computation
+     */
+    public ModelRevision withTrainingDropout(UUID useId, double probability, long seed) {
+        var draft = AuthoredDraft.wireForEdit(requireAuthored());
+        var use = inactiveDropout(draft, useId);
+        if (use == null) throw new IllegalArgumentException("Expected a disabled single-output Dropout");
+        var layer = Model.builder().precision(draft.precision()).inputExact(use.layer().inputs().getFirst())
+                .seed(seed).named(dropoutPath(draft, use.layer().name())).dropout(probability).build();
+        return withBlockState(AuthoredDraft.replacePassThrough(draft, use, requireNativeBlock(layer)), layer);
+    }
+
+    private static String dropoutPath(Model.Source draft, String label) {
+        try {
+            StateEntry.validateName(label);
+        } catch (IllegalArgumentException invalidPath) {
+            label = "dropout";
+        }
+        String path = label;
+        for (int i = 1; draft.stateSlots().containsKey(path + "/rng"); i++) path = label + "/" + i;
+        return path;
+    }
+
+    private static ModelStructure inactiveDropout(Model.Source draft, UUID id) {
+        var target = AuthoredModelEdit.find(draft, id);
+        var use = target.declaration();
+        var layer = use.layer();
+        if (!layer.kind().equals("Dropout") || !use.children().isEmpty() || !use.stateUses().isEmpty()
+                || !layer.stateNames().isEmpty()
+                || layer.inputs().size() != 1 || !layer.inputs().equals(layer.outputs())
+                || !layer.inputs().getFirst().dataType().isFloating()
+                || !(target.node().operation() instanceof GraphOperation.Primitive primitive)
+                || !(primitive.operation() instanceof IndexOperation.Contiguous)) return null;
+        AuthoredDraft.inlet(draft, id, 0);
+        return use;
+    }
+
+    /**
      * Checks the mode, data, and RNG connections of a training Dropout.
      * @param useId stable UUID of the candidate use
      * @return whether the probability can be edited without replacing its stream

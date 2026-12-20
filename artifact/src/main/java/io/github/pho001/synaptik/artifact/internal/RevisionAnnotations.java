@@ -142,6 +142,8 @@ public final class RevisionAnnotations {
             var operands = new ArrayList<ValueId>();
             for (var input : logical.inputs(use)) operands.add(capture.values().get(values.get(input.value())));
             for (var role : use.stateUses()) operands.add(capture.values().get(state.get(role.slot())));
+            // Specializing a mode branch can return its input. Its producer still belongs to the upstream use.
+            if (operands.contains(result)) continue;
             var id = use.useId().orElseThrow();
             uses.put(id, new Site(id, use.layer().name(), producer, operands, result));
             owners.computeIfAbsent(producer.id().value(), unused -> new ArrayList<>()).add(id);

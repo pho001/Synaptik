@@ -3,6 +3,8 @@ package io.github.pho001.synaptik.extensions.onnx;
 import com.google.protobuf.ByteString;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
@@ -12,10 +14,17 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.NodeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.OperatorSetIdProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.TensorProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ValueInfoProto;
+import io.github.pho001.synaptik.graph.capture.CaptureRequest;
+import io.github.pho001.synaptik.graph.capture.StateCapture;
+import io.github.pho001.synaptik.nn.initialization.InitializationSettings;
+import io.github.pho001.synaptik.nn.model.ForwardMode;
+import io.github.pho001.synaptik.nn.model.Model;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSnapshot;
+import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.BFloat16Bits;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
@@ -28,6 +37,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -333,6 +344,113 @@ class OnnxDropoutTest {
                 assertAdvance(before, rng(session.snapshot()), SIZE, provider);
             }
         }
+    }
+
+    @Test void replacementKeepsUpstreamAnnotationsAndSeparatesDuplicateDisplayNamesFromStreams() throws Exception {
+        var original = importGraph(18, GraphProto.newBuilder().setName("labels")
+                .addInput(port("x", OnnxTensor.FLOAT32, SIZE))
+                .addNode(OnnxQuantizedTest.node("Relu", "r", "x").setName("relu").setDocString("retain me"))
+                .addNode(seededDropout(List.of("r"), "a").setName("/module/Dropout"))
+                .addNode(seededDropout(List.of("a"), "b").setName("gate"))
+                .addNode(seededDropout(List.of("b"), "c").setName("gate"))
+                .addOutput(port("c", OnnxTensor.FLOAT32, SIZE)));
+        var revision = ModelRevision.open(original);
+        for (var layer : revision.definition().children()) {
+            if (!layer.layer().kind().equals("Dropout")) continue;
+            var id = layer.useId().orElseThrow();
+            assertTrue(revision.canReplaceWithTrainingDropout(id));
+            revision = revision.withTrainingDropout(id, .25, SEED);
+        }
+        var path = directory.resolve("labels.synmodel");
+        Artifacts.save(path, revision.build(true).artifact());
+        var saved = Artifacts.load(path);
+        assertEquals(3, saved.state().schema().entries().size());
+        var layers = ModelRevision.open(saved).definition().children();
+        assertEquals(List.of("relu", "/module/Dropout", "gate", "gate"),
+                layers.stream().limit(4).map(use -> use.layer().name()).toList());
+        assertEquals(3, layers.stream().flatMap(use -> use.stateUses().stream()).map(ModelStructure.StateUse::slot).distinct().count());
+        var annotations = saved.program().annotations().orElseThrow().nodes();
+        assertEquals(1, annotations.size());
+        assertEquals("relu", annotations.get(0).name());
+        assertEquals("retain me", annotations.get(0).document());
+    }
+
+    @Test void rootSeedOverridesTheNewStreamSeedOnlyWhenConfigured() throws Exception {
+        var original = importGraph(18, GraphProto.newBuilder().setName("seed")
+                .addInput(port("x", OnnxTensor.FLOAT32, SIZE))
+                .addNode(seededDropout(List.of("x"), "y").setName("gate"))
+                .addOutput(port("y", OnnxTensor.FLOAT32, SIZE)));
+        var revision = ModelRevision.open(original);
+        var id = revision.definition().children().getFirst().useId().orElseThrow();
+        var configured = revision.withInitializationSettings(new InitializationSettings(java.util.OptionalLong.of(42),
+                Optional.empty(), Optional.empty()));
+        for (var draft : List.of(revision, configured)) {
+            var a = draft.withTrainingDropout(id, .25, 100).build(true).artifact();
+            var b = draft.withTrainingDropout(id, .25, 101).build(true).artifact();
+            assertEquals(draft == configured, Arrays.equals(rng(a.state()), rng(b.state())));
+        }
+    }
+
+    @Test void explicitlyReplacesOnlyTheInactiveBranchAndResumesItsStream() throws Exception {
+        var original = importGraph(18, GraphProto.newBuilder().setName("inactive")
+                .addInput(port("x", OnnxTensor.FLOAT32, SIZE))
+                .addNode(seededDropout(List.of("x"), "y").setName("gate"))
+                .addOutput(port("y", OnnxTensor.FLOAT32, SIZE)));
+        var revision = ModelRevision.open(original);
+        var source = revision.authoredSource().orElseThrow();
+        var gate = source.structure().children().getFirst().useId().orElseThrow();
+        var data = data();
+        var inlet = new ModelStructure.Anchor(List.of(), source.graph().inputs().getFirst());
+        var plain = Model.builder().inputExact(data.descriptor()).identity().build();
+        var fork = revision.withBlock("plain", plain, List.of(inlet));
+        var sibling = fork.definition().children().get(1);
+        var both = fork.withOutput("side", sibling.anchor().orElseThrow());
+        assertTrue(both.canReplaceWithTrainingDropout(gate));
+        assertFalse(both.canReplaceWithTrainingDropout(sibling.useId().orElseThrow()));
+        assertThrows(IllegalArgumentException.class, () -> both.withTrainingDropout(gate, 1, SEED));
+        assertTrue(both.authoredSource().orElseThrow().modeInputIndex().isEmpty());
+        var changed = both.withTrainingDropout(gate, .5, SEED).build(true).artifact();
+        var path = directory.resolve("training.synmodel");
+        Artifacts.save(path, changed);
+        var saved = Artifacts.load(path);
+        var reopened = ModelRevision.open(saved);
+        var newId = reopened.definition().children().getFirst().useId().orElseThrow();
+        assertNotEquals(gate, newId);
+        assertEquals(sibling.useId(), reopened.definition().children().get(1).useId());
+        assertTrue(reopened.canChangeDropoutProbability(newId));
+        assertFalse(reopened.canReplaceWithTrainingDropout(newId));
+        var reference = Model.builder().inputExact(data.descriptor()).seed(SEED).named("gate").dropout(.5).build();
+        var model = reopened.build(true).model().orElseThrow();
+        var detached = ModelRevision.open(trainingForward(reference, saved.state()));
+        assertFalse(detached.canReplaceWithTrainingDropout(gate));
+        assertThrows(IllegalArgumentException.class, () -> detached.withTrainingDropout(gate, .5, SEED));
+        assertArrayEquals(rng(reference.initialState()), rng(saved.state()));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var inference = Execution.on(runtime).load(saved).compileInference();
+             var training = Execution.on(runtime).load(trainingForward(model, saved.state())).compileInference();
+             var expected = Execution.on(runtime).load(trainingForward(reference, reference.initialState())).compileInference()) {
+            assertValues(List.of(data, data), inference.run(List.of(data)), "inference");
+            assertArrayEquals(rng(saved.state()), rng(inference.snapshot()));
+            for (int step = 0; step < 2; step++) {
+                var drawn = expected.run(List.of(data)).getFirst();
+                assertFalse(Arrays.equals(data.toByteArray(), drawn.toByteArray()));
+                assertValues(List.of(drawn, data), training.run(List.of(data)), "step " + step);
+                assertArrayEquals(rng(expected.snapshot()), rng(training.snapshot()));
+            }
+            Artifacts.save(path, new ModelArtifact(saved.program(), training.snapshot()));
+            var edited = ModelRevision.open(Artifacts.load(path)).withDropoutProbability(newId, .25).build(true);
+            assertArrayEquals(rng(training.snapshot()), rng(edited.artifact().state()));
+        }
+    }
+
+    private static ModelArtifact trainingForward(Model model, StateSnapshot snapshot) {
+        var x = Tensor.input(data().descriptor());
+        var rng = Tensor.input(RNG);
+        var slots = Map.of("gate/rng", rng);
+        var result = model.forward(List.of(x), slots, ForwardMode.TRAINING);
+        var request = CaptureRequest.forward(result.outputs()).withInputs(List.of(x, rng));
+        var graph = StateCapture.capture(request, model.schema(), slots, result.updates());
+        return new ModelArtifact(new ModelProgram(graph, Optional.empty(), Map.of()), snapshot);
     }
 
     @Test void fixedControlsDistinguishInactiveDropoutFromAnActiveProgram() throws Exception {
