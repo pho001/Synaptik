@@ -107,12 +107,21 @@ class AccumulationRunnerTest {
 
     @Test
     void pendingCheckpointResumesEveryGroupedOptimizerModelAndRngSlotExactly() throws Exception {
+        resumeAfterPartialWindow(3, 5, 3, 6);
+    }
+
+    @Test
+    void firstMicrobatchAndCompletedPairSurviveTwoReopens() throws Exception {
+        resumeAfterPartialWindow(1, 2, 2, 1);
+    }
+
+    private void resumeAfterPartialWindow(int epochs, int batches, int window, int updates) throws Exception {
         var b = new TrainingBatch(List.of(HostValue.doubles(Shape.of(2, 1), 1, 3),
                 HostValue.doubles(Shape.of(2, 1), 1, 0)), 2);
-        Path data = file("pending", List.of(b, b, b, b, b));
+        Path data = file("pending", java.util.Collections.nCopies(batches, b));
         ModelArtifact initial;
         RunCheckpoint expected;
-        var options = RunOptions.epochs(3).accumulationSteps(3);
+        var options = RunOptions.epochs(epochs).accumulationSteps(window);
         try (var runtime = XlaBackend.open(); var source = BatchFiles.open(data, 31, true)) {
             var model = Model.builder().input(DataType.FLOAT64, 2, 1).precision(PrecisionPolicy.FLOAT64)
                     .seed(17).linear(1).batchNorm(1, .25, 1).dropout(.25).build();
@@ -133,20 +142,23 @@ class AccumulationRunnerTest {
         Path saved = directory.resolve("pending.synmodel");
         try (var runtime = XlaBackend.open(); var source = new Hook(BatchFiles.open(data, 31, true));
              var runner = TrainingRunner.create(Execution.on(runtime), initial, source, null, options)) {
-            source.onAdvance = () -> { if (source.snapshot().position() == 2) runner.requestStop(); };
+            source.onAdvance = () -> { if (source.snapshot().position() == window - 1) runner.requestStop(); };
             runner.run();
             var checkpoint = runner.checkpoint();
-            assertEquals(new AccumulationState(0, 2), checkpoint.metrics().accumulation().orElseThrow());
-            assertEquals(2, checkpoint.progress().completedBatches());
+            assertEquals(new AccumulationState(0, window - 1), checkpoint.metrics().accumulation().orElseThrow());
+            assertEquals(window - 1, checkpoint.progress().completedBatches());
             RunFiles.save(saved, checkpoint);
         }
+        var partial = RunFiles.load(saved);
+        assertEquals(new AccumulationState(0, window - 1), partial.metrics().accumulation().orElseThrow());
         try (var runtime = XlaBackend.open(); var source = BatchFiles.open(data, -19, false);
-             var runner = TrainingRunner.resume(Execution.on(runtime), RunFiles.load(saved), source, null)) {
+             var runner = TrainingRunner.resume(Execution.on(runtime), partial, source, null)) {
             runner.run();
-            var actual = runner.checkpoint();
+            RunFiles.save(saved, runner.checkpoint());
+            var actual = RunFiles.load(saved);
             assertState(expected.model().state(), actual.model().state());
             assertEquals(expected.source(), actual.source());
-            assertEquals(new AccumulationState(6, 0), actual.metrics().accumulation().orElseThrow());
+            assertEquals(new AccumulationState(updates, 0), actual.metrics().accumulation().orElseThrow());
             assertEquals(expected.metrics().learningRate(), actual.metrics().learningRate());
         }
     }

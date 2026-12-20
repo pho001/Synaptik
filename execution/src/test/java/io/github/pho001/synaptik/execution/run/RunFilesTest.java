@@ -325,7 +325,7 @@ class RunFilesTest {
         assertTrue(write.getCause().getMessage().contains(message));
         var bytes = new ByteArrayOutputStream();
         var output = new DataOutputStream(bytes);
-        output.writeInt(1);
+        output.writeInt(0x0201);
         RunSectionCodec.writeMetadata(output, checkpoint, limits); // Build inconsistent metadata without the section admission check.
         var read = assertThrows(IOException.class, () -> RunSectionCodec.readFrom(
                 new ByteArrayInputStream(bytes.toByteArray()), bytes.size(), checkpoint.model(), limits));
@@ -369,6 +369,13 @@ class RunFilesTest {
                 new ByteArrayInputStream(valid), valid.length, checkpoint.model(), shortPayload));
         assertThrows(IOException.class, () -> RunSectionCodec.writeTo(new ByteArrayOutputStream(), checkpoint, shortPayload));
 
+        assertEquals(0x0201, ByteBuffer.wrap(valid).getInt());
+        for (int legacy = 1; legacy <= 4; legacy++) {
+            ByteBuffer.wrap(valid).putInt(0, legacy);
+            var rejected = assertThrows(IOException.class, () -> RunSectionCodec.readFrom(
+                    new ByteArrayInputStream(valid), valid.length, checkpoint.model(), defaults));
+            assertTrue(rejected.getMessage().contains("Unsupported run section version"));
+        }
         ByteBuffer.wrap(valid).putInt(0, Integer.MAX_VALUE);
         assertThrows(IOException.class, () -> RunSectionCodec.readFrom(
                 new ByteArrayInputStream(valid), valid.length, checkpoint.model(), defaults));
@@ -579,10 +586,9 @@ class RunFilesTest {
         byte[] valid = Files.readAllBytes(path);
         var model = Artifacts.load(path);
         byte[] section = model.runSection().orElseThrow().bytes();
-        // LR tag+three lanes; plateau tag, policy, history and reduction count.
+        // Plateau tag, policy, history and reduction count.
         int plateauBytes = 1 + 4 + 4 + 1 + 8 + 8 + 8 + 8 + 8 + 1 + 8 + 8 + 8 + 8;
-        int lr = section.length - lossHistoryBytes(checkpoint) - 4 - 5 - plateauBytes - 25;
-        int plateau = lr + 25;
+        int plateau = section.length - lossHistoryBytes(checkpoint) - 4 - 4 - plateauBytes;
         int direction = plateau + 9;
         int factor = direction + 1;
         int patience = factor + 8;
@@ -590,31 +596,26 @@ class RunFilesTest {
         int floor = delta + 8;
         int last = floor + 8;
         int best = last + 8;
-        for (int field = 0; field < 21; field++) {
+        for (int field = 0; field < 16; field++) {
             byte[] corrupt = section.clone();
             var bytes = ByteBuffer.wrap(corrupt);
             switch (field) {
-                case 0 -> corrupt[lr] = 2;
-                case 1 -> bytes.putLong(lr + 1, -1);
-                case 2 -> bytes.putLong(lr + 9, Double.doubleToRawLongBits(Double.NaN));
-                case 3 -> bytes.putLong(lr + 17, Double.doubleToRawLongBits(1.1));
-                case 4 -> bytes.putLong(lr + 1, 0); // valid scalar, inconsistent with raw model step
-                case 5 -> corrupt[plateau] = 2;
-                case 6 -> bytes.putInt(plateau + 1, Integer.MAX_VALUE);
-                case 7 -> corrupt[direction] = 2;
-                case 8 -> bytes.putLong(factor, Double.doubleToRawLongBits(1));
-                case 9 -> bytes.putLong(patience, 0);
-                case 10 -> bytes.putLong(delta, Double.doubleToRawLongBits(-1));
-                case 11 -> bytes.putLong(floor, Double.doubleToRawLongBits(Double.POSITIVE_INFINITY));
-                case 12 -> bytes.putLong(last, -2);
-                case 13 -> corrupt[best] = 2;
-                case 14 -> bytes.putLong(best + 1, Double.doubleToRawLongBits(Double.NaN));
-                case 15 -> bytes.putLong(best + 9, 2);
-                case 16 -> bytes.putLong(best + 17, -1);
-                case 17 -> bytes.putLong(best + 25, -1);
-                case 18 -> bytes.putLong(best + 25, 3);
-                case 19 -> bytes.putLong(last, 0); // controller lags source epoch
-                case 20 -> bytes.putLong(floor, Double.doubleToRawLongBits(0.02)); // floor exceeds initial LR
+                case 0 -> corrupt[plateau] = 2;
+                case 1 -> bytes.putInt(plateau + 1, Integer.MAX_VALUE);
+                case 2 -> corrupt[direction] = 2;
+                case 3 -> bytes.putLong(factor, Double.doubleToRawLongBits(1));
+                case 4 -> bytes.putLong(patience, 0);
+                case 5 -> bytes.putLong(delta, Double.doubleToRawLongBits(-1));
+                case 6 -> bytes.putLong(floor, Double.doubleToRawLongBits(Double.POSITIVE_INFINITY));
+                case 7 -> bytes.putLong(last, -2);
+                case 8 -> corrupt[best] = 2;
+                case 9 -> bytes.putLong(best + 1, Double.doubleToRawLongBits(Double.NaN));
+                case 10 -> bytes.putLong(best + 9, 2);
+                case 11 -> bytes.putLong(best + 17, -1);
+                case 12 -> bytes.putLong(best + 25, -1);
+                case 13 -> bytes.putLong(best + 25, 3);
+                case 14 -> bytes.putLong(last, 0); // controller lags source epoch
+                case 15 -> bytes.putLong(floor, Double.doubleToRawLongBits(0.02)); // floor exceeds initial LR
                 default -> throw new AssertionError();
             }
             rejectSection(model, corrupt);
@@ -731,7 +732,7 @@ class RunFilesTest {
         var model = Artifacts.load(path);
         byte[] section = model.runSection().orElseThrow().bytes();
         int pathBytes = policy.bestCheckpoint().orElseThrow().toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-        int monitor = section.length - lossHistoryBytes(checkpoint) - 4 - 5 - 2 - (1 + 4 + 4 + 1 + 8 + 1 + 8 + 1 + 4 + pathBytes + 8 + 1 + 8 + 8 + 8);
+        int monitor = section.length - lossHistoryBytes(checkpoint) - 4 - 4 - 1 - (1 + 4 + 4 + 1 + 8 + 1 + 8 + 1 + 4 + pathBytes + 8 + 1 + 8 + 8 + 8);
         int direction = monitor + 9;
         int patience = direction + 9;
         int pathTag = patience + 9;
@@ -1215,21 +1216,31 @@ class RunFilesTest {
                     () -> new RunCheckpoint(model, checkpoint.options(), source, progress, wrong, Optional.empty(), Map.of(), RunPublication.empty()));
             var encoded = Artifacts.load(path);
             byte[] valid = encoded.runSection().orElseThrow().bytes();
-            int offset = valid.length - lossHistoryBytes(checkpoint) - 4 - 21;
-            for (int field = 0; field < 6; field++) {
-                byte[] corrupt = valid.clone();
-                var bytes = ByteBuffer.wrap(corrupt);
-                switch (field) {
-                    case 0 -> bytes.putInt(offset, 0);
-                    case 1 -> corrupt[offset + 4] = 2;
-                    case 2 -> bytes.putLong(offset + 5, -1);
-                    case 3 -> bytes.putLong(offset + 13, -1);
-                    case 4 -> bytes.putLong(offset + 5, 0);
-                    case 5 -> bytes.putLong(offset + 13, 0);
-                    default -> throw new AssertionError();
-                }
-                rejectSection(encoded, corrupt);
-            }
+            int offset = valid.length - lossHistoryBytes(checkpoint) - 4 - Integer.BYTES;
+            assertEquals(4, ByteBuffer.wrap(valid).getInt(offset));
+            ByteBuffer.wrap(valid).putInt(offset, 0);
+            rejectSection(encoded, valid);
+        }
+    }
+
+    @Test void sectionPayloadOmitsOptimizerLanesAndDerivesThemFromTheBoundModel() throws IOException {
+        var model = accumulationModel(true);
+        var source = new BatchSourceState("train", "data", 0, 0, new byte[0]);
+        var progress = new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0);
+        var options = RunOptions.epochs(1).accumulationSteps(4);
+        var pending = new RunCheckpoint(model, options, source, progress);
+        var fresh = new RunCheckpoint(model.resetTrainingState(), options, source, progress);
+        assertNotEquals(pending.metrics().learningRate(), fresh.metrics().learningRate());
+        assertNotEquals(pending.metrics().accumulation(), fresh.metrics().accumulation());
+        var first = new ByteArrayOutputStream();
+        var second = new ByteArrayOutputStream();
+        var limits = RunCheckpointLimits.defaults();
+        RunSectionCodec.writeTo(first, pending, limits);
+        RunSectionCodec.writeTo(second, fresh, limits);
+        assertArrayEquals(first.toByteArray(), second.toByteArray());
+        for (var checkpoint : List.of(pending, fresh)) {
+            var restored = RunSectionCodec.readFrom(new ByteArrayInputStream(first.toByteArray()), first.size(), checkpoint.model(), limits);
+            assertEquals(checkpoint.metrics(), restored.metrics());
         }
     }
 

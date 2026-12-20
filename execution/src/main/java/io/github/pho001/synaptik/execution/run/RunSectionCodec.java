@@ -1,8 +1,6 @@
 package io.github.pho001.synaptik.execution.run;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
-import io.github.pho001.synaptik.training.AccumulationState;
-import io.github.pho001.synaptik.training.schedule.LearningRateState;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.FilterOutputStream;
@@ -19,7 +17,6 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
@@ -29,14 +26,14 @@ import java.util.function.LongSupplier;
 
 /**
  * Run metadata only. The caller frames the section with its exact byte length and owns integrity checks.
- * The section tag selects the publication state and its optional destination version.
+ * The tag encodes the layout in bits 8–15 and the publication state in bits 0–7.
  * Neither method closes a borrowed stream.
  */
 final class RunSectionCodec {
-    private static final int COMPLETE = 1;
-    private static final int PENDING_BEST = 2;
-    private static final int PUBLISHED_BEST = 3;
-    private static final int KNOWN_BEST_DESTINATION = 4;
+    private static final int COMPLETE = 0x0201;
+    private static final int PENDING_BEST = 0x0202;
+    private static final int PUBLISHED_BEST = 0x0203;
+    private static final int KNOWN_BEST_DESTINATION = 0x0204;
     private static final HexFormat HEX = HexFormat.of();
 
     private RunSectionCodec() {}
@@ -76,20 +73,11 @@ final class RunSectionCodec {
         int version = input.readInt();
         if (version < COMPLETE || version > KNOWN_BEST_DESTINATION) throw new IOException("Unsupported run section version");
         try {
-            var metadata = readMetadata(input, bounded::remaining, limits);
-            Optional<String> expected = Optional.empty();
-            if (version == KNOWN_BEST_DESTINATION || (version != COMPLETE && readPresent(input))) {
-                byte[] digest = new byte[32];
-                input.readFully(digest);
-                expected = Optional.of(HEX.formatHex(digest));
-            }
-            var pending = version == PENDING_BEST ? Optional.of(new RunPublication.PendingBestSave(expected))
-                    : Optional.<RunPublication.PendingBestSave>empty();
+            var checkpoint = readMetadata(input, bounded::remaining, limits, model, version);
             if (bounded.remaining() != 0) throw new IOException("Run section length mismatch");
-            validateProgress(metadata.options(), metadata.source(), metadata.progress(), metadata.metrics(),
-                    metadata.validationSource());
-            return metadata.attach(model, pending, version == PUBLISHED_BEST,
-                    version == PENDING_BEST ? Optional.empty() : expected);
+            validateProgress(checkpoint.options(), checkpoint.source(), checkpoint.progress(), checkpoint.metrics(),
+                    checkpoint.validationSource());
+            return checkpoint;
         } catch (IllegalArgumentException | ArithmeticException failure) {
             throw new IOException("Invalid run section metadata", failure);
         }
@@ -122,15 +110,8 @@ final class RunSectionCodec {
             writeSource(output, checkpoint.validationSource().orElseThrow(), limits, budget);
         }
         writeMonitor(output, checkpoint.options().monitor(), checkpoint.metrics().monitor(), limits, budget);
-        writeLearningRate(output, checkpoint.metrics().learningRate());
         writePlateau(output, checkpoint.options().plateau(), checkpoint.metrics().plateau(), limits, budget);
         output.writeInt(checkpoint.options().accumulationSteps());
-        output.writeBoolean(checkpoint.metrics().accumulation().isPresent());
-        if (checkpoint.metrics().accumulation().isPresent()) {
-            var accumulation = checkpoint.metrics().accumulation().orElseThrow();
-            output.writeLong(accumulation.optimizerUpdates());
-            output.writeLong(accumulation.pendingBatches());
-        }
         var configuration = checkpoint.configuration();
         budget.elements(configuration.size());
         output.writeInt(configuration.size());
@@ -151,8 +132,8 @@ final class RunSectionCodec {
         }
     }
 
-    private static Metadata readMetadata(DataInputStream input, LongSupplier remaining,
-                                 RunCheckpointLimits limits) throws IOException {
+    private static RunCheckpoint readMetadata(DataInputStream input, LongSupplier remaining, RunCheckpointLimits limits,
+                                              ModelArtifact model, int version) throws IOException {
         var options = new RunOptions(input.readLong());
         var budget = new MetadataBudget(limits);
         var source = readSource(input, remaining, limits, budget);
@@ -193,10 +174,6 @@ final class RunSectionCodec {
             options = options.monitor(policy);
         }
         Optional<PlateauState> plateau = Optional.empty();
-        Optional<LearningRateState> learningRate = readPresent(input)
-                ? Optional.of(new LearningRateState(input.readLong(),
-                Double.longBitsToDouble(input.readLong()), Double.longBitsToDouble(input.readLong())))
-                : Optional.empty();
         if (readPresent(input)) {
             String metric = readString(input, limits, remaining.getAsLong(), budget);
             MetricDirection direction = switch (input.readUnsignedByte()) {
@@ -211,8 +188,6 @@ final class RunSectionCodec {
             options = options.reduceOnPlateau(policy);
         }
         options = options.accumulationSteps(input.readInt());
-        Optional<AccumulationState> accumulation = readPresent(input)
-                ? Optional.of(new AccumulationState(input.readLong(), input.readLong())) : Optional.empty();
         var configuration = new LinkedHashMap<String, String>();
         int count = input.readInt();
         budget.elements(count);
@@ -230,18 +205,23 @@ final class RunSectionCodec {
         for (int i = 0; i < points; i++) history.add(new LossPoint(input.readLong(),
                 readPresent(input) ? OptionalDouble.of(input.readDouble()) : OptionalDouble.empty(),
                 readPresent(input) ? OptionalDouble.of(input.readDouble()) : OptionalDouble.empty()));
-        var metrics = new RunMetrics(stage, training, validation, last, monitor, learningRate, plateau, accumulation, history);
-        return new Metadata(options, source, progress, metrics, validationSource, configuration);
+        var metrics = new RunMetrics(stage, training, validation, last, monitor, RunCheckpoint.learningRate(model),
+                plateau, RunCheckpoint.accumulation(model), history);
+        return new RunCheckpoint(model, options, source, progress, metrics, validationSource, configuration,
+                readPublication(input, version));
     }
 
-    private record Metadata(RunOptions options, BatchSourceState source, RunProgress progress, RunMetrics metrics,
-                    Optional<BatchSourceState> validationSource, Map<String, String> configuration) {
-        RunCheckpoint attach(ModelArtifact model, Optional<RunPublication.PendingBestSave> pending,
-                             boolean publishedBest, Optional<String> bestDestinationVersion) {
-            return new RunCheckpoint(model, options, source, progress, metrics, validationSource, configuration,
-                    new RunPublication(Optional.empty(), false, Optional.empty(),
-                            pending, publishedBest, bestDestinationVersion));
+    private static RunPublication readPublication(DataInputStream input, int version) throws IOException {
+        Optional<String> expected = Optional.empty();
+        if (version == KNOWN_BEST_DESTINATION || (version != COMPLETE && readPresent(input))) {
+            byte[] digest = new byte[32];
+            input.readFully(digest);
+            expected = Optional.of(HEX.formatHex(digest));
         }
+        var pending = version == PENDING_BEST ? Optional.of(new RunPublication.PendingBestSave(expected))
+                : Optional.<RunPublication.PendingBestSave>empty();
+        return new RunPublication(Optional.empty(), false, Optional.empty(), pending,
+                version == PUBLISHED_BEST, version == PENDING_BEST ? Optional.empty() : expected);
     }
 
     private static void writeString(DataOutputStream output, String value, RunCheckpointLimits limits,
@@ -313,15 +293,6 @@ final class RunSectionCodec {
         output.writeBoolean(monitor.bestCheckpoint().isPresent());
         if (monitor.bestCheckpoint().isPresent()) writeString(output, monitor.bestCheckpoint().orElseThrow().toString(), limits, budget);
         writeHistory(output, state.orElseThrow());
-    }
-
-    private static void writeLearningRate(DataOutputStream output, Optional<LearningRateState> state) throws IOException {
-        output.writeBoolean(state.isPresent());
-        if (state.isEmpty()) return;
-        var value = state.orElseThrow();
-        output.writeLong(value.updates());
-        output.writeLong(Double.doubleToRawLongBits(value.baseRate()));
-        output.writeLong(Double.doubleToRawLongBits(value.factor()));
     }
 
     private static void writePlateau(DataOutputStream output, Optional<ReduceLROnPlateau> policy,

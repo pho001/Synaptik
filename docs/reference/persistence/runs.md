@@ -38,6 +38,10 @@ Construction rejects inference-only models, mismatched schedule/accumulation pro
 
 ## Run section
 
+The run payload begins with a big-endian 32-bit tag. Layout 2 uses `0x0201` for an ordinary run, `0x0202` for a pending best write, `0x0203` for a published best and `0x0204` for a known destination version. The reader rejects other layouts. The outer document binding still identifies a self-guarded best destination separately.
+
+The run stores the requested accumulation window, controller histories, progress, source cursors and configuration. The model state alone stores the learning rate, optimizer update count and pending gradients. Opening a run derives the corresponding metrics from that state.
+
 A SYNMODEL V24 file contains the model/values and an optional run section bound to the exact snapshot and selected phase computations. Relative launch paths are resolved from the document location; use the run API to relocate a document when saving it to a new directory. A saved run at a failed best publication retains that pending write and can retry it without redoing the epoch. An automatically published best retains its role even when opened through a different hard link. Use `RunFiles.load(path)` to keep the exact version needed for conditional replacement. When saved as a copy with document-relative paths rebased, it still uses the original best file's expected version, not the copy's version.
 
 When an ordinary checkpoint is saved directly to its monitored best path, the run binding records that the document’s own version protects that path. This preserves conditional replacement after a file copy or a hard-link split without marking the checkpoint as an automatically selected improvement. Use the checkpoint returned by `RunFiles.save` for subsequent edits.

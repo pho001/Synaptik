@@ -45,25 +45,13 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
             throw new IllegalArgumentException("run checkpoint requires a training program");
         }
         var training = model.program().training().orElseThrow();
-        if (training.learningRate().isPresent() != metrics.learningRate().isPresent()) {
-            throw new IllegalArgumentException("learning rate progress differs from frozen program");
-        }
-        metrics.learningRate().ifPresent(value -> {
-            if (!value.equals(LearningRateState.from(model.state(), training.optimizer()))) {
-                throw new IllegalArgumentException("learning rate progress differs from raw model state");
-            }
-        });
-        if (training.accumulationClear().isPresent() != metrics.accumulation().isPresent()) {
-            throw new IllegalArgumentException("accumulation progress differs from frozen program");
-        }
+        if (!metrics.learningRate().equals(learningRate(model)))
+            throw new IllegalArgumentException("learning rate progress differs from raw model state");
+        if (!metrics.accumulation().equals(accumulation(model)))
+            throw new IllegalArgumentException("accumulation progress differs from raw model state");
         if (options.accumulationSteps() > 1 && training.accumulationClear().isEmpty()) {
             throw new IllegalArgumentException("accumulation steps require captured gradient accumulation support");
         }
-        metrics.accumulation().ifPresent(value -> {
-            if (!value.equals(AccumulationState.from(model.state(), training.optimizer()))) {
-                throw new IllegalArgumentException("accumulation progress differs from raw model state");
-            }
-        });
         metrics.training().requireNames(training.metrics());
         if (metrics.validation().isPresent() != validationSource.isPresent()) {
             throw new IllegalArgumentException("validation source and progress must be present together");
@@ -224,10 +212,17 @@ public record RunCheckpoint(ModelArtifact model, RunOptions options, BatchSource
                 () -> new IllegalArgumentException("run checkpoint requires training"));
         return new RunMetrics(RunStage.TRAINING, MetricProgress.empty(training.metrics()),
                 Optional.empty(), Optional.empty(), Optional.empty(),
-                training.learningRate().map(_ -> LearningRateState.from(model.state(), training.optimizer())),
-                Optional.empty(),
-                training.accumulationClear().map(_ -> AccumulationState.from(model.state(), training.optimizer())),
-                java.util.List.of());
+                learningRate(model), Optional.empty(), accumulation(model), java.util.List.of());
+    }
+
+    static Optional<LearningRateState> learningRate(ModelArtifact model) {
+        return model.program().training().flatMap(training -> training.learningRate()
+                .map(_ -> LearningRateState.from(model.state(), training.optimizer())));
+    }
+
+    static Optional<AccumulationState> accumulation(ModelArtifact model) {
+        return model.program().training().flatMap(training -> training.accumulationClear()
+                .map(_ -> AccumulationState.from(model.state(), training.optimizer())));
     }
 
     private static void requireValidationMetric(ModelArtifact model, Optional<BatchSourceState> source, String name) {
