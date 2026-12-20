@@ -50,16 +50,45 @@ import static org.junit.jupiter.api.Assertions.*;
 class RunPreparationTest {
     @TempDir Path directory;
 
+    @Test void runPreflightChecksControlsBeforePortsAndDistinguishesNoSignatureFromNoPorts() {
+        var feature = descriptor(Shape.of(2, 1));
+        var program = model(feature, feature, feature, Map.of()).program();
+        var none = new MetadataSource(List.of());
+        var empty = new MetadataSource(List.of(List.of()));
+        var valid = new MetadataSource(List.of(List.of(feature, feature)));
+        var options = RunOptions.epochs(1);
+        assertThrows(IllegalArgumentException.class, () -> RunValidation.validate(program, valid, valid, options));
+        assertTrue(assertThrows(IllegalArgumentException.class,
+                () -> RunValidation.validateInputs(program, Execution.Phase.INFERENCE, none))
+                .getMessage().startsWith("Inference source"));
+        assertTrue(assertThrows(RunValidation.SignatureMismatch.class,
+                () -> RunValidation.validateInputs(program, Execution.Phase.INFERENCE, empty))
+                .getMessage().startsWith("Inference signature"));
+        var noSignatures = assertThrows(IllegalArgumentException.class,
+                () -> RunValidation.validate(program, none, null, options));
+        assertTrue(noSignatures.getMessage().contains("no signatures"));
+        var ports = assertThrows(RunValidation.SignatureMismatch.class,
+                () -> RunValidation.validate(program, empty, null, options));
+        assertEquals(0, ports.signatureIndex());
+        var accumulation = assertThrows(IllegalArgumentException.class,
+                () -> RunValidation.validate(program, empty, null, options.accumulationSteps(2)));
+        assertTrue(accumulation.getMessage().contains("gradient accumulation"));
+        var monitor = assertThrows(IllegalArgumentException.class,
+                () -> RunValidation.validate(program, empty, valid, options.monitor(ValidationMonitor.minimize("missing"))));
+        assertTrue(monitor.getMessage().contains("Monitor metric"));
+        assertEquals(valid.inputSignatures(), RunValidation.validate(program, valid, null, options).signatures());
+    }
+
     @Test void checksEverySignatureIncludingTargetsAndSkipsInterleavedCanonicalState() {
         var feature = descriptor(Shape.of(2, 1));
         var model = model(feature, feature, feature, Map.of());
         var source = new MetadataSource(List.of(List.of(feature, feature),
                 List.of(feature, descriptor(Shape.of(3, 1)))));
         var before = source.snapshot();
-        var mismatch = assertThrows(RunPreparation.InputMismatch.class, () -> RunPreparation.checkInputs(model, source, false));
-        assertEquals(1, mismatch.signatureIndex);
-        assertEquals(1, mismatch.inputIndex.orElseThrow());
-        assertEquals(Execution.Phase.TRAINING, mismatch.phase);
+        var mismatch = assertThrows(RunValidation.SignatureMismatch.class, () -> RunPreparation.checkInputs(model, source, false));
+        assertEquals(1, mismatch.signatureIndex());
+        assertEquals(1, mismatch.mismatch().inputIndex().orElseThrow());
+        assertEquals(Execution.Phase.TRAINING, mismatch.mismatch().phase());
         assertEquals(before, source.snapshot());
         assertDoesNotThrow(() -> RunPreparation.checkInputs(model,
                 new MetadataSource(List.of(List.of(feature, feature))), false));
@@ -82,13 +111,13 @@ class RunPreparationTest {
         assertEquals(before, training.snapshot());
         var evaluation = new MetadataSource(List.of(List.of(descriptor(Shape.of(3)), descriptor(Shape.of(3)))));
         assertDoesNotThrow(() -> RunPreparation.checkInputs(model, evaluation, true));
-        var oddTarget = assertThrows(RunPreparation.InputMismatch.class,
+        var oddTarget = assertThrows(RunValidation.SignatureMismatch.class,
                 () -> RunPreparation.checkInputs(model, evaluation, false));
-        assertEquals(1, oddTarget.inputIndex.orElseThrow(), "an odd target extent cannot be twice any batch size");
+        assertEquals(1, oddTarget.mismatch().inputIndex().orElseThrow(), "an odd target extent cannot be twice any batch size");
         var inconsistent = new MetadataSource(List.of(List.of(descriptor(Shape.of(3)), descriptor(Shape.of(4)))));
-        var conflict = assertThrows(RunPreparation.InputMismatch.class,
+        var conflict = assertThrows(RunValidation.SignatureMismatch.class,
                 () -> RunPreparation.checkInputs(model, inconsistent, false));
-        assertTrue(conflict.inputIndex.isEmpty(), "both extents are possible independently, but bind N differently");
+        assertTrue(conflict.mismatch().inputIndex().isEmpty(), "both extents are possible independently, but bind N differently");
         assertThrows(IllegalArgumentException.class, () -> RunPreparation.checkInputs(model, training, true));
         var fixed = model(features, trainingTargets, features, Map.of(n, 2L));
         assertThrows(IllegalArgumentException.class, () -> RunPreparation.checkInputs(fixed, training, false));
@@ -111,10 +140,10 @@ class RunPreparationTest {
                 () -> Execution.validateInputs(model.program(), Execution.Phase.EVALUATION, invalid));
         assertEquals(Execution.InputIssue.DESCRIPTOR, javaMismatch.reason());
 
-        var mismatch = assertThrows(RunPreparation.InputMismatch.class, () -> RunPreparation.checkInputs(model, source, true));
-        assertEquals(Execution.Phase.EVALUATION, mismatch.phase);
-        assertEquals(1, mismatch.signatureIndex);
-        assertEquals(OptionalInt.of(1), mismatch.inputIndex);
+        var mismatch = assertThrows(RunValidation.SignatureMismatch.class, () -> RunPreparation.checkInputs(model, source, true));
+        assertEquals(Execution.Phase.EVALUATION, mismatch.mismatch().phase());
+        assertEquals(1, mismatch.signatureIndex());
+        assertEquals(OptionalInt.of(1), mismatch.mismatch().inputIndex());
         assertEquals(javaMismatch.reason(), assertInstanceOf(Execution.InputMismatch.class, mismatch.getCause()).reason());
         assertTrue(mismatch.getMessage().contains("Validation signature 1"), mismatch::getMessage);
 

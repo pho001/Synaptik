@@ -1,6 +1,15 @@
 package io.github.pho001.synaptik.execution.run;
 
+import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.TrainingSession;
+import io.github.pho001.synaptik.tensor.TensorDescriptor;
+import io.github.pho001.synaptik.training.schedule.LearningRateSchedule;
+
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalDouble;
 
 /**
  * Metadata validation for application preflight and the runner's final admission.
@@ -11,7 +20,168 @@ import java.util.List;
  * @see io.github.pho001.synaptik.execution.run.TrainingRunner
  */
 public final class RunValidation {
-    private RunValidation() {}
+    final BatchSourceState cursor;
+    final BatchSourceState validationCursor;
+    final RunProgress progress;
+    private final List<List<TensorDescriptor>> signatures;
+    private final List<List<TensorDescriptor>> validationSignatures;
+
+    private RunValidation(BatchSourceState cursor, BatchSourceState validationCursor, RunProgress progress,
+                          List<List<TensorDescriptor>> signatures, List<List<TensorDescriptor>> validationSignatures) {
+        this.cursor = cursor;
+        this.validationCursor = validationCursor;
+        this.progress = progress;
+        this.signatures = signatures;
+        this.validationSignatures = validationSignatures;
+    }
+
+    /** {@return immutable training signatures in source order, including targets} */
+    public List<List<TensorDescriptor>> signatures() { return signatures; }
+
+    /** {@return immutable evaluation signatures, or an empty list without a validation source} */
+    public List<List<TensorDescriptor>> validationSignatures() { return validationSignatures; }
+
+    /** A descriptor mismatch in one of a source's declared signatures. */
+    public static final class SignatureMismatch extends IllegalArgumentException {
+        private static final long serialVersionUID = 1L;
+        private final int signatureIndex;
+
+        private SignatureMismatch(int index, Execution.InputMismatch mismatch) {
+            super(label(mismatch.phase())
+                    + " signature " + index + " is incompatible: " + mismatch.getMessage(), mismatch);
+            signatureIndex = index;
+        }
+
+        /** {@return the zero-based signature index within the source} */
+        public int signatureIndex() { return signatureIndex; }
+
+        /** {@return the phase, port and reason reported by input admission} */
+        public Execution.InputMismatch mismatch() { return (Execution.InputMismatch) getCause(); }
+    }
+
+    /** Validates a fresh run without opening a device or reading a batch. */
+    public static RunValidation validate(ModelProgram program, BatchSource train, BatchSource validation, RunOptions options) {
+        return prepare(program, train, validation, options, null);
+    }
+
+    /** Checks the saved program, progress and both restore operations without committing either cursor. */
+    public static RunValidation validateResume(RunCheckpoint checkpoint, BatchSource train, BatchSource validation) {
+        var program = checkpoint.model().program();
+        var start = prepare(program, train, validation, checkpoint.options(), checkpoint);
+        validateMetrics(program.training().orElseThrow().metrics(), program.evaluation().map(value -> value.metrics()).orElseGet(List::of),
+                start.cursor, start.validationCursor, train, validation, checkpoint.metrics());
+        train.validateRestore(start.cursor);
+        if (validation != null) validation.validateRestore(start.validationCursor);
+        return start;
+    }
+
+    /** Checks a single source independently, including every declared target port. */
+    public static List<List<TensorDescriptor>> validateInputs(ModelProgram program, Execution.Phase phase, BatchSource source) {
+        var inputs = signatures(source, label(phase));
+        check(program, phase, inputs);
+        return inputs;
+    }
+
+    private static String label(Execution.Phase phase) {
+        return switch (phase) {
+            case INFERENCE -> "Inference";
+            case TRAINING -> "Training";
+            case EVALUATION -> "Validation";
+        };
+    }
+
+    private static void check(ModelProgram program, Execution.Phase phase, List<List<TensorDescriptor>> inputs) {
+        for (int i = 0; i < inputs.size(); i++) {
+            try {
+                Execution.validateInputs(program, phase, inputs.get(i));
+            } catch (Execution.InputMismatch failure) {
+                throw new SignatureMismatch(i, failure);
+            }
+        }
+    }
+
+    static RunValidation prepare(ModelProgram program, BatchSource source, BatchSource validation, RunOptions options,
+                                 RunCheckpoint checkpoint) {
+        var start = prepare(source, validation, options, checkpoint);
+        var step = program.training().orElseThrow(() -> new IllegalArgumentException("Training requires a captured training program"));
+        if (validation != null && program.evaluation().isEmpty())
+            throw new IllegalArgumentException("Validation requires a captured evaluation program");
+        validateControls(options, program.evaluation().map(value -> value.metrics()).orElseGet(List::of),
+                step.learningRate(), step.optimizer().learningRate(), step.accumulationClear().isPresent());
+        check(program, Execution.Phase.TRAINING, start.signatures);
+        check(program, Execution.Phase.EVALUATION, start.validationSignatures);
+        return start;
+    }
+
+    void validateSession(TrainingSession session, RunOptions options, boolean validation) {
+        if (validation && !session.hasEvaluation())
+            throw new IllegalArgumentException("Validation requires a captured evaluation program");
+        validateControls(options, validation ? session.evaluationMetricNames() : List.of(),
+                session.learningRateSchedule(), session.optimizer().learningRate(), session.hasGradientAccumulation());
+        signatures.forEach(session::validateInputDescriptors);
+        validationSignatures.forEach(session::validateEvaluationInputDescriptors);
+    }
+
+    static RunValidation prepare(BatchSource source, BatchSource validation, RunOptions options, RunCheckpoint checkpoint) {
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(options, "options");
+        requireValidationSource(source, validation, options);
+        if (checkpoint != null && checkpoint.validationSource().isPresent() != (validation != null)) {
+            throw new IllegalArgumentException("Resume requires exactly the saved validation source configuration");
+        }
+        var cursor = checkpoint == null ? freshCursor(source) : checkpoint.source();
+        var progress = checkpoint == null ? new RunProgress(0, 0, 0, OptionalDouble.empty(), 0, 0) : checkpoint.progress();
+        validateProgress(options, cursor, progress, source.batchesPerEpoch(), source.examplesPerEpoch());
+        var validationCursor = validation == null ? null
+                : checkpoint == null ? freshCursor(validation) : checkpoint.validationSource().orElseThrow();
+        if (validation != null && (validation.batchesPerEpoch() <= 0 || validation.examplesPerEpoch() < 0))
+            throw new IllegalArgumentException("Invalid validation source size");
+        return new RunValidation(cursor, validationCursor, progress, signatures(source, "Training"),
+                validation == null ? List.of() : signatures(validation, "Validation"));
+    }
+
+    private static List<List<TensorDescriptor>> signatures(BatchSource source, String phase) {
+        var signatures = source.inputSignatures();
+        if (signatures.isEmpty()) throw new IllegalArgumentException(phase + " source has no signatures");
+        return signatures.stream().map(List::copyOf).toList();
+    }
+
+    private static BatchSourceState freshCursor(BatchSource source) {
+        Objects.requireNonNull(source, "source");
+        BatchSourceState cursor = Objects.requireNonNull(source.snapshot(), "source snapshot");
+        if (cursor.epoch() != 0 || cursor.position() != 0) {
+            throw new IllegalArgumentException("A new run requires a pristine source at epoch 0, position 0");
+        }
+        return cursor;
+    }
+
+    static void requireValidationSource(BatchSource source, BatchSource validation, RunOptions options) {
+        if (validation == source) throw new IllegalArgumentException("Training and validation must have independent cursors");
+        if (validation == null && options.monitor().isPresent()) {
+            throw new IllegalArgumentException("A validation monitor requires a validation source");
+        }
+        if (validation == null && options.plateau().isPresent()) {
+            throw new IllegalArgumentException("Plateau scheduling requires a validation source");
+        }
+    }
+
+    private static void validateControls(RunOptions options, List<String> names, Optional<LearningRateSchedule> schedule,
+                                         double initialRate, boolean accumulation) {
+        if (options.monitor().isPresent() && !names.contains(options.monitor().orElseThrow().metric())) {
+            throw new IllegalArgumentException("Monitor metric is not in the frozen evaluation program");
+        }
+        if (options.plateau().isPresent() && !names.contains(options.plateau().orElseThrow().metric())) {
+            throw new IllegalArgumentException("Plateau metric is not in the frozen evaluation program");
+        }
+        if (options.accumulationSteps() > 1 && !accumulation) {
+            throw new IllegalArgumentException("Accumulation steps require a graph captured with gradient accumulation");
+        }
+        if (options.plateau().isEmpty()) return;
+        if (schedule.isEmpty()) throw new IllegalArgumentException("Plateau scheduling requires a runtime learning-rate graph");
+        if (options.plateau().orElseThrow().minRate() > initialRate) {
+            throw new IllegalArgumentException("Plateau minimum exceeds the optimizer's initial learning rate");
+        }
+    }
 
     /**
      * Checks saved or initial progress against the run plan and source epoch sizes.

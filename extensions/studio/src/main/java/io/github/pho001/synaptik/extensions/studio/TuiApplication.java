@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.run.RunValidation;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -845,7 +846,7 @@ final class TuiApplication {
                     } else if (key.kind() == TuiConsole.Kind.ENTER) editor.nextField();
                     else if (key.kind() != TuiConsole.Kind.TIMEOUT) editor.handle(key, size.getRows() - 5);
                 } catch (TuiScreens.Interrupted interrupted) { throw interrupted; }
-                catch (RunPreparation.InputMismatch failure) {
+                catch (RunValidation.SignatureMismatch failure) {
                     editor.failure(failure);
                     if (editor == planEditor) reviewInputMismatch(failure);
                 }
@@ -875,8 +876,8 @@ final class TuiApplication {
         notice = "Saved data location selected. Review the plan to verify the checkpoint's source identity.";
     }
 
-    private void reviewInputMismatch(RunPreparation.InputMismatch failure) throws IOException {
-        boolean validation = failure.phase == Execution.Phase.EVALUATION;
+    private void reviewInputMismatch(RunValidation.SignatureMismatch failure) throws IOException {
+        boolean validation = failure.mismatch().phase() == Execution.Phase.EVALUATION;
         String preview = validation ? "Preview validation data" : "Preview training data";
         var choice = TuiScreens.choose(console, failure.getMessage(), List.of(preview, "Back to plan"), value -> value);
         if (preview.equals(choice)) preview(validation);

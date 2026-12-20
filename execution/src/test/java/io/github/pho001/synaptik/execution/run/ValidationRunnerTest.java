@@ -325,6 +325,11 @@ class ValidationRunnerTest {
                     var validationBefore = validation.snapshot();
                     validation.rejectRestore = true;
                     assertThrows(UnsupportedOperationException.class, () ->
+                            RunValidation.validateResume(RunFiles.load(saved), train, validation));
+                    assertEquals(before, train.snapshot());
+                    assertSame(current, train.peek());
+                    assertEquals(validationBefore, validation.snapshot());
+                    assertThrows(UnsupportedOperationException.class, () ->
                             TrainingRunner.resume(Execution.on(runtime), RunFiles.load(saved), train, validation));
                     assertEquals(before, train.snapshot());
                     assertSame(current, train.peek());

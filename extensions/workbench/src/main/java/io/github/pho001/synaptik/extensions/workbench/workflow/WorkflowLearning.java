@@ -9,12 +9,12 @@ import io.github.pho001.synaptik.data.sampling.LastBatch;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.BatchSource;
-import io.github.pho001.synaptik.execution.run.BatchSourceState;
 import io.github.pho001.synaptik.execution.run.LossPoint;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
 import io.github.pho001.synaptik.execution.run.RunPhase;
+import io.github.pho001.synaptik.execution.run.RunValidation;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.ValidationMonitor;
 import io.github.pho001.synaptik.execution.run.data.BatchSources;
@@ -203,9 +203,11 @@ final class WorkflowLearning {
     private static Node run(Workflow.Block block, Context context, ModelArtifact program,
                             BatchSource train, BatchSource valid, String objective, int batchSize, RunOptions options,
                             WorkflowEncoding encoding) throws IOException {
-        var definition = program.program();
-        validateBatch(1, train, definition, Execution.Phase.TRAINING);
-        if (valid != null) validateBatch(2, valid, definition, Execution.Phase.EVALUATION);
+        try {
+            RunValidation.validate(program.program(), train, valid, options);
+        } catch (RunValidation.SignatureMismatch error) {
+            throw inputMismatch(error);
+        }
         context.observer().checkCancelled();
         var compiler = WorkflowCompiler.training(block, context, program, train, valid, options.accumulationSteps(), Map.of());
         var config = new LinkedHashMap<>(compiler.provenance());
@@ -228,20 +230,9 @@ final class WorkflowLearning {
         }
     }
 
-    static void validateBatch(int port, BatchSource batch, ModelProgram program, Execution.Phase phase) {
-        var signatures = batch.inputSignatures();
-        if (signatures.isEmpty())
-            throw new WorkflowRun.InputMismatch(port, "No batch input signatures are declared.");
-        for (var signature : signatures) validateSignature(port, program, phase, signature);
-    }
-
-    private static void validateSignature(int port, ModelProgram program, Execution.Phase phase,
-                                          List<TensorDescriptor> signature) {
-        try {
-            Execution.validateInputs(program, phase, signature);
-        } catch (Execution.InputMismatch error) {
-            throw new WorkflowRun.InputMismatch(port, error.getMessage());
-        }
+    private static WorkflowRun.InputMismatch inputMismatch(RunValidation.SignatureMismatch error) {
+        int port = error.mismatch().phase() == Execution.Phase.TRAINING ? 1 : 2;
+        return new WorkflowRun.InputMismatch(port, error.getMessage());
     }
 
     private static Node resume(Workflow.Block block, Context context, RunCheckpoint saved, WorkflowValue training,
@@ -271,10 +262,14 @@ final class WorkflowLearning {
         var monitor = options.monitor().map(m -> new ValidationMonitor(m.metric(), m.direction(), m.minDelta(), m.patience(), Optional.empty()));
         var plan = new RunOptions(target, monitor, options.plateau(), options.accumulationSteps());
         context.progress().accept("Matching datasets to checkpoint…");
-        var program = saved.model().program();
-        try (var train = resumeBatches(training, saved.source(), "Training", 1, program, Execution.Phase.TRAINING);
-             var valid = validation == null ? null : resumeBatches(validation,
-                     saved.validationSource().orElseThrow(), "Validation", 2, program, Execution.Phase.EVALUATION)) {
+        try (var train = resumeBatches(training, saved, Execution.Phase.TRAINING);
+             var valid = validation == null ? null : resumeBatches(validation, saved, Execution.Phase.EVALUATION)) {
+            var planned = saved.withOptions(plan);
+            try {
+                RunValidation.validateResume(planned, train, valid);
+            } catch (RunValidation.SignatureMismatch error) {
+                throw inputMismatch(error);
+            }
             if (reuse) {
                 context.progress().accept("Using existing training result · no new batches");
                 var figures = new ArrayList<>(last.figures());
@@ -286,7 +281,7 @@ final class WorkflowLearning {
                     saved.configuration());
             var configuration = new LinkedHashMap<>(compiler.provenance());
             configuration.remove("policy.best-checkpoint");
-            var checkpoint = saved.withOptions(plan).withConfiguration(configuration);
+            var checkpoint = planned.withConfiguration(configuration);
             try (var selected = compiler.open(TraceContext.disabled())) {
                 var execution = selected == null ? context.execution() : Execution.on(selected);
                 try (var runner = TrainingRunner.resume(execution, checkpoint, train, valid)) {
@@ -468,26 +463,29 @@ final class WorkflowLearning {
                 validation ? new double[][]{train, valid} : new double[][]{train}, "Epoch", objective, marker);
     }
 
-    private static BatchSource resumeBatches(WorkflowValue data, BatchSourceState saved, String role, int port,
-                                             ModelProgram program, Execution.Phase phase) throws IOException {
+    private static BatchSource resumeBatches(WorkflowValue data, RunCheckpoint checkpoint, Execution.Phase phase) throws IOException {
+        boolean training = phase == Execution.Phase.TRAINING;
+        var saved = training ? checkpoint.source() : checkpoint.validationSource().orElseThrow();
         var builder = batchBuilder(data);
         IllegalArgumentException mismatch = null;
         for (var policy : LastBatch.values()) {
-            BatchSource candidate = null;
+            BatchSource candidate;
             try {
                 candidate = builder.lastBatch(policy).build();
-                validateBatch(port, candidate, program, phase);
-                candidate.validateRestore(saved);
-                return candidate;
-            } catch (WorkflowRun.InputMismatch error) {
-                if (candidate != null) candidate.close();
-                throw error;
             } catch (IllegalArgumentException error) {
-                if (candidate != null) candidate.close();
                 mismatch = error;
+                continue;
+            }
+            if (candidate.snapshot().identity().equals(saved.identity())) return candidate;
+            // A changed port can also change the dataset identity. Report the more specific error first.
+            try (candidate) {
+                RunValidation.validateInputs(checkpoint.model().program(), phase, candidate);
+            } catch (RunValidation.SignatureMismatch error) {
+                throw inputMismatch(error);
             }
         }
-        throw new IllegalArgumentException(role + " data must match the checkpoint's source, sample order and batch size.", mismatch);
+        throw new IllegalArgumentException((training ? "Training" : "Validation")
+                + " data must match the checkpoint's source, sample order and batch size.", mismatch);
     }
 
     private static BatchSource batches(WorkflowValue data, LastBatch last) throws IOException {
@@ -573,8 +571,12 @@ final class WorkflowLearning {
         var program = model.program();
         context.observer().checkCancelled();
         var first = WorkflowData.batch(data, 0, true);
-        validateSignature(1, program, Execution.Phase.INFERENCE,
-                first.subList(0, first.size() - 1).stream().map(HostValue::descriptor).toList());
+        try {
+            Execution.validateInputs(program, Execution.Phase.INFERENCE,
+                    first.subList(0, first.size() - 1).stream().map(HostValue::descriptor).toList());
+        } catch (Execution.InputMismatch error) {
+            throw new WorkflowRun.InputMismatch(1, error.getMessage());
+        }
         try (var session = context.execution().load(model).compileInference()) {
             for (int from = 0; from < examples;) {
                 context.observer().checkCancelled();

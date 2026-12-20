@@ -12,6 +12,14 @@ See [train and validate a run](../../guides/training-run.md) for a working examp
 
 ## Construction families
 
+Use `RunValidation.validate(program, train, validation, options)` for a fresh run or
+`RunValidation.validateResume(checkpoint, train, validation)` for a saved run. Both check
+the declared signatures and run controls without reading a batch or opening a device.
+For a single source, `RunValidation.validateInputs(program, phase, source)` checks every signature.
+A `RunValidation.SignatureMismatch` identifies the failing signature and exposes the
+phase, port and reason through `mismatch()`. The runner checks the actual session
+and restores both cursors only after both sources accept their saved positions.
+
 Pass an independent validation source for evaluation, or `null` for training alone.
 
 - `create(trainingBuilder, source, validation, options)` compiles and owns a new session without changing the builder or exporting and reloading model state. This path closes the new session if attachment fails.

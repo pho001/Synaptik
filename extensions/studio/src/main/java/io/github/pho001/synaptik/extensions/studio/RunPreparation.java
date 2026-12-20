@@ -7,35 +7,19 @@ import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.run.RunValidation;
 import io.github.pho001.synaptik.execution.run.BatchSource;
 import io.github.pho001.synaptik.execution.run.BatchSourceState;
-import io.github.pho001.synaptik.execution.run.ReduceLROnPlateau;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
-import io.github.pho001.synaptik.execution.run.RunProgress;
 import io.github.pho001.synaptik.execution.run.ValidationMonitor;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.OptionalInt;
 import java.util.Set;
 
 /** Cold, owner-thread preparation. The runner alone later restores cursors and compiles native code. */
 final class RunPreparation implements AutoCloseable {
-    static final class InputMismatch extends IllegalArgumentException {
-        private static final long serialVersionUID = 1L;
-        final int signatureIndex;
-        final Execution.Phase phase;
-        final OptionalInt inputIndex;
-
-        InputMismatch(String label, int signatureIndex, Execution.InputMismatch cause) {
-            super(label + " signature " + signatureIndex + " is incompatible: " + cause.getMessage(), cause);
-            this.signatureIndex = signatureIndex;
-            this.phase = cause.phase();
-            this.inputIndex = cause.inputIndex();
-        }
-    }
     private final CliOptions options;
     private final java.util.Map<String, String> configuration;
     private final ModelArtifact model;
@@ -107,9 +91,6 @@ final class RunPreparation implements AutoCloseable {
         if (saved == null && options.plateau() != null) plan = plan.reduceOnPlateau(options.plateau());
         var captured = model.program().training().orElseThrow(() ->
                 new IllegalArgumentException("Training requires a captured training program"));
-        if (plan.accumulationSteps() > 1 && captured.accumulationClear().isEmpty()) {
-            throw new IllegalArgumentException("Accumulation requires an artifact captured with gradient accumulation support; the frozen graph cannot be retrofitted");
-        }
         ValidationMonitor monitor = plan.monitor().orElse(null);
         Path best = plan.monitor().flatMap(ValidationMonitor::bestCheckpoint).orElse(null);
         Artifacts.Opened openedBest = saved != null && best != null && saved.bestDestinationVersion().isEmpty()
@@ -138,33 +119,20 @@ final class RunPreparation implements AutoCloseable {
             // best-checkpoint policy to write its own run input, while all explicit exports remain protected.
             options.validateOutputs(paths, monitor);
             options.validateArtifactDestinations(monitor);
-            if (saved != null && saved.validationSource().isPresent() != (evaluation != null)) {
-                throw new IllegalArgumentException(saved.validationSource().isPresent()
-                        ? "This run requires --validation-data or --validation-pipeline with the saved evaluation inputs"
-                        : "Cannot add validation to a run saved without validation");
-            }
-            validateEvaluation(model, evaluation == null ? null : evaluation.source(), monitor, plan.plateau().orElse(null));
+            var valid = evaluation == null ? null : evaluation.source();
+            var admission = saved == null
+                    ? RunValidation.validate(model.program(), training.source(), valid, plan)
+                    : RunValidation.validateResume(saved, training.source(), valid);
             var lines = new ArrayList<String>();
             lines.add(saved == null ? "New training run; target epochs: " + plan.epochs()
                     : "Resume saved run; target epochs: " + plan.epochs());
             lines.addAll(training.description());
-            lines.addAll(checkInputs(model, training.source(), false));
+            lines.addAll(describe(admission.signatures(), "Training"));
             if (evaluation != null) {
                 lines.addAll(evaluation.description());
-                lines.addAll(checkInputs(model, evaluation.source(), true));
+                lines.addAll(describe(admission.validationSignatures(), "Validation"));
             } else lines.add("Validation source: none");
-            BatchSourceState cursor = saved == null ? pristine(training.source()) : saved.source();
-            RunValidation.validateProgress(plan, cursor, saved == null ? new RunProgress(0, 0, 0,
-                    java.util.OptionalDouble.empty(), 0, 0) : saved.progress(),
-                    training.source().batchesPerEpoch(), training.source().examplesPerEpoch());
-            if (evaluation != null) validateSizes(evaluation.source(), "Validation");
             if (saved != null) {
-                training.source().prepareRestore(saved.source());
-                if (evaluation != null) evaluation.source().prepareRestore(saved.validationSource().orElseThrow());
-                RunValidation.validateMetrics(captured.metrics(),
-                        model.program().evaluation().map(value -> value.metrics()).orElseGet(List::of),
-                        saved.source(), saved.validationSource().orElse(null), training.source(),
-                        evaluation == null ? null : evaluation.source(), saved.metrics());
                 lines.add("Saved training source: " + sourceSummary(saved.source()));
                 saved.validationSource().ifPresent(value -> lines.add("Saved validation source: " + sourceSummary(value)));
                 lines.add("Saved progress: " + saved.progress());
@@ -177,8 +145,8 @@ final class RunPreparation implements AutoCloseable {
                 saved.metrics().learningRate().ifPresent(value -> lines.add("Saved learning rate: " + value));
                 saved.metrics().accumulation().ifPresent(value -> lines.add("Saved accumulation: " + value));
             } else {
-                lines.add("Training source: " + sourceSummary(cursor));
-                if (evaluation != null) lines.add("Validation source: " + sourceSummary(pristine(evaluation.source())));
+                lines.add("Training source: " + sourceSummary(training.source().snapshot()));
+                if (evaluation != null) lines.add("Validation source: " + sourceSummary(evaluation.source().snapshot()));
             }
             lines.add("Optimizer (frozen): " + captured.optimizer());
             lines.add("Loss scaling (frozen): " + captured.lossScaling().map(Object::toString).orElse("none"));
@@ -202,63 +170,20 @@ final class RunPreparation implements AutoCloseable {
 
     /** Checks every concrete data signature, including loss targets, against the state-excluded ABI. */
     static List<String> checkInputs(ModelArtifact model, BatchSource source, boolean validation) {
-        var signatures = source.inputSignatures();
         var phase = validation ? Execution.Phase.EVALUATION : Execution.Phase.TRAINING;
-        String label = validation ? "Validation" : "Training";
-        if (signatures.isEmpty()) throw new IllegalArgumentException(label + " source has no signatures");
+        return describe(RunValidation.validateInputs(model.program(), phase, source), validation ? "Validation" : "Training");
+    }
+
+    private static List<String> describe(List<?> signatures, String label) {
         var lines = new ArrayList<String>(signatures.size());
         for (int i = 0; i < signatures.size(); i++) {
-            try {
-                Execution.validateInputs(model.program(), phase, signatures.get(i));
-            } catch (Execution.InputMismatch failure) {
-                throw new InputMismatch(label, i, failure);
-            }
             lines.add(label + " signature " + i + " compatible (including targets): " + signatures.get(i));
         }
         return List.copyOf(lines);
     }
 
-    private static void validateEvaluation(ModelArtifact model, BatchSource validation, ValidationMonitor monitor,
-                                           ReduceLROnPlateau plateau) {
-        if (plateau != null) {
-            var training = model.program().training().orElseThrow();
-            if (training.learningRate().isEmpty()) {
-                throw new IllegalArgumentException("Plateau requires an artifact captured with runtime learning rate support");
-            }
-            if (plateau.minRate() > training.optimizer().learningRate()) {
-                throw new IllegalArgumentException("Plateau minimum rate exceeds the optimizer's initial learning rate");
-            }
-        }
-        if (validation == null) {
-            if (monitor != null || plateau != null) throw new IllegalArgumentException("Monitoring/plateau requires --validation-data or --validation-pipeline");
-            return;
-        }
-        var evaluation = model.program().evaluation().orElseThrow(() -> new IllegalArgumentException(
-                "Validation requires an artifact with a stored evaluation graph and named metrics"));
-        if (monitor != null && !evaluation.metrics().contains(monitor.metric())) {
-            throw new IllegalArgumentException("Unknown validation monitor metric: " + monitor.metric());
-        }
-        if (plateau != null && !evaluation.metrics().contains(plateau.metric())) {
-            throw new IllegalArgumentException("Unknown validation plateau metric: " + plateau.metric());
-        }
-    }
-
     private static String sourceSummary(BatchSourceState state) {
         return state.kind() + " identity=" + state.identity() + " epoch=" + state.epoch() + " position=" + state.position();
-    }
-
-    private static BatchSourceState pristine(BatchSource source) {
-        var cursor = source.snapshot();
-        if (cursor.epoch() != 0 || cursor.position() != 0) {
-            throw new IllegalArgumentException("A new run requires a pristine source at epoch 0, position 0");
-        }
-        return cursor;
-    }
-
-    private static void validateSizes(BatchSource source, String label) {
-        if (source.batchesPerEpoch() <= 0 || source.examplesPerEpoch() < 0) {
-            throw new IllegalArgumentException("Invalid " + label + " source epoch sizes");
-        }
     }
 
     CliOptions options() { return options; }

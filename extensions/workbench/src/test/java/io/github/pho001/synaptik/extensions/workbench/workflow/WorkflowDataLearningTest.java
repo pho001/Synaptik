@@ -16,6 +16,7 @@ import io.github.pho001.synaptik.execution.RuntimeOptimization;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.RunOptions;
+import io.github.pho001.synaptik.execution.run.RunValidation;
 import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.ValidationMonitor;
@@ -831,6 +832,21 @@ class WorkflowDataLearningTest {
         }
     }
 
+    @Test void resumeReportsTheChangedDtypeOnTheCorrespondingDatasetPort() throws Exception {
+        var label = HostValue.floats(Shape.of(1), 5);
+        var data = datasetNode(HostValue.floats(Shape.of(1), 2), label);
+        var wrong = datasetNode(HostValue.doubles(Shape.of(1), 2), label);
+        var saved = trainDirect(zeroModel(linearModel(1)), data, data, Map.of("optimizer", "SGD"));
+        var model = new WorkflowValue.Model(saved.model(), saved, null);
+        var settings = Map.of("epoch", "2", WorkflowLearning.RUN_MODE, WorkflowLearning.RESUME_RUN);
+        for (int port : List.of(1, 2)) {
+            var mismatch = assertThrows(WorkflowRun.InputMismatch.class,
+                    () -> trainDirect(model, port == 1 ? wrong : data, port == 2 ? wrong : data, settings));
+            assertEquals(port, WorkflowRun.Node.failed(mismatch, null).failedInput());
+            assertTrue(mismatch.getMessage().contains("FLOAT64"), mismatch::getMessage);
+        }
+    }
+
     @Test void freshTrainingAppliesTheFirstExactSgdUpdateAndResetsMomentumForAFrozenModel(@TempDir Path temp) throws Exception {
         var definition = linearModel(1);
         var sample = datasetNode(HostValue.floats(Shape.of(1), 2), HostValue.floats(Shape.of(1), 5));
@@ -1477,8 +1493,8 @@ class WorkflowDataLearningTest {
         try (var batch = BatchSources.lazy(unread).sampleDescriptors(List.of(features.descriptor(), target.descriptor()))
                 .batchSize(1).lastBatch(LastBatch.REQUIRE_FULL).build()) {
             var before = batch.snapshot();
-            assertThrows(WorkflowRun.InputMismatch.class,
-                    () -> WorkflowLearning.validateBatch(1, batch, artifact.program(), Execution.Phase.TRAINING));
+            assertThrows(RunValidation.SignatureMismatch.class,
+                    () -> RunValidation.validate(artifact.program(), batch, null, RunOptions.epochs(1)));
             assertEquals(before, batch.snapshot());
         }
     }

@@ -3866,8 +3866,15 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunSnapshot#progress(
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunSnapshot#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunStage#valueOf(java.lang.String):io.github.pho001.synaptik.execution.run.RunStage public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunStage#values():io.github.pho001.synaptik.execution.run.RunStage[] public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunValidation#signatures():java.util.List<java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunValidation#validate(io.github.pho001.synaptik.artifact.ModelProgram,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunOptions):io.github.pho001.synaptik.execution.run.RunValidation public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunValidation#validateInputs(io.github.pho001.synaptik.artifact.ModelProgram,io.github.pho001.synaptik.execution.Execution.Phase,io.github.pho001.synaptik.execution.run.BatchSource):java.util.List<java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>> public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunValidation#validateMetrics(java.util.List<java.lang.String>,java.util.List<java.lang.String>,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.RunMetrics):void public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunValidation#validateProgress(io.github.pho001.synaptik.execution.run.RunOptions,io.github.pho001.synaptik.execution.run.BatchSourceState,io.github.pho001.synaptik.execution.run.RunProgress,long,long):void public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunValidation#validateResume(io.github.pho001.synaptik.execution.run.RunCheckpoint,io.github.pho001.synaptik.execution.run.BatchSource,io.github.pho001.synaptik.execution.run.BatchSource):io.github.pho001.synaptik.execution.run.RunValidation public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunValidation#validationSignatures():java.util.List<java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunValidation.SignatureMismatch#mismatch():io.github.pho001.synaptik.execution.Execution.InputMismatch public
+APPLICATION METHOD io.github.pho001.synaptik.execution.run.RunValidation.SignatureMismatch#signatureIndex():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingBatch#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingBatch#examples():long public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.TrainingBatch#hashCode():int final public
@@ -8574,6 +8581,7 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunProgress final publi
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunSnapshot final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunStage final public enum extends java.lang.Enum<io.github.pho001.synaptik.execution.run.RunStage>
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunValidation final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.execution.run.RunValidation.SignatureMismatch final public static class extends java.lang.IllegalArgumentException
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.TrainingBatch final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.TrainingRunner final public class extends java.lang.Object implements java.lang.AutoCloseable
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.ValidationMonitor final public record extends java.lang.Record
