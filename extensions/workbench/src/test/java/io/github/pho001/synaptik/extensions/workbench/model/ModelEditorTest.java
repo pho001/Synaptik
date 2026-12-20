@@ -103,6 +103,7 @@ import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
 import org.eclipse.elk.core.options.Direction;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -225,6 +226,7 @@ class ModelEditorTest {
                 assertDoesNotThrow(() -> editor.save(target));
             } finally { editor.close(); }
         });
+        Files.deleteIfExists(temp.resolve("source.onnx"));
         var edited = ModelFixtures.load(target);
         var result = authored(edited.artifact());
         assertEquals(activation, namedUse(result, "rectify").useId().orElseThrow());
@@ -236,6 +238,22 @@ class ModelEditorTest {
         assertEquals(unalias(ports, tanh.anchor().orElseThrow().result()), unalias(ports, ports.inputs(updated).getFirst()));
         assertEquals(result.graph().inputs().get(result.inputs().getLast().graphInputIndex()),
                 unalias(ports, ports.inputs(tanh).getFirst()));
+        assertSnapshot(original.artifact().state(), edited.artifact().state());
+        if (!format.equals("java")) {
+            assertEquals(List.of("features/čísla", "state_1", "other"), edited.artifact().program().inputNames());
+            assertEquals(List.of("activated", "scores", "state_1"), result.outputNames());
+            float t = (float) Math.tanh(1);
+            try (var runtime = Runtimes.open();
+                 var inference = Execution.on(runtime).load(edited.artifact()).compileInference()) {
+                for (float x : new float[]{1, -8}) {
+                    var values = inference.run(List.of(HostValue.floats(Shape.of(1, 3), x, 0, 0),
+                            HostValue.floats(Shape.scalar(), 7), HostValue.floats(Shape.of(1, 3), -1, 0, 0)));
+                    assertArrayEquals(new float[]{0, 1.5f + 2 * t}, values.get(0).toFloatArray(), 1e-6f);
+                    assertArrayEquals(new float[]{-1 - 2 * t, 1.5f + 2 * t}, values.get(1).toFloatArray(), 1e-6f);
+                    assertArrayEquals(new float[]{7}, values.get(2).toFloatArray());
+                }
+            }
+        }
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(target, edited, () -> {});
             try {
@@ -244,6 +262,35 @@ class ModelEditorTest {
                 assertTrue(labels(editor.connections).contains("← linear"));
             } finally { editor.close(); }
         });
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SYNAPTIK_EDITOR_EXCHANGE", matches = ".+")
+    void editStudioDocumentInPlace() throws Exception {
+        var path = Path.of(System.getenv("SYNAPTIK_EDITOR_EXCHANGE"), "shared.synmodel");
+        var opened = ModelFixtures.load(path);
+        assertEquals(1, authored(opened.artifact()).trainableParameters().size());
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, opened, () -> {});
+            try {
+                assertTrue(editor.editable());
+                dragCatalogLayer(layoutCatalog(editor, "sigmoid"), ModelLayerCatalog.SIGMOID,
+                        canvas(editor), "Output · Input 1");
+                assertDoesNotThrow(() -> editor.save(path));
+                assertFalse(editor.needsSave());
+            } finally { editor.close(); }
+        });
+        var edited = ModelFixtures.load(path);
+        assertEquals(opened.artifact().program().portNames(), edited.artifact().program().portNames());
+        assertSnapshot(opened.artifact().state(), edited.artifact().state());
+        assertEquals(authored(opened.artifact()).trainableParameters(), authored(edited.artifact()).trainableParameters());
+        try (var runtime = Runtimes.open();
+             var before = Execution.on(runtime).load(opened.artifact()).compileInference();
+             var after = Execution.on(runtime).load(edited.artifact()).compileInference()) {
+            var input = List.of(HostValue.floats(Shape.of(1, 1), -2));
+            assertArrayEquals(new float[]{0}, before.run(input).getFirst().toFloatArray());
+            assertArrayEquals(new float[]{.5f}, after.run(input).getFirst().toFloatArray());
+        }
     }
 
     @Test void nestedGroupsWithIdenticalMembersKeepLiteralNamesAfterReopening(@TempDir Path temp) throws Exception {

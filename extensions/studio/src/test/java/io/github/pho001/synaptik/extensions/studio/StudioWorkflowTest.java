@@ -89,6 +89,7 @@ import org.jline.terminal.impl.ExternalTerminal;
 import org.jline.utils.Curses;
 import org.jline.utils.InfoCmp.Capability;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -1187,6 +1188,34 @@ class StudioWorkflowTest {
             assertArrayEquals(new float[]{-6}, before.run(values).getFirst().toFloatArray());
             assertArrayEquals(new float[]{0}, after.run(values).getFirst().toFloatArray());
             assertArrayEquals(new float[]{0}, external.run(values).getFirst().toFloatArray());
+        }
+        var exchange = System.getenv("SYNAPTIK_EDITOR_EXCHANGE");
+        if (exchange != null) Files.copy(revised, Path.of(exchange, "shared.synmodel"));
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "SYNAPTIK_EDITOR_EXCHANGE", matches = ".+")
+    void reopenWorkbenchEditAndSaveAgain() throws Exception {
+        var file = Path.of(System.getenv("SYNAPTIK_EDITOR_EXCHANGE"), "shared.synmodel");
+        var before = Artifacts.load(file);
+        try (var io = inspect(file)) {
+            io.await("Selected N0", 0);
+            io.send("\033OS/Edit model\r\r", "w Save changes");
+            io.send("a", "Add a layer");
+            io.send("/Tanh\r\r", "Preflight passed");
+            io.send("w", "Selected N0");
+        }
+        var after = Artifacts.load(file);
+        assertEquals(before.program().source().orElseThrow().trainableParameters(),
+                after.program().source().orElseThrow().trainableParameters());
+        assertSnapshotBytes(before.state(), after.state());
+        assertEquals(before.program().portNames(), after.program().portNames());
+        try (var runtime = Runtimes.open();
+             var first = Execution.on(runtime).load(before).compileInference();
+             var second = Execution.on(runtime).load(after).compileInference()) {
+            var values = List.of(HostValue.floats(Shape.of(1, 1), -2));
+            assertArrayEquals(new float[]{.5f}, first.run(values).getFirst().toFloatArray());
+            assertArrayEquals(new float[]{(float) Math.tanh(.5)}, second.run(values).getFirst().toFloatArray(), 1e-6f);
         }
     }
 
