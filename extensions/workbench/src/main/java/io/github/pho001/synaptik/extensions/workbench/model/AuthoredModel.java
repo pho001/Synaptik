@@ -86,6 +86,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
     private record FocusView(String use, int operand) {}
     private record View(Draft draft, String selection, List<RegionStep> scope, FocusView focus, UUID enclosingBlock) {}
 
+    private final Set<String> marked = new LinkedHashSet<>();
     private final ModelEditor editor;
     private final Map<Integer, ModelEditor.InputFeatures> inputSources;
     private final ModelEditor.Loaded opened;
@@ -449,7 +450,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         var placements = new LinkedHashMap<>(draft.layout().positions());
         placements.put(key(use), NetworkCanvas.bounded(point));
         editor.inspector.setSelectedIndex(0);
-        change(new Draft(draft.artifact(), revision, new ModelLayout(direction(), placements), draft.inputBindings(),
+        change(new Draft(draft.artifact(), revision, draft.layout().withPositions(placements), draft.inputBindings(),
                 Set.copyOf(missing), draft.transfer()), key(use));
     }
 
@@ -586,7 +587,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
     @Override public Path path() { return path; }
     @Override public boolean needsSave() { return !draft.equals(saved); }
 
-    @Override public void arrange(Direction direction) { place(new ModelLayout(direction, Map.of())); }
+    @Override public void arrange(Direction direction) { place(new ModelLayout(direction, Map.of(), draft.layout().groups())); }
 
     @Override public void showLayerDetails(boolean show) {
         if (viewport.getViewport().getView() instanceof NetworkCanvas canvas) canvas.showLayerDetails(show);
@@ -698,6 +699,25 @@ final class AuthoredModel implements ModelEditor.GraphContent {
                     node -> delete(node.structure()), this::place,
                     (from, into) -> canConnect(result, from, into),
                     this::disconnected, node -> node.structure() != null, this::editableInlet));
+            if (scope.isEmpty() && focusView == null) {
+                if (!marked.isEmpty() || !draft.layout().groups().isEmpty()) {
+                    var edges = canvas.layerEdges();
+                    marked.retainAll(edges.keySet());
+                    if (draft.disconnected().isEmpty()) {
+                        var previous = oldCanvas instanceof NetworkCanvas prior ? prior.layerEdges().keySet() : Set.<String>of();
+                        var groups = LayerGroups.reconcile(draft.layout().groups(), edges, previous);
+                        if (!groups.equals(draft.layout().groups())) {
+                            var layout = new ModelLayout(direction(), draft.layout().positions(), groups);
+                            boolean clean = draft == saved;
+                            draft = new Draft(draft.artifact(), draft.revision(), layout, draft.inputBindings(),
+                                    draft.disconnected(), draft.transfer());
+                            if (clean) saved = draft;
+                        }
+                    }
+                }
+                canvas.showGroups(draft.layout().groups());
+                canvas.markLayers(marked, List.of());
+            }
             canvas.showLayerDetails(editor.layerDetails.isSelected());
             viewport.setViewportView(canvas);
             viewport.getViewport().setViewPosition(position);
@@ -809,6 +829,8 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         if (use != null) {
             parameters(use);
             if (canDelete(use)) button("Delete layer", () -> delete(use));
+            if (scope.isEmpty() && focusView == null && use.useId().isPresent() && canvas != null)
+                groupControls(canvas, key(use));
         }
         if (draft.transfer() != null && use != null) {
             showTransfer("Retained", draft.transfer().retained());
@@ -855,6 +877,64 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         var heading = label(title);
         WorkbenchTheme.heading(heading, 15f);
         editor.parameters.add(SwingControls.row(heading));
+    }
+
+    private void groupControls(NetworkCanvas canvas, String key) {
+        var check = new JCheckBox("Select for group", marked.contains(key));
+        check.addActionListener(event -> {
+            if (check.isSelected()) marked.add(key);
+            else marked.remove(key);
+            canvas.markLayers(marked, List.of());
+        });
+        editor.parameters.add(SwingControls.row(check));
+        var name = field("Group name", "", 16);
+        button("Create group", () -> {
+            var group = name.getText().strip();
+            if (draft.layout().groups().containsKey(group)) message("Choose a different group name.");
+            else editGroup(canvas, group, marked);
+        });
+        var groups = draft.layout().groups();
+        if (groups.isEmpty()) return;
+        var choices = new JComboBox<>(groups.keySet().stream().sorted().toArray(String[]::new));
+        choices.setRenderer(literalLabels());
+        choices.getAccessibleContext().setAccessibleName("Layer group");
+        groups.entrySet().stream().filter(entry -> entry.getValue().contains(key))
+                .reduce((outer, inner) -> inner)
+                .ifPresent(entry -> choices.setSelectedItem(entry.getKey()));
+        editor.parameters.add(SwingControls.row(choices));
+        button("Select group", () -> {
+            marked.clear();
+            marked.addAll(groups.get(choices.getSelectedItem()));
+            check.setSelected(marked.contains(key));
+            canvas.markLayers(marked, List.of());
+        });
+        for (boolean into : List.of(true, false)) button(into ? "Move into group" : "Move out of group", () -> {
+            var group = (String) choices.getSelectedItem();
+            var members = new LinkedHashSet<>(groups.get(group));
+            var selected = marked.isEmpty() ? Set.of(key) : marked;
+            if (into) members.addAll(selected);
+            else members.removeAll(selected);
+            if (members.equals(groups.get(group))) return;
+            editGroup(canvas, group, members.isEmpty() ? null : members);
+        });
+        button("Dissolve group", () -> editGroup(canvas, (String) choices.getSelectedItem(), null));
+    }
+
+    private void editGroup(NetworkCanvas canvas, String name, Set<String> members) {
+        var layout = draft.layout();
+        var groups = new LinkedHashMap<>(layout.groups());
+        if (members == null) groups.remove(name);
+        else groups.put(name, Set.copyOf(members));
+        try {
+            LayerGroups.check(groups, canvas.layerEdges(), name);
+            marked.clear();
+            place(new ModelLayout(direction(), layout.positions(), groups));
+        } catch (LayerGroups.Cycle cycle) {
+            canvas.markLayers(marked, List.copyOf(cycle.layers));
+            message(cycle.describe(canvas::layerName));
+        } catch (IllegalArgumentException invalid) {
+            message(invalid.getMessage());
+        }
     }
 
     private void showInputs(NetworkCanvas canvas, NetworkLayout.Node node) {
@@ -1466,7 +1546,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
             if (!layout.positions().isEmpty()) {
                 var positions = new LinkedHashMap<>(layout.positions());
                 removePlacement(use, positions);
-                layout = new ModelLayout(layout.direction(), positions);
+                layout = layout.withPositions(positions);
             }
             var missing = draft.disconnected();
             if (hasDisconnectedInput(use)) {
@@ -1527,7 +1607,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
                 var points = new LinkedHashMap<>(next.layout().positions());
                 var position = points.remove(prior);
                 if (position != null) points.put(focus, position);
-                next = new Draft(next.artifact(), next.revision(), new ModelLayout(next.layout().direction(), points),
+                next = new Draft(next.artifact(), next.revision(), next.layout().withPositions(points),
                         next.inputBindings(), next.disconnected(), next.transfer());
             }
             change(next, focus);
@@ -1550,7 +1630,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
     private void place(Map<String, Point> points) {
         var placed = new LinkedHashMap<>(draft.layout().positions());
         placed.putAll(points);
-        place(new ModelLayout(direction(), placed));
+        place(draft.layout().withPositions(placed));
     }
 
     private void place(ModelLayout layout) {

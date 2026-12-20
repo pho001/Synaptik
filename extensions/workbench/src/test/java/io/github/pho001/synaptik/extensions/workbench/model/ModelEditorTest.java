@@ -222,6 +222,122 @@ class ModelEditorTest {
         });
     }
 
+    @Test void nestedGroupsWithIdenticalMembersKeepLiteralNamesAfterReopening(@TempDir Path temp) throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).named("b").relu().named("c").tanh().build();
+        var file = temp.resolve("nested.synmodel");
+        Artifacts.save(file, ModelPreparation.inference(model, model.initialState()));
+        var outer = "<html><b>block</b></html>";
+        for (int step = 0; step < 3; step++) {
+            int pass = step;
+            var opened = ModelFixtures.load(file);
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new ModelEditor(file, opened, () -> {});
+                try {
+                    if (pass == 0) {
+                        for (var group : List.of(outer, "Stages")) {
+                            for (var layer : List.of("b", "c")) {
+                                button(canvas(editor), layer).doClick(0);
+                                control(editor.parameters, JCheckBox.class, "Select for group").doClick(0);
+                            }
+                            control(editor.parameters, JTextField.class, "Group name").setText(group);
+                            button(editor.parameters, "Create group").doClick(0);
+                        }
+                    }
+                    var b = button(canvas(editor), "b");
+                    b.doClick(0);
+                    var choices = control(editor.parameters, JComboBox.class, "Layer group");
+                    assertEquals(2, choices.getItemCount(), editor.status::getText);
+                    assertEquals("Stages", choices.getSelectedItem());
+                    choices.setSelectedItem(outer);
+                    var renderer = (javax.swing.DefaultListCellRenderer) choices.getRenderer();
+                    var label = (JLabel) renderer.getListCellRendererComponent(new javax.swing.JList<>(), outer, 0, false, false);
+                    assertEquals(outer, label.getText());
+                    assertNull(label.getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey));
+                    assertEquals("Group " + outer + " / Stages · b", b.getToolTipText());
+                    var tip = b.createToolTip();
+                    tip.setTipText(b.getToolTipText());
+                    assertNull(tip.getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey));
+                    if (pass == 2) {
+                        button(editor.parameters, "Dissolve group").doClick(0);
+                        button(editor.parameters, "Select group").doClick(0);
+                        control(editor.parameters, JTextField.class, "Group name").setText(outer);
+                        button(editor.parameters, "Create group").doClick(0);
+                        assertTrue(editor.needsSave());
+                        assertEquals("Group Stages / " + outer + " · b", button(canvas(editor), "b").getToolTipText());
+                    }
+                    assertDoesNotThrow(() -> editor.save(file));
+                } finally { editor.close(); }
+            });
+        }
+        var layout = ModelLayout.read(Artifacts.load(file).program().metadata().orElseThrow().applicationProperties());
+        assertEquals(List.of("Stages", outer), List.copyOf(layout.groups().keySet()));
+    }
+
+    @Test void groupsFollowUseIdsAcrossRenameInsertionUndoAndNativeReopen(@TempDir Path temp) throws Exception {
+        var input = temp.resolve("source.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/named-linear-relu.onnx")) {
+            Files.copy(stream, input);
+        }
+        var original = ModelFixtures.load(input);
+        Files.delete(input);
+        var saved = temp.resolve("grouped.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(input, original, () -> {});
+            try {
+                for (String layer : List.of("linear", "activation")) {
+                    button(canvas(editor), layer).doClick(0);
+                    control(editor.parameters, JCheckBox.class, "Select for group").doClick(0);
+                }
+                control(editor.parameters, JTextField.class, "Group name").setText("block");
+                button(editor.parameters, "Create group").doClick(0);
+                assertEquals("block", control(editor.parameters, JComboBox.class, "Layer group").getSelectedItem());
+                var node = displayedUse(canvas(editor), original, authored(original.artifact()).structure(), "activation");
+                var tree = layoutCatalog(editor, "tanh");
+                dragCatalogLayer(tree, ModelLayerCatalog.TANH, canvas(editor), node.title() + " · " + node.portName(false, 0));
+                button(canvas(editor), "activation").doClick(0);
+                control(editor.parameters, JTextField.class, "Use name").setText("rectify");
+                button(editor.parameters, "Rename use").doClick(0);
+                button(editor.parameters, "Move out of group").doClick(0);
+                assertFalse(String.valueOf(button(canvas(editor), "rectify").getToolTipText()).startsWith("Group block ·"));
+                button(editor.parameters, "Move into group").doClick(0);
+                button(editor.view(), "Undo").doClick(0);
+                button(editor.view(), "Redo").doClick(0);
+                assertTrue(button(canvas(editor), "rectify").getToolTipText().startsWith("Group block ·"));
+                assertDoesNotThrow(() -> editor.save(saved));
+            } finally { editor.close(); }
+        });
+        var loaded = ModelFixtures.load(saved);
+        assertSnapshot(original.artifact().state(), loaded.artifact().state());
+        var source = authored(loaded.artifact());
+        var layout = ModelLayout.read(loaded.artifact().program().metadata().orElseThrow().applicationProperties());
+        assertEquals(3, layout.groups().get("block").size());
+        for (var layer : List.of("linear", "tanh-1", "rectify"))
+            assertTrue(layout.groups().get("block").contains("use/" + namedUse(source, layer).useId().orElseThrow()));
+        var exported = temp.resolve("export.onnx");
+        Onnx.write(exported, loaded.artifact());
+        assertFalse(new String(Files.readAllBytes(exported), java.nio.charset.StandardCharsets.ISO_8859_1).contains("workbench.group/"));
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(saved, loaded, () -> {});
+            try {
+                button(canvas(editor), "rectify").doClick(0);
+                button(editor.parameters, "Select group").doClick(0);
+                button(canvas(editor), "linear").doClick(0);
+                assertTrue(control(editor.parameters, JCheckBox.class, "Select for group").isSelected());
+                button(editor.parameters, "Move into group").doClick(0);
+                button(canvas(editor), "rectify").doClick(0);
+                assertTrue(control(editor.parameters, JCheckBox.class, "Select for group").isSelected());
+                button(editor.parameters, "Move out of group").doClick(0);
+                button(editor.view(), "Undo").doClick(0);
+                assertEquals("block", control(editor.parameters, JComboBox.class, "Layer group").getSelectedItem());
+                button(editor.view(), "Redo").doClick(0);
+                assertDoesNotThrow(() -> editor.save(saved));
+            } finally { editor.close(); }
+        });
+        var reopened = Artifacts.load(saved);
+        assertTrue(ModelLayout.read(reopened.program().metadata().orElseThrow().applicationProperties()).groups().isEmpty());
+        assertSnapshot(loaded.artifact().state(), reopened.state());
+    }
+
     @Test void opensImportedReluForEditingInBothFormats(@TempDir Path temp) throws Exception {
         var relu = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, Shape.of(2))).relu().build();
         var onnx = temp.resolve("relu.onnx");
@@ -3827,6 +3943,7 @@ class ModelEditorTest {
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(original, loaded, () -> {});
             try {
+                control(editor.view(), JToggleButton.class, "Arrange →").doClick(0);
                 assertThrows(IOException.class, () -> editor.save(original));
                 assertDoesNotThrow(() -> editor.save(sameBase));
                 assertDoesNotThrow(() -> editor.save(differentBase));

@@ -54,6 +54,9 @@ final class NetworkCanvas extends GraphCanvas {
     private Map<ElkEdge, Path2D.Double> routes = Map.of();
     private Map<ElkEdge, Point> routeOffsets = Map.of();
     private ElkEdge selectedEdge;
+    private Set<String> marked = Set.of();
+    private Set<String> conflicts = Set.of();
+    private Map<String, String> groupTitles = Map.of();
     private NetworkLayout.Node selected;
     private Port source;
     private Port snapped;
@@ -187,6 +190,44 @@ final class NetworkCanvas extends GraphCanvas {
     NetworkLayout.Node nodeFor(ModelStructure structure) {
         var button = buttonFor(node -> node.structure() == structure);
         return button == null ? null : button.node;
+    }
+
+    Map<String, Set<String>> layerEdges() {
+        var edges = new LinkedHashMap<String, Set<String>>();
+        for (var node : result.nodes()) {
+            if (node.structure() != null && node.structure().useId().isPresent())
+                edges.put(id(node), new java.util.LinkedHashSet<>());
+        }
+        for (var edge : result.graph().getContainedEdges()) {
+            if (result.annotations().contains(edge)) continue;
+            var from = byGeometry.get(edge.getSources().getFirst());
+            var to = byGeometry.get(edge.getTargets().getFirst());
+            if (from != null && to != null && edges.containsKey(id(from.node())) && edges.containsKey(id(to.node())))
+                edges.get(id(from.node())).add(id(to.node()));
+        }
+        return edges;
+    }
+
+    void markLayers(Set<String> members, List<String> path) {
+        marked = Set.copyOf(members);
+        conflicts = Set.copyOf(path);
+        repaint();
+    }
+
+    String layerName(String key) {
+        var button = buttonFor(node -> id(node).equals(key));
+        return button == null ? key : button.node.name();
+    }
+
+    void showGroups(Map<String, Set<String>> groups) {
+        var titles = new LinkedHashMap<String, String>();
+        groups.forEach((name, members) -> members.forEach(member ->
+                titles.merge(member, name, (outer, inner) -> outer + " / " + inner)));
+        groupTitles = titles;
+        for (var button : blocks) {
+            var title = titles.get(id(button.node));
+            if (title != null) button.setToolTipText("Group " + title + " · " + button.node.name());
+        }
     }
 
     void select(NetworkLayout.Node node) {
@@ -595,6 +636,18 @@ final class NetworkCanvas extends GraphCanvas {
                 DiagramStyle.antialias(g);
                 DiagramStyle.block(g, getWidth(), getHeight(), selected == node,
                         getModel().isRollover(), isFocusOwner());
+                var key = id(node);
+                if (conflicts.contains(key) || marked.contains(key)) {
+                    g.setColor(conflicts.contains(key) ? theme.error : theme.accent);
+                    g.drawRoundRect(2, 2, getWidth() - 5, getHeight() - 5, 9, 9);
+                }
+                var group = groupTitles.get(key);
+                if (group != null) {
+                    g.setColor(theme.accent);
+                    g.setFont(DiagramStyle.EDGE_FONT);
+                    var title = fit(g, group, getWidth() / 2);
+                    g.drawString(title, getWidth() - g.getFontMetrics().stringWidth(title) - 9, 15);
+                }
                 if (node.style() != null) {
                     g.setColor(node.style().accent(theme));
                     g.fillRoundRect(7, 8, 3, getHeight() - 16, 3, 3);
