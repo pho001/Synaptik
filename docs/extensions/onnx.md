@@ -16,11 +16,12 @@ Check the [compatibility reference](onnx-compatibility.md) for accepted imports,
 
 ## Import, predict and export in Studio
 
-1. **Import to a new `.synmodel`.** In **Overview**, choose **Import ONNX...** (also in F4), or select an `.onnx` file through **Open…**. In the import dialog, F2 browses `.onnx` files and directories. If reading or saving fails, the dialog keeps the path for correction; Esc returns to the previous view.
-2. **Check the ports, then predict.** Open **Model → I/O** to check port names, types and order. If Studio cannot lay out the diagram, it opens **Captured IR** instead. Go to **Predict**, choose compatible `.synbatches` input and an output path, and run prediction. Supply only the required positional inputs, in order; Studio uses saved initializer defaults without named overrides. Use [Java](#execute-in-java) for composite ports or per-call overrides. See [Studio prediction](studio-prediction.md) for publication and output checks.
-3. **Choose export scope and verify the files.** Use **F4 → Save or export active file... → Export ONNX**. The default writes standard ONNX and preserves portable phases. You can independently opt into the Synaptik domain or inference-only export. Check the reported omissions after an inference-only write and keep any generated `.bin` beside its `.onnx` graph.
+1. **Import to `.synmodel`.** In **Overview**, choose **Import ONNX...** (also in F4), or select an `.onnx` file through **Open…**. In the import dialog, F2 browses `.onnx` files and directories. Confirm replacement to reuse an existing model path. Esc returns to the previous view.
+2. **Inspect the definition.** Choose **Edit model...** to edit verified blocks. In the block inspector, the parameter action applies to every use of a shared weight. A disabled Dropout stays inactive until you explicitly replace it with a training Dropout and choose a probability and seed.
+3. **Check the ports, then predict.** Open **Model → I/O** to check port names, types and order. If Studio cannot lay out the diagram, it opens **Captured IR** instead. Go to **Predict**, choose compatible `.synbatches` input and an output path, and run prediction. Supply only the required positional inputs, in order; Studio uses saved initializer defaults without named overrides. Use [Java](#execute-in-java) for composite ports or per-call overrides. See [Studio prediction](studio-prediction.md) for publication and output checks.
+4. **Choose export scope and verify the files.** Use **F4 → Save or export active file... → Export ONNX**. The default writes standard ONNX and preserves portable phases. You can independently opt into the Synaptik domain or inference-only export. Check the reported omissions after an inference-only write and keep any generated `.bin` beside its `.onnx` graph.
 
-Studio exports the graph and state saved in the selected `.synmodel`, not the live RNG cursor from a prediction session. Save that cursor from Java if you need exact continuation. To use the imported signature as the start of a native architecture, **Edit as New Model...** on a capture with saved state offers **Start a fresh NN definition from these inputs** and asks before opening the empty definition.
+Studio exports the graph and state saved in the selected `.synmodel`. You can confirm replacement of the original `.onnx`. Save a live prediction session from Java if you need its exact RNG cursor. To use the imported signature as the start of a native architecture, **Edit as New Model...** on a capture with saved state offers **Start a fresh NN definition from these inputs** and asks before opening the empty definition.
 
 ## Execute in Java
 
@@ -63,6 +64,18 @@ public class OnnxPrediction {
 Pass required arguments in `session.inputTypes()` order. The result order matches `session.outputTypes()`. `session.run(requiredInputs, overrides)` takes a `Map<String, HostValue>` for dense tensor defaults; `session.runValues(requiredInputs, overrides)` takes a `Map<String, ? extends Value>` and supports structured defaults, including text, complex and sparse values. Every replacement must have the default's exact logical type and concrete shape. Overrides affect only that call.
 
 For structured values, use `session.runValues(requiredInputs)` or the overload with overrides. Construct collections with `SequenceValue.of(elementType, values)`, `OptionalValue.empty(elementType)` or `OptionalValue.of(elementType, value)`. An absent optional is not an optional containing an empty sequence. `MapValue`, `StringTensorValue`, `ComplexTensorValue` and `SparseTensorValue` also work through `runValues`. The device-buffer `infer(...)` API does not run structured graphs.
+
+## Edit a saved import in Java
+
+The ONNX module is optional. Once you have saved the import with `Artifacts.save(Path.of("a.synmodel"), Onnx.read(Path.of("scores.onnx")))`, a process with the native SDK can open and edit the file. In `scores.onnx` the only top-level block named `activation` is a single-input ReLU.
+
+Here `input` and `output` are paths to `a.synmodel` and `b.synmodel`.
+
+<ApiExample file="DataPersistenceExamples.java" region="editActivation" />
+
+The inserted block uses the model’s precision policy and the exact input type of `activation`. Other consumers of that input keep their connections. To export from a process with `synaptik-onnx`, use `Onnx.write(Path.of("edited.onnx"), Artifacts.load(output))`.
+
+Check `original.program().source()` before offering layer edits. A supported computation may have no verified layer boundaries, for example when it uses structured values or stored training algorithms. You can still inspect, execute and copy that document subject to the backend's capabilities.
 
 ## Save state or export ONNX
 

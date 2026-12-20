@@ -2,6 +2,10 @@
 
 Workbench is a standalone Gradle application. Open this directory as its own project with JDK 27. Java compilation needs only the portable libraries and editor palette. Running, testing and packaging also require the native SDK for macOS arm64 or Linux x86-64. The build uses Maven artifacts and the Gradle wrapper in this directory. You can move the directory outside the Synaptik checkout.
 
+## Edit and exchange models
+
+Open `.onnx` and `.synmodel` files in the same editor. **Save** writes a native model with its current weights. **File → Export ONNX…** writes a valid edit without clearing the undo history or marking it saved. Confirm replacement to reuse the import path. Choose **Keep ONNX batch dynamic** to resolve a reported batch conflict. Captured or structured programs support inspection and copying when editable boundaries are unavailable.
+
 ## Build and run
 
 Set `repo` to an absolute path to the staged application dependencies. With the default `0.1.0-SNAPSHOT` SDK, run the following commands in this directory.

@@ -8,6 +8,7 @@ import java.util.Objects;
  * Descriptions do not affect the graph, positional ABI or compiler-profile identity. Unspecified text is
  * represented by empty strings, an unspecified source version by zero, and absent properties
  * by empty maps. Application keys are independent of source properties, even when their names match.
+ * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="modelProperties"}
  * @param graphName name of the source inference graph
  * @param producerName name of the original model producer
  * @param producerVersion version of the original model producer
@@ -26,7 +27,18 @@ public record ModelMetadata(String graphName, String producerName, String produc
     /** An empty description for applications adding settings to a model without metadata. */
     public static final ModelMetadata EMPTY = new ModelMetadata("", "", "", "", 0, "", Map.of(), "", Map.of());
 
-    /** Creates a portable description without application settings. */
+    /**
+     * Creates a portable description without application settings.
+     * @param graphName name of the source inference graph
+     * @param producerName name of the original model producer
+     * @param producerVersion version of the original model producer
+     * @param sourceDomain domain or namespace of the source model
+     * @param sourceVersion version of the source model, distinct from any artifact or operator-set version
+     * @param document source model documentation text
+     * @param properties source model properties, defensively copied
+     * @param graphDocument source inference graph documentation text
+     * @param graphProperties source inference graph properties, defensively copied
+     */
     public ModelMetadata(String graphName, String producerName, String producerVersion, String sourceDomain,
                          long sourceVersion, String document, Map<String, String> properties,
                          String graphDocument, Map<String, String> graphProperties) {

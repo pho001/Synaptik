@@ -4,6 +4,8 @@ on:
   pull_request:
     paths: &onnx_paths
       - '.github/workflows/onnx-parity.yml'
+      - 'tools/distribution/editor-sdk/**'
+      - 'tools/distribution/test-editor.py'
       - 'extensions/onnx/**'
       - 'extensions/studio/**'
       - 'backends/**'
@@ -68,8 +70,8 @@ jobs:
       - name: Check native authoring and export policy
         if: matrix.shard == 'authoring'
         run: |
-          ./gradlew checkExtensionBoundaries \
-            :graph:test --tests '*GraphScanRowsTest' \
+          ./gradlew checkExtensionBoundaries checkPublicApi \
+            :graph:test --tests '*GraphScanRowsTest' --tests '*GraphBindingTest' \
             :signal:test --tests '*SignalFrontendTest' :image:test --tests '*ResizeTest' :ml:test --tests '*Fitted*Test' \
             :artifact:test --tests '*CollectionAdjointsTest' \
             :execution:test --tests '*StructuredOpsExecutionTest' --tests '*RuntimeShapeOpsExecutionTest' \
@@ -84,9 +86,10 @@ jobs:
             --tests '*OnnxNativeWindowExportTest' --tests '*OnnxNativeNeuralExportTest' --tests '*OnnxNativeSignalExportTest' \
             --tests '*OnnxMaskedScanExportTest.reverseScanPreservesTimeAndSkipsCheckedOperationsInInactiveRows' \
             --tests '*OnnxMaskedScanExportTest.exportsNativeBatchMajorReverseScanAndCombinedPullback' \
-            --tests '*OnnxGraphAnnotationsTest' \
+            --tests '*OnnxGraphAnnotationsTest' --tests '*OnnxAuthoredImportTest' \
+            --tests '*OnnxAffineParametersTest' --tests '*OnnxDropoutTest' --tests '*OnnxTrainingInfoTest' \
             --tests '*OnnxNativeImageExportTest' \
-            --tests '*OnnxRandomDrawTest.fixedZeroDropoutCannotLoseTheOffsetOfAFollowingDraw' \
+            --tests '*OnnxRandomDrawTest.fixedZeroDropoutPreservesTheOffsetOfAFollowingUniformDraw' \
             --tests '*OnnxStructuredTest.exportsADirectlyAuthoredMapAndOptionalLoopWithTheirTypedResults' \
             --tests '*OnnxStructuredTest.exportsNativePackedSequenceMapWithoutCustomOperators' \
             --tests '*OnnxNormalizationParityTest.nativeBatchTrainingRejectsInvalidRuntimeCountsEvenWhenOnlyMeanIsUsed' \
@@ -104,6 +107,14 @@ jobs:
           cp "$ONNX_BUILD"/test-results/test/TEST-*.xml "$ONNX_BUILD/reports/smoke/native-junit/"
           ./gradlew :extensions:onnx:onnxParityReport -PonnxReportDir="$ONNX_BUILD/reports/smoke" \
             -PonnxNativeEvidence="$ONNX_BUILD/reports/smoke/native-junit"
+      - name: Edit an import without ONNX and exchange a native document between applications
+        if: matrix.shard == 'authoring'
+        run: |
+          repo="$RUNNER_TEMP/editor-dependencies"
+          ./gradlew -PsdkRepository="$repo" stageSdkLibraries stageSdkBackends
+          ./gradlew -p tools/distribution/editor-sdk -PsdkRepository="$repo" check
+          ./gradlew -p extensions/model-catalog -PsdkRepository="$repo" check publish
+          python3 tools/distribution/test-editor.py -PsdkRepository="$repo"
       - name: Check external ONNX weights and publication
         if: &graphs matrix.shard == 'graphs'
         run: |

@@ -200,6 +200,7 @@ public final class ModelRevision {
     }
 
     /**
+     * Identifies buffers that can become parameters without changing how the model uses them.
      * @return canonical names of stored buffers verified as read-only affine weights or biases in every use
      */
     public Set<String> convertibleBuffers() {
@@ -611,6 +612,7 @@ public final class ModelRevision {
     }
 
     /**
+     * Checks whether a pass-through Dropout can be replaced by a training operation with its own stream.
      * @param useId stable UUID of a root layer
      * @return whether the layer is a disabled, one-input Dropout with no live controls or mask
      */

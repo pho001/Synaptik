@@ -96,6 +96,41 @@ public final class DataPersistenceExamples {
         // @end region="modelRevision"
     }
 
+    /** Edits a native definition without the optional importer on the classpath. */
+    public static void editActivation() throws IOException {
+        var data = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 2));
+        var relu = Model.builder().inputExact(data).relu().build();
+        var source = ModelRevision.createNative(List.of(data), PrecisionPolicy.FLOAT32)
+                .withBlockAtPublication(0, "activation", relu, 0, List.of()).build(true).artifact();
+        var input = Files.createTempFile("original", ".synmodel");
+        var output = Files.createTempFile("edited", ".synmodel");
+        try {
+            Artifacts.save(input, source);
+            // @start region="editActivation"
+            var original = Artifacts.load(input);
+            var revision = ModelRevision.open(original);
+            var activation = revision.definition().children().stream()
+                    .filter(use -> use.layer().name().equals("activation"))
+                    .findFirst().orElseThrow();
+            var id = activation.useId().orElseThrow();
+            var tanh = Model.builder().precision(revision.authoredSource().orElseThrow().precision())
+                    .inputExact(activation.layer().inputs().getFirst()).tanh().build();
+            var edited = revision.withUseName(id, "rectify")
+                    .withBlockBeforeUse(id, 0, "smooth", tanh, 0, List.of())
+                    .build(true).artifact();
+            Artifacts.save(output, edited);
+            // @end region="editActivation"
+            var blocks = ModelRevision.open(Artifacts.load(output)).definition().children();
+            var renamed = blocks.stream().filter(use -> use.useId().equals(activation.useId())).findFirst().orElseThrow();
+            if (!renamed.layer().name().equals("rectify") || blocks.stream().noneMatch(use ->
+                    use.layer().name().equals("smooth") && use.layer().kind().equals("Tanh")))
+                throw new AssertionError("expected Tanh and the renamed original activation");
+        } finally {
+            Files.deleteIfExists(input);
+            Files.deleteIfExists(output);
+        }
+    }
+
     /** Demonstrates stage-local selection coordinates and a repeatable augmentation stream. */
     public static void deterministicTransforms() throws IOException {
         // @start region="deterministicTransforms"
@@ -392,6 +427,7 @@ public final class DataPersistenceExamples {
     /** Exercises deterministic values, decoding and exact graph/state round trips without a backend. */
     public static void verify() throws IOException {
         modelRevision();
+        editActivation();
         resourcePolicies();
         shuffleAndMemory();
         deterministicTransforms();
@@ -608,8 +644,10 @@ public final class DataPersistenceExamples {
         var evaluation = new EvaluationProgram(evaluationGraph, List.of("squared_weight"));
         var training = new ModelProgram(inference, Optional.of(step), Map.of());
         var evaluated = new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(evaluation));
+        // @start region="modelProperties"
         var metadata = new ModelMetadata("weight", "", "", "", 0, "", Map.of("author", "Alice"), "", Map.of())
                 .withApplicationProperties(Map.of("view.zoom", "1.5"));
+        // @end region="modelProperties"
         var named = evaluated.withPortNames(List.of(), List.of("weight")).withMetadata(metadata);
         var modelValues = StateSnapshot.copyOf(schema, Map.of("weight", MemorySegment.ofArray(new double[] {2})));
         var admitted = new ModelArtifact(named, step.initialState(modelValues)); // cold graph and state admission

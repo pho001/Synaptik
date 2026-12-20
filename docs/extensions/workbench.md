@@ -23,7 +23,11 @@ When recording or exporting a workflow WAV under a new name, choose a volume tha
 
 ## Open and save a model
 
-Workbench imports an `.onnx` file into the same model editor that opens `.synmodel` files. Choose **Save** and select a `.synmodel` destination. You can reopen this copy without the ONNX file. To produce an ONNX file, use the workflow's **Save Model** block with **ONNX inference**.
+Open an `.onnx` or `.synmodel` file in **File → Open**. Check **Keep ONNX batch dynamic** only when a fixed intermediate dimension conflicts with a dynamic batch. Review the reported dimensions before editing. A workflow uses the batch option of its model block.
+
+Choose **Save** for a native `.synmodel`. After an import, choose a destination and confirm replacement if it already exists. The native document holds its own weights. It can reopen in either application after you remove the ONNX file and its external data.
+
+Use **File → Export ONNX…** for the current valid edit, even before saving it. Reconnect any unfinished wires first. Standard ONNX with portable phases is the default. Choose the Synaptik domain and inference-only projection independently. Check the list of omitted phases when projecting. You can replace the imported file without changing the open document, its undo history or its save location. The workflow's **Save Model → ONNX inference** always selects the inference projection.
 
 Models with an authored definition support layer editing. Captured programs open as read-only diagrams. For structured programs, the inspector lists named inputs and outputs in order, including sequence, optional, and map types. **Save As…** creates a runnable copy in either read-only view. For predictions with composite inputs or outputs, use [Java `runValues`](onnx.md#execute-in-java).
 

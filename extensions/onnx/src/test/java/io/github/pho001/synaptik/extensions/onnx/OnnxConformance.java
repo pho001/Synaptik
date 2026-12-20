@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.extensions.onnx;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
@@ -65,6 +66,8 @@ public final class OnnxConformance {
         String stage = "passed";
         String policy = TOLERANCE;
         String datasets = "";
+        String source = "not-run";
+        String limitation = "";
         Result() { Arrays.fill(states, "not-run"); }
         void fail(int index, Exception failure) {
             states[index] = failure instanceof UnsupportedFixture ? "unsupported" : "failed";
@@ -101,7 +104,10 @@ public final class OnnxConformance {
         RuntimeException runtimeFailure = null;
         try { opened = Runtimes.open(RuntimeConfiguration.cpu(args[1])); }
         catch (RuntimeException | LinkageError failure) { runtimeFailure = new IllegalStateException("Native runtime unavailable", failure); }
-        try (var runtime = opened; var rows = Files.newBufferedWriter(report)) {
+        var editorReport = report.resolveSibling("onnx-editor-" + args[1] + ".tsv");
+        try (var runtime = opened; var rows = Files.newBufferedWriter(report);
+             var edits = Files.newBufferedWriter(editorReport)) {
+            edits.write("fixture\timport\tsource\tlimitation\ttwo_opens_ports_state\tnative\texport\treimport\troundtrip\tcorpus_sha256\n");
             rows.write("fixture\tstage\tdetail\t" + String.join("\t", STAGES)
                     + "\tmodel_sha256\tcorpus_sha256\tdataset\toracle\tsynaptik_revision\texport_profile\n");
             var execution = runtime == null ? null : Execution.on(runtime);
@@ -115,12 +121,16 @@ public final class OnnxConformance {
                 String hash;
                 try { hash = sha256(source); }
                 catch (IOException failure) { hash = ""; }
-                rows.write(root.relativize(source.getParent()).toString().replaceAll("[\\r\\n\\t]+", " ")
-                        + "\t" + result.stage + "\t" + detail + "\t" + String.join("\t", result.states)
+                var fixtureId = root.relativize(source.getParent()).toString().replaceAll("[\\r\\n\\t]+", " ");
+                rows.write(fixtureId + "\t" + result.stage + "\t" + detail + "\t" + String.join("\t", result.states)
                         + "\t" + hash + "\t" + corpusHash + "\t" + result.datasets
                         + "\t" + ("passed".equals(result.states[5]) && "passed".equals(result.states[6]) ? oracleIdentity : "")
                         + "\t" + revision + "\t" + ("passed".equals(result.states[4]) ? "standard" : "") + "\n");
                 rows.flush();
+                edits.write(String.join("\t", fixtureId, result.states[1],
+                        result.source, result.limitation, result.states[2], result.states[3], result.states[4],
+                        result.states[7], result.states[8], corpusHash) + "\n");
+                edits.flush();
             }
         } finally {
             try (var files = Files.newDirectoryStream(scratch)) {
@@ -187,12 +197,38 @@ public final class OnnxConformance {
             var model = Onnx.read(source);
             checkPorts(model, fixture.model);
             result.states[stage++] = "passed";
-            Artifacts.save(nativeFile, model);
-            var restored = Artifacts.load(nativeFile);
-            if (!model.program().portNames().equals(restored.program().portNames()))
-                throw new IllegalStateException("Artifact public port names/order changed");
-            checkPorts(restored, fixture.model);
-            model = restored;
+            var original = model;
+            var program = model.program();
+            // Anonymous dimensions get fresh identities on decode. Compare their encoded relationships.
+            var fingerprint = Artifacts.programFingerprint(program);
+            if (program.source().isPresent()) result.source = "authored";
+            else {
+                result.source = program.structuredInference().isPresent() ? "structured" : "captured";
+                if (program.statefulTraining().isPresent()) result.limitation = "stateful training algorithms";
+                else if (program.structuredInference().isPresent()) result.limitation = "structured inference";
+                else if (program.inputNames().isEmpty()) result.limitation = "no public data input";
+                else if (fixture.model.getFunctionsCount() != 0) result.limitation = "local functions";
+                else if (!OnnxAuthoring.supports(fixture.model.getGraph())) result.limitation = "unsupported operator family";
+                else result.limitation = "unverified native block boundary";
+            }
+            for (int pass = 0; pass < 2; pass++) {
+                Artifacts.save(nativeFile, model);
+                var restored = Artifacts.load(nativeFile);
+                var loaded = restored.program();
+                if (!program.portNames().equals(loaded.portNames()) || !program.inputDefaults().equals(loaded.inputDefaults())
+                        || !program.schema().equals(loaded.schema()) || program.source().isPresent() != loaded.source().isPresent()
+                        || !fingerprint.equals(Artifacts.programFingerprint(loaded)))
+                    throw new IllegalStateException("Public ports, defaults, schema, source presence or computation changed on open " + (pass + 1));
+                checkPorts(restored, fixture.model);
+                if (!original.storedValues().equals(restored.storedValues()))
+                    throw new IllegalStateException("Text or sparse state changed on open " + (pass + 1));
+                for (var entry : program.schema().entries()) {
+                    if (original.state().data(entry.name()).mismatch(restored.state().data(entry.name())) != -1)
+                        throw new IllegalStateException("State bytes changed on open " + (pass + 1) + ": " + entry.name());
+                }
+                model = pass == 0 && loaded.source().isPresent()
+                        ? ModelRevision.open(restored).build(true).artifact() : restored;
+            }
             result.states[stage++] = "passed";
             if (runtimeFailure != null) throw runtimeFailure;
             compare(execution, model, fixture);
