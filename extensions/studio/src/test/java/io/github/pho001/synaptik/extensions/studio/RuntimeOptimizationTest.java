@@ -157,7 +157,7 @@ class RuntimeOptimizationTest {
         }
     }
 
-    @Test void studioDefaultsToAutoAndRestoresAnExplicitLegacySelection() throws Exception {
+    @Test void studioDefaultsToAutoAndResumesAnExplicitTargetWithoutMeasurements() throws Exception {
         var form = new TuiForm("train");
         assertEquals("auto", form.fieldValue("runtime")); assertEquals("auto", form.fieldValue("backend")); assertEquals("auto", form.fieldValue("autotune"));
         Path checkpoint = ExperimentFixture.checkpoint(directory);
@@ -165,7 +165,7 @@ class RuntimeOptimizationTest {
         try (var prepared = RunPreparation.open(CliOptions.parse("resume", "--run", checkpoint.toString()))) {
             var result = TuiOptimization.select(prepared.options(), prepared, () -> false,
                     message -> fail("Restore must not benchmark: " + message));
-            assertTrue(result.cached());
+            assertFalse(result.cached());
             assertEquals(RuntimeConfiguration.cpu("xla"), result.selected());
             assertTrue(result.profile().medianBatchNanos().isEmpty());
         }

@@ -272,11 +272,10 @@ public final class RuntimeOptimization {
         check(cancelled);
         var catalog = Runtimes.catalog();
         boolean metalParity = requiresMetalParity(requested, settings, catalog);
-        String identity = Artifacts.programFingerprint(workload.model().program());
-        String fingerprint = fingerprint(requested, settings, workload, catalog, metalParity, identity);
+        String fingerprint = fingerprint(requested, settings, workload, catalog, metalParity);
         Path cache = cacheDirectory == null ? null : cacheDirectory.resolve(fingerprint + ".properties");
         if (!settings.refresh()) {
-            var reused = compatible(reuseMigrated(saved, fingerprint, identity, requested, settings, workload, catalog, metalParity),
+            var reused = compatible(reuse(saved, fingerprint),
                     requested, settings, catalog, metalParity);
             if (reused == null && cache != null)
                 reused = compatible(reuse(read(cache), fingerprint), requested, settings, catalog, metalParity);
@@ -342,9 +341,12 @@ public final class RuntimeOptimization {
         return candidates;
     }
 
+    private static boolean concrete(RuntimeConfiguration request) {
+        return !request.provider().equals("auto") && !Set.of("auto", "gpu").contains(request.deviceType());
+    }
+
     private static boolean requiresMeasurement(RuntimeConfiguration requested, Settings settings) {
-        return requested.provider().equals("auto") || requested.deviceType().equals("auto") || requested.deviceType().equals("gpu")
-                || settings.autotuning() == Autotuning.ON || settings.refresh();
+        return !concrete(requested) || settings.autotuning() == Autotuning.ON || settings.refresh();
     }
 
     private static boolean selectsDevice(RuntimeConfiguration request, RuntimeDescriptor.Target target) {
@@ -735,33 +737,15 @@ public final class RuntimeOptimization {
         return new Result(profile, configuration, true);
     }
 
-    private static Result reuseMigrated(Map<String, String> saved, String fingerprint, String currentProgram,
-                                        RuntimeConfiguration requested, Settings settings, Workload workload,
-                                        List<RuntimeDescriptor> catalog, boolean metalParity) {
-        var current = reuse(saved, fingerprint);
-        if (current != null) return current;
-        if (!"2".equals(saved.get("optimization.version"))
-                || !currentProgram.equals(saved.get("optimization.migration.current-program"))) return null;
-        String oldProgram = saved.get("optimization.migration.legacy-program");
-        if (oldProgram == null) return null;
-        // The explicit importer validated the old program before re-encoding it. Check the
-        // complete old profile identity, including machine, signatures and selection settings.
-        var old = reuse(saved, fingerprint(requested, settings, workload, catalog, metalParity, oldProgram));
-        if (old == null) return null;
-        var updated = new TreeMap<>(old.configuration());
-        updated.remove("optimization.migration.current-program");
-        updated.remove("optimization.migration.legacy-program");
-        updated.put("optimization.fingerprint", fingerprint);
-        return new Result(old.profile(), updated, true);
-    }
-
     private static Result compatible(Result reused, RuntimeConfiguration requested, Settings settings,
                                      List<RuntimeDescriptor> catalog, boolean metalParity) {
         if (reused == null) return null;
         var selected = reused.selected();
-        // A persisted native binding must be a current candidate, not an arbitrary path from the cache.
-        if (!metalParity && !(selected.provider().equals("xla") && hasNativeBinding(selected.options()))) return reused;
-        for (var candidate : candidates(requested, settings, catalog)) {
+        var available = candidates(requested, settings, catalog);
+        // An unmeasured explicit request may omit the provider's default profile parameters.
+        if (!available.isEmpty() && !metalParity && concrete(requested) && selected.equals(requested)
+                && reused.profile().medianBatchNanos().isEmpty()) return reused;
+        for (var candidate : available) {
             if (!candidate.target().equals(selected)) continue;
             if (!metalParity || !isXlaMetal(selected)) return reused;
             if (!candidate.name().equals(reused.profile().name())) continue;
@@ -776,7 +760,8 @@ public final class RuntimeOptimization {
     }
 
     /**
-     * Restores a Resume target without searching for a replacement or rerunning autotuning.
+     * Restores a matching profile without searching for a replacement or rerunning autotuning.
+     * Without a profile, a concrete request selects an unmeasured target and reports a cache miss.
      *
      * <p>Consumer example (explicit initialization and ownership):</p>
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
@@ -790,19 +775,19 @@ public final class RuntimeOptimization {
                                  Map<String, String> saved) {
         var catalog = Runtimes.catalog();
         boolean metalParity = requiresMetalParity(requested, settings, catalog);
-        String identity = Artifacts.programFingerprint(workload.model().program());
-        String fingerprint = fingerprint(requested, settings, workload, catalog, metalParity, identity);
-        var restored = compatible(reuseMigrated(saved, fingerprint, identity, requested, settings, workload, catalog, metalParity),
+        String fingerprint = fingerprint(requested, settings, workload, catalog, metalParity);
+        var restored = compatible(reuse(saved, fingerprint),
                 requested, settings, catalog, metalParity);
         if (restored != null) return restored;
-        if (saved.containsKey("optimization.selected.provider") || requested.provider().equals("auto")
-                || Set.of("auto", "gpu").contains(requested.deviceType()) || metalParity)
+        boolean hasProfile = saved.keySet().stream().anyMatch(key -> key.startsWith("optimization.")
+                && !key.equals("optimization.autotuning") && !key.equals("optimization.budget-seconds"));
+        if (hasProfile || !concrete(requested) || metalParity)
             throw new IllegalArgumentException("Saved profile unavailable for this configuration or machine. "
                     + "Use Change execution settings or Rebenchmark / retune before resuming.");
-        // Checkpoints predating measured selection recorded a concrete execution target.
-        var legacy = candidates(requested, new Settings(Autotuning.OFF, settings.budgetSeconds(), false), catalog);
-        if (legacy.isEmpty()) throw new IllegalArgumentException("Saved compiler/device is not installed; use Change execution settings before resuming");
-        return result(requested, settings, fingerprint, unmeasured(new Candidate(requested, "Saved target", false)), List.of(), true);
+        // A concrete target can be requested without a measured profile.
+        var explicit = candidates(requested, new Settings(Autotuning.OFF, settings.budgetSeconds(), false), catalog);
+        if (explicit.isEmpty()) throw new IllegalArgumentException("Saved compiler/device is not installed; use Change execution settings before resuming");
+        return result(requested, settings, fingerprint, unmeasured(new Candidate(requested, "Explicit target", false)), List.of(), false);
     }
 
     /**
@@ -821,7 +806,8 @@ public final class RuntimeOptimization {
                 values.get("optimization.selected.device"), Integer.parseInt(values.get("optimization.selected.ordinal")), options));
     }
     private static String fingerprint(RuntimeConfiguration request, Settings settings, Workload workload,
-                                      List<RuntimeDescriptor> catalog, boolean metalParity, String identity) {
+                                      List<RuntimeDescriptor> catalog, boolean metalParity) {
+        String identity = Artifacts.programFingerprint(workload.model().program());
         String text = "synaptik-profile-v2\n" + identity + "\n" + request.provider() + "/" + request.deviceType() + "/" + request.deviceOrdinal()
                 + new TreeMap<>(request.options()) + "\n" + settings.autotuning() + "/" + settings.budgetSeconds() + "\n" + workload.training() + "/" + workload.accumulationSteps() + "\n"
                 + workload.sourceIdentity() + "\n" + workload.batches().stream().map(b -> b.inputs().stream().map(HostValue::descriptor).toList()).toList()

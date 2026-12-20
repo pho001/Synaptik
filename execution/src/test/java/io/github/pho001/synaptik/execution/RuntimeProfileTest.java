@@ -15,18 +15,20 @@ import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-class RuntimeProfileMigrationTest {
-    @Test void restoresV2BeforeElapsedTimingsButRejectsCorruptCandidates() {
+class RuntimeProfileTest {
+    @Test void restoresOptionalElapsedTimingsButRejectsCorruptCandidates() {
         var model = Model.builder().input(DataType.FLOAT32, 1, 1).relu().build();
         var workload = new RuntimeOptimization.Workload(ModelPreparation.inference(model, model.initialState()),
                 List.of(new TrainingBatch(List.of(HostValue.floats(Shape.of(1, 1), -1)), 1)), false, 1, "rows");
         var target = RuntimeConfiguration.cpu("xla");
         var settings = RuntimeOptimization.Settings.defaults();
-        var saved = new TreeMap<>(RuntimeOptimization.restore(target, settings, workload, Map.of()).configuration());
+        var explicit = RuntimeOptimization.restore(target, settings, workload, settings.configuration());
+        assertFalse(explicit.cached());
+        assertTrue(explicit.profile().attempts().isEmpty());
+        var saved = new TreeMap<>(explicit.configuration());
         saved.putAll(Map.of("optimization.candidate.count", "2",
                 "optimization.candidate.0.target", "XLA / CPU / LLVM O3",
                 "optimization.candidate.0.status", "Measured",
@@ -48,6 +50,9 @@ class RuntimeProfileMigrationTest {
         missingOrdinal.put("optimization.candidate.9.target", missingOrdinal.remove("optimization.candidate.0.target"));
         var invalidTiming = new TreeMap<>(saved);
         invalidTiming.put("optimization.candidate.0.elapsed-ns", "unknown");
+        var missingTarget = new TreeMap<>(saved);
+        missingTarget.remove("optimization.selected.provider");
+        assertThrows(IllegalArgumentException.class, () -> RuntimeOptimization.restore(target, settings, workload, missingTarget));
         for (var bad : List.of(missingOrdinal, invalidTiming)) {
             assertTrue(RuntimeOptimization.savedProfile(bad).isEmpty());
             assertEquals(target, RuntimeOptimization.savedSelection(bad).orElseThrow());
@@ -55,11 +60,23 @@ class RuntimeProfileMigrationTest {
         }
     }
 
-    @Test void upgradesImportedV2IdentityOnlyIfTheProgramAndTheWholeOldWorkloadMatch() throws Exception {
+    @Test void automaticRequestCannotBeRestoredAsItsOwnDevice() throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 1).relu().build();
+        var workload = new RuntimeOptimization.Workload(ModelPreparation.inference(model, model.initialState()),
+                List.of(new TrainingBatch(List.of(HostValue.floats(Shape.of(1, 1), -1)), 1)), false, 1, "rows");
+        var automatic = RuntimeConfiguration.cpu("auto");
+        var settings = RuntimeOptimization.Settings.defaults();
+        var result = RuntimeOptimization.select(automatic, settings, workload, Map.of(), null, () -> false, message -> {});
+        var damaged = new TreeMap<>(result.configuration());
+        damaged.keySet().removeIf(key -> key.startsWith("optimization.selected.option."));
+        damaged.put("optimization.selected.provider", "auto");
+        damaged.put("optimization.selected.median-ns", "0");
+        assertThrows(IllegalArgumentException.class, () -> RuntimeOptimization.restore(automatic, settings, workload, damaged));
+    }
+
+    @Test void onlyReusesTheCurrentProgramAndWorkload() throws Exception {
         var old = Model.builder().input(DataType.FLOAT32, 1, 1).relu().build();
         var current = Model.builder().input(DataType.FLOAT32, 1, 1).tanh().build();
-        // Two distinct computation identities stand in for the two encodings of one imported
-        // program. The exact old V21 encoding has its own genuine-file regression.
         var batches = List.of(new TrainingBatch(List.of(HostValue.floats(Shape.of(1, 1), -1)), 1));
         var requested = RuntimeConfiguration.cpu("xla").option("optimization-level", "2");
         var settings = RuntimeOptimization.Settings.defaults();
@@ -71,20 +88,27 @@ class RuntimeProfileMigrationTest {
         assertEquals(requested, saved.selected());
         assertThrows(IllegalArgumentException.class, () -> RuntimeOptimization.restore(requested, settings, workload, saved.configuration()));
 
+        var wrongDevice = new TreeMap<>(saved.configuration());
+        wrongDevice.put("optimization.selected.ordinal", "1");
+        assertThrows(IllegalArgumentException.class, () -> RuntimeOptimization.restore(requested, settings, oldWorkload, wrongDevice));
+        var fresh = RuntimeOptimization.select(requested, settings, oldWorkload, wrongDevice, null, () -> false,
+                message -> { throw new AssertionError(message); });
+        assertFalse(fresh.cached());
+        assertEquals(requested, fresh.selected());
+
         var imported = new TreeMap<>(saved.configuration());
         imported.put("optimization.migration.legacy-program", Artifacts.programFingerprint(oldWorkload.model().program()));
         imported.put("optimization.migration.current-program", Artifacts.programFingerprint(target.program()));
-        var restored = RuntimeOptimization.restore(requested, settings, workload, imported);
-        assertEquals(requested, restored.selected());
-        assertEquals(saved.profile(), restored.profile());
-        assertNotEquals(saved.configuration().get("optimization.fingerprint"), restored.configuration().get("optimization.fingerprint"));
-        assertEquals(restored, RuntimeOptimization.restore(requested, settings, workload, restored.configuration()));
-        assertFalse(restored.configuration().containsKey("optimization.migration.legacy-program"));
-        assertFalse(restored.configuration().containsKey("optimization.migration.current-program"));
-
-        var otherData = new RuntimeOptimization.Workload(target, batches, false, 1, "different rows");
-        assertThrows(IllegalArgumentException.class, () -> RuntimeOptimization.restore(requested, settings, otherData, imported));
-        imported.put("optimization.migration.current-program", imported.get("optimization.migration.legacy-program"));
         assertThrows(IllegalArgumentException.class, () -> RuntimeOptimization.restore(requested, settings, workload, imported));
+        var selected = RuntimeOptimization.select(requested, settings, workload, imported, null, () -> false,
+                message -> { throw new AssertionError(message); });
+        assertFalse(selected.cached());
+        var restored = RuntimeOptimization.restore(requested, settings, oldWorkload, saved.configuration());
+        assertTrue(restored.cached());
+        assertEquals(saved.profile(), restored.profile());
+        var otherData = new RuntimeOptimization.Workload(oldWorkload.model(), batches, false, 1, "different rows");
+        assertThrows(IllegalArgumentException.class, () -> RuntimeOptimization.restore(requested, settings, otherData, saved.configuration()));
+        assertThrows(IllegalArgumentException.class, () -> RuntimeOptimization.restore(
+                requested.option("optimization-level", "3"), settings, oldWorkload, saved.configuration()));
     }
 }
