@@ -4,6 +4,7 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.UnknownFieldSet;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
@@ -39,6 +40,42 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class OnnxExternalImportTest {
     @TempDir Path directory;
+
+    @Test void externalAffineWeightsRetainNamesRolesAndValuesAfterOriginalFilesAreGone() throws Exception {
+        assumeSecureStreams();
+        var data = directory.resolve("weights.bin");
+        Files.write(data, words(0x40000000, 0x40400000));
+        var graph = GraphProto.newBuilder().setName("external")
+                .addInput(port("x", OnnxTensor.FLOAT32, 1, 1))
+                .addInitializer(external("/weights/W", OnnxTensor.FLOAT32, "weights.bin", 1, 1)
+                        .addExternalData(entry("length", "4")))
+                .addInitializer(external("offset", OnnxTensor.FLOAT32, "weights.bin")
+                        .addExternalData(entry("offset", "4")).addExternalData(entry("length", "4")))
+                .addNode(node("Gemm", "y", "x", "/weights/W", "offset").setName("affine"))
+                .addOutput(port("y", OnnxTensor.FLOAT32, 1, 1));
+        var file = write(directory.resolve("model.onnx"), graph);
+        var path = directory.resolve("b.synmodel");
+        Artifacts.save(path, Onnx.read(file));
+        Files.delete(data);
+        Files.delete(file);
+        var saved = Artifacts.load(path);
+        var revision = ModelRevision.open(saved);
+        var root = revision.definition();
+        var affine = root.children().getFirst();
+        var weight = affine.stateUses().getFirst();
+        var bias = affine.stateUses().getLast();
+        assertEquals("weight", weight.role());
+        assertEquals("/weights/W", affine.attributes().get("stateName/weight"));
+        assertEquals("bias", bias.role());
+        assertEquals("offset", affine.attributes().get("stateName/bias"));
+        var edited = revision.withUseName(affine.useId().orElseThrow(), "rescaled").build(true).artifact();
+        assertStateBits(edited, 0, 0x40000000);
+        assertStateBits(edited, 1, 0x40400000);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(edited).compileInference()) {
+            assertEquals(11, session.run(List.of(HostValue.floats(Shape.of(1, 1), 4))).getFirst().toFloatArray()[0]);
+        }
+    }
 
     @Test void readsOverlappingSlicesAndOnnxDefaultsAndDetachesTheState() throws Exception {
         assumeSecureStreams();

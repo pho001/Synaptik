@@ -447,9 +447,11 @@ final class OnnxExport {
         int publicIndex = 0;
         int opset = Math.max(targetOpset, minimumOpset(graph));
         var forward = captured.forwardOutputs().subList(0, outputNames.size());
+        var labels = OnnxAuthoring.stateLabels(program);
+        var published = new HashMap<String, ValueId>();
+        for (int i = 0; i < forward.size(); i++) published.put(outputNames.get(i), forward.get(i));
         var dimensionNames = dimensionNames(graph);
         var annotations = exportAnnotations(graph, stateInputs, shapeAnnotations, forward, dimensionNames);
-        taken.addAll(dimensionNames);
         var initializers = new ArrayList<Initializer>();
         long totalBytes = 0;
         long hostBytes = 0;
@@ -479,7 +481,9 @@ final class OnnxExport {
                 require(hostBytes <= Onnx.MAX_TOTAL_WEIGHT_BYTES,
                         "Initializers exceed the " + Onnx.MAX_TOTAL_WEIGHT_BYTES + "-byte aggregate limit");
                 var overridden = defaultsByState.get(state.name());
-                String name = overridden == null ? unique(taken, "state_" + i) : overridden.name();
+                var label = labels.get(state.name());
+                String name = overridden != null ? overridden.name()
+                        : id.equals(published.get(label)) ? label : unique(taken, label == null ? "state_" + i : label);
                 if (stateNames != null) stateNames.put(state.name(), name);
                 if (overridden != null) inputOrder[overridden.position()] = annotations.valueInfo(name, descriptor).build();
                 names[id.value()] = name;
@@ -489,6 +493,7 @@ final class OnnxExport {
                 output.addInitializer(initializer);
             }
         }
+        taken.addAll(dimensionNames);
         if (inputOrder != null) {
             int requiredIndex = 0;
             for (int slot = 0; slot < inputOrder.length; slot++)

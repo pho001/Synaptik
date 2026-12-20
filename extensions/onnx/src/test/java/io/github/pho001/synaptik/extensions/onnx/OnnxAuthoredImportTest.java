@@ -24,6 +24,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -218,6 +219,105 @@ class OnnxAuthoredImportTest {
         var changed = reopen(revision.withOperand(plus, 0, input(revision, 0)).withActivationAxis(axis, -2)
                 .build(true).artifact(), "activations");
         assertEquals("-2", use(ModelRevision.open(changed), "Softmax").attributes().get("axis"));
+    }
+
+    private static GraphProto.Builder pair(String first, String second) {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(1, 1));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("x", type));
+        for (var name : List.of(first, second).stream().distinct().toList())
+            graph.addInitializer(OnnxQuantizedTest.tensor(name, OnnxTensor.FLOAT32, type.shape()).addFloatData(3));
+        return graph.addNode(node("Gemm", "a", "x", first).setName("left"))
+                .addNode(node("Gemm", "b", "x", second).setName("right"))
+                .addOutput(valueInfo("a", type)).addOutput(valueInfo("b", type));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void retainsInitializerNamesAndSharesOnlyTheSameDeclaration(boolean shared) throws IOException {
+        var name = shared ? "original" : "renamed";
+        var original = read(pair("original", name));
+        var revision = ModelRevision.open(original);
+        var left = use(revision, "left");
+        var right = use(revision, "right");
+        var first = left.stateUses().getFirst().slot();
+        var second = right.stateUses().getFirst().slot();
+        assertEquals(shared, first.equals(second));
+        assertEquals("weight", right.stateUses().getFirst().role());
+        assertEquals(name, right.attributes().get("stateName/weight"));
+        assertEquals(-1L, original.state().data(first).mismatch(original.state().data(second)));
+        var owner = revision.authoredSource().orElseThrow().stateSlots().get(second);
+        var reduced = reopen(revision.withoutUse(left.useId().orElseThrow()).build(true).artifact(), "reduced");
+        assertEquals(1, reduced.state().schema().entries().size());
+        assertEquals(owner, reduced.program().source().orElseThrow().stateSlots().get(second));
+        assertEquals(-1L, original.state().data(second).mismatch(reduced.state().data(second)));
+        var file = directory.resolve("export.onnx");
+        Onnx.write(file, reduced);
+        assertEquals(name, ModelProto.parseFrom(Files.readAllBytes(file)).getGraph().getInitializer(0).getName());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(reduced).compileInference()) {
+            var results = session.run(List.of(HostValue.floats(Shape.of(1, 1), 2)));
+            assertEquals(2, results.getFirst().toFloatArray()[0]);
+            assertEquals(6, results.getLast().toFloatArray()[0]);
+        }
+    }
+
+    @Test void replacingAnImportedBlockDoesNotReuseTheOldInitializerLabel() throws IOException {
+        var before = read(pair("old", "old").removeNode(1).removeOutput(1));
+        var after = read(pair("new", "new").removeNode(1).removeOutput(1));
+        var original = ModelRevision.open(before);
+        var empty = reopen(original.withoutUse(use(original, "left").useId().orElseThrow())
+                .build(true).artifact(), "empty");
+        assertTrue(empty.state().schema().entries().isEmpty());
+        var block = Model.fromSource(after.program().source().orElseThrow(), after.state());
+        var changed = ModelRevision.open(empty).withBlockAtPublication(0, "fresh", block, 0, List.of());
+        var file = directory.resolve("replaced.onnx");
+        Onnx.write(file, reopen(changed.build(true).artifact(), "fresh"));
+        assertEquals("new", ModelProto.parseFrom(Files.readAllBytes(file)).getGraph().getInitializer(0).getName());
+    }
+
+    @Test void dimensionSymbolsDoNotRenameInitializers() throws IOException {
+        var graph = pair("N", "N");
+        graph.getInputBuilder(0).getTypeBuilder().getTensorTypeBuilder().getShapeBuilder().getDimBuilder(0).setDimParam("N");
+        for (var output : graph.getOutputBuilderList())
+            output.getTypeBuilder().getTensorTypeBuilder().getShapeBuilder().getDimBuilder(0).setDimParam("N");
+        var file = directory.resolve("symbol.onnx");
+        Onnx.write(file, read(graph));
+        assertEquals("N", ModelProto.parseFrom(Files.readAllBytes(file)).getGraph().getInitializer(0).getName());
+    }
+
+    @Test void aPublishedInitializerReusesItsOwnOutputName() throws IOException {
+        var graph = pair("W", "W").addOutput(valueInfo("W", OnnxTensor.FLOAT32.descriptor(Shape.of(1, 1))));
+        var file = directory.resolve("published.onnx");
+        Onnx.write(file, read(graph));
+        var exported = ModelProto.parseFrom(Files.readAllBytes(file)).getGraph();
+        assertEquals("W", exported.getInitializer(0).getName());
+        assertTrue(exported.getNodeList().stream().noneMatch(node -> node.getOutputList().contains("W")));
+    }
+
+    @Test void publicDefaultsRetainTheirPositionsAndWeightsOverrideOneCallOnly() throws IOException {
+        var type = OnnxTensor.FLOAT32.descriptor(Shape.of(1, 1));
+        var scalar = OnnxTensor.FLOAT32.descriptor(Shape.scalar());
+        var graph = pair("matrix", "matrix").clearInput()
+                .addInput(valueInfo("unused", scalar)).addInput(valueInfo("x", type)).addInput(valueInfo("matrix", type))
+                .addInitializer(OnnxQuantizedTest.tensor("unused", OnnxTensor.FLOAT32, Shape.scalar()).addFloatData(7))
+                .addOutput(valueInfo("x", type));
+        var original = read(graph);
+        assertEquals(List.of(0, 2), original.program().inputDefaults().stream().map(ModelProgram.InputDefault::position).toList());
+        var revision = ModelRevision.open(original);
+        var reduced = reopen(revision.withoutUse(use(revision, "left").useId().orElseThrow()).build(true).artifact(), "b");
+        assertEquals(original.program().inputDefaults(), reduced.program().inputDefaults());
+        var last = ModelRevision.open(reduced);
+        var detached = reopen(last.withoutUse(use(last, "right").useId().orElseThrow()).build(true).artifact(), "c");
+        assertEquals(original.program().inputDefaults(), detached.program().inputDefaults());
+        var x = List.of(HostValue.floats(type.shape(), 2));
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(reduced).compileInference()) {
+            assertEquals(6, session.run(x).get(1).toFloatArray()[0]);
+            var overridden = session.run(x, Map.of("matrix", HostValue.floats(type.shape(), 5)));
+            assertEquals(10, overridden.get(1).toFloatArray()[0]);
+            assertEquals(2, overridden.getLast().toFloatArray()[0]);
+            assertEquals(6, session.run(x).get(1).toFloatArray()[0]);
+        }
     }
 
     private ModelArtifact gemm() throws IOException {

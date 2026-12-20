@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.extensions.onnx;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.NodeProto;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
@@ -90,18 +91,41 @@ final class OnnxAuthoring {
             if (node.getOpType().equals("Gemm")) {
                 if (author.descriptor(output).dataType() != DataType.FLOAT32) return imported;
                 if (!inputs.subList(1, inputs.size()).stream().allMatch(author.state::containsKey)) return imported;
-                author.gemm(name, inputs, output, (OnnxImport.GemmPlan) plan.operation());
+                author.gemm(name, node, inputs, output, (OnnxImport.GemmPlan) plan.operation());
             } else if (!author.unary(name, node, inputs.getFirst(), output, plan)) return imported;
         }
+        var defaults = new ArrayList<ModelStructure.StateUse>();
+        for (var input : program.inputDefaults()) {
+            String role = "default/" + input.position();
+            author.slots.putIfAbsent(input.stateName(), new Model.StateSlot(UUID.randomUUID(), role, false, Optional.empty()));
+            defaults.add(new ModelStructure.StateUse(role, input.stateName()));
+        }
         if (author.slots.size() != author.state.size()) return imported;
-        var source = author.source(program.inference(), program.inputNames(), program.outputNames());
+        var source = author.source(program, defaults);
         var authored = Model.fromSource(source, imported.state());
         var prepared = ModelPreparation.inference(authored, imported.state()).program().withDimensions(program.dimensions());
         if (!prepared.inference().equals(program.inference()))
             throw new IllegalStateException("Block declarations changed the imported inference graph");
+        prepared = prepared.withInputDefaults(program.inputDefaults());
         if (program.metadata().isPresent()) prepared = prepared.withMetadata(program.metadata().orElseThrow());
         if (program.annotations().isPresent()) prepared = prepared.withAnnotations(program.annotations().orElseThrow());
         return new ModelArtifact(prepared, imported.state());
+    }
+
+    static Map<String, String> stateLabels(ModelProgram program) {
+        if (program.source().isEmpty()) return Map.of();
+        var labels = new HashMap<String, String>();
+        var pending = new ArrayDeque<ModelStructure>();
+        pending.push(program.source().orElseThrow().structure());
+        while (!pending.isEmpty()) {
+            var use = pending.pop();
+            for (var role : use.stateUses()) {
+                var label = use.attributes().get("stateName/" + role.role());
+                if (label != null && !label.isEmpty()) labels.putIfAbsent(role.slot(), label);
+            }
+            pending.addAll(use.children());
+        }
+        return labels;
     }
 
     private boolean unary(String name, NodeProto node, ValueId input, ValueId output, OnnxImport.NativeInvocation plan) {
@@ -169,7 +193,7 @@ final class OnnxAuthoring {
         };
     }
 
-    private void gemm(String name, List<ValueId> inputs, ValueId output, OnnxImport.GemmPlan plan) {
+    private void gemm(String name, NodeProto node, List<ValueId> inputs, ValueId output, OnnxImport.GemmPlan plan) {
         var owner = UUID.randomUUID();
         var roles = new ArrayList<ModelStructure.StateUse>();
         for (int i = 1; i < inputs.size(); i++) {
@@ -183,9 +207,10 @@ final class OnnxAuthoring {
         copy(output, Map.of(data, inlet.anchor().orElseThrow().result()));
         var layer = new LayerInfo(name, "Gemm", List.of(descriptor(data)), List.of(descriptor(output)),
                 roles.stream().map(ModelStructure.StateUse::slot).toList());
-        var attributes = Map.of("blockBoundary", "true", "alpha", Float.toString(plan.alpha()),
+        var attributes = new LinkedHashMap<>(Map.of("blockBoundary", "true", "alpha", Float.toString(plan.alpha()),
                 "beta", Float.toString(plan.beta()), "transA", Boolean.toString(plan.transA()),
-                "transB", Boolean.toString(plan.transB()), "exactBias", Boolean.toString(plan.exactBias()));
+                "transB", Boolean.toString(plan.transB()), "exactBias", Boolean.toString(plan.exactBias())));
+        for (int i = 0; i < roles.size(); i++) attributes.put("stateName/" + roles.get(i).role(), node.getInput(i + 1));
         uses.add(use(layer, List.of(inlet), attributes, owner, roles, output));
     }
 
@@ -227,7 +252,9 @@ final class OnnxAuthoring {
                 Optional.of(new ModelStructure.Anchor(List.of(), output)));
     }
 
-    private Model.Source source(StatefulGraph inference, List<String> inputNames, List<String> outputNames) {
+    private Model.Source source(ModelProgram program, List<ModelStructure.StateUse> defaults) {
+        var inference = program.inference();
+        var inputNames = program.inputNames();
         var data = new ArrayList<Model.DataInput>();
         var inputs = new ArrayList<TensorDescriptor>();
         for (int i = 0; i < inputNames.size(); i++) {
@@ -247,7 +274,7 @@ final class OnnxAuthoring {
                 inference.schema().entries().stream().map(StateEntry::name).toList());
         var precision = precision(inputs.getFirst());
         var root = new ModelStructure(layer, uses, Map.of("precision", precision.name()),
-                Optional.of(UUID.randomUUID()), List.of(), Optional.empty());
-        return new Model.Source(computation, root, precision, data, outputNames, OptionalInt.empty(), slots);
+                Optional.of(UUID.randomUUID()), defaults, Optional.empty());
+        return new Model.Source(computation, root, precision, data, program.outputNames(), OptionalInt.empty(), slots);
     }
 }

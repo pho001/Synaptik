@@ -644,7 +644,7 @@ final class OnnxImport {
                 }
             }
             var artifact = new ModelArtifact(program, snapshot);
-            if (!author || !defaultStates.isEmpty() || outputs.size() != publicOutputCount) return artifact;
+            if (!author || outputs.size() != publicOutputCount) return artifact;
             return OnnxAuthoring.finish(artifact, schedule.nodes(), values, captured, constants.retainedInvocations);
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
