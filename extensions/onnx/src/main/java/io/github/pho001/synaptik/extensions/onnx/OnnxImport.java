@@ -22,6 +22,7 @@ import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.capture.StatefulGraph;
 import io.github.pho001.synaptik.graph.ir.Graph;
+import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.graph.specialization.ExtentEquivalence;
 import io.github.pho001.synaptik.graph.specialization.GraphSpecializer;
 import io.github.pho001.synaptik.graph.specialization.ShapeValues;
@@ -112,11 +113,7 @@ final class OnnxImport {
 
     record BatchRepair(boolean enabled, Set<Onnx.BatchShapeConflict> conflicts) {}
 
-    static ModelArtifact convert(ModelProto model, OnnxExternalData external) {
-        return convert(model, external, null);
-    }
-
-    static ModelArtifact convert(ModelProto model, OnnxExternalData external, BatchRepair batchRepair) {
+    static ModelArtifact convert(ModelProto model, OnnxExternalData external, BatchRepair batchRepair, boolean author) {
         long ir = model.getIrVersion();
         require(ir >= MIN_IR && ir <= MAX_IR, "Supported IR versions are " + MIN_IR + "–" + MAX_IR + ", got " + ir);
         require(model.hasGraph() && model.getUnknownFields().asMap().isEmpty(), "Expected an ONNX model graph");
@@ -133,8 +130,9 @@ final class OnnxImport {
             return OnnxStructuredImport.convert(expanded, ir, metadata, configurations, external);
         }
         var constraints = new ShapeConstraints();
+        boolean editable = author && model.getFunctionsCount() == 0 && OnnxAuthoring.supports(graph);
         for (;;) {
-            try { return convert(expanded, ir, metadata, configurations, constraints, external, batchRepair); }
+            try { return convert(expanded, ir, metadata, configurations, constraints, external, batchRepair, editable); }
             catch (RebindShapes rebind) { /* Capture again with the newly proven equal extents. */ }
         }
     }
@@ -402,27 +400,27 @@ final class OnnxImport {
                                       Consumer<RetainedKernel> retain) {
         var constraints = new ShapeConstraints();
         for (;;) {
-            try { return convert(source, nodes, ir, null, configurations, constraints, external, true, retain, null); }
+            try { return convert(source, nodes, ir, null, configurations, constraints, external, true, retain, null, false); }
             catch (RebindShapes rebind) { /* Capture again with the newly proven equal extents. */ }
         }
     }
 
     private static ModelArtifact convert(OnnxLocalFunctions.Expanded expanded, long ir, ModelMetadata metadata,
                                          List<GraphAnnotations.DeviceConfiguration> configurations,
-                                         ShapeConstraints constraints, OnnxExternalData external, BatchRepair batchRepair) {
+                                         ShapeConstraints constraints, OnnxExternalData external, BatchRepair batchRepair, boolean author) {
         var graph = expanded.graph();
         require(graph.getQuantizationAnnotationCount() == 0 && graph.getUnknownFields().asMap().isEmpty(),
                 "Quantization annotations are unsupported");
         return convert(new TensorSource(graph.getName(), new TensorSchedule(graph.getNodeList()), graph.getInputList(), graph.getOutputList(),
                         graph.getValueInfoList(), graph.getInitializerList(), graph.getSparseInitializerList(),
                         Map.of(), null, Map.of(), null, false),
-                expanded.nodes(), ir, metadata, configurations, constraints, external, false, null, batchRepair);
+                expanded.nodes(), ir, metadata, configurations, constraints, external, false, null, batchRepair, author);
     }
 
     private static ModelArtifact convert(TensorSource graph, Map<NodeProto, OnnxLocalFunctions.Node> contexts, long ir,
                                          ModelMetadata metadata, List<GraphAnnotations.DeviceConfiguration> configurations,
                                          ShapeConstraints constraints, OnnxExternalData external, boolean kernel,
-                                         Consumer<RetainedKernel> retain, BatchRepair batchRepair) {
+                                         Consumer<RetainedKernel> retain, BatchRepair batchRepair, boolean author) {
         require(!graph.name().isEmpty() && !graph.outputs().isEmpty(), "Graph needs a name and at least one output");
         var schedule = graph.schedule();
         require(schedule.size() <= Onnx.MAX_NODES && graph.inputs().size() <= Onnx.MAX_NODES
@@ -440,10 +438,8 @@ final class OnnxImport {
         var bindings = graph.bindings();
         var liveOutputs = graph.outputs();
         var constants = new Constants(graph.name(), schedule, liveOutputs, contexts, constraints, external, ir);
-        if (retain != null) {
-            constants.retainedInvocations = new IdentityHashMap<>();
-            constants.retainedRandom = new IdentityHashMap<>();
-        }
+        if (retain != null || author) constants.retainedInvocations = new IdentityHashMap<>();
+        if (retain != null) constants.retainedRandom = new IdentityHashMap<>();
         constants.randomTapes = graph.randomTapes();
         constants.controlCapture = graph.controlCapture();
         var dimensions = constants.symbols;
@@ -552,19 +548,22 @@ final class OnnxImport {
         var request = effectOnly ? null : CaptureRequest.forward(outputs).withInputs(orderedInputs);
         StatefulGraph inference;
         GraphAnnotations graphAnnotations = null;
-        if (projection.selected().isEmpty()) {
+        Map<Tensor, ValueId> captured = Map.of();
+        if (projection.selected().isEmpty() && !author) {
             inference = effectOnly ? StateCapture.captureUpdates(orderedInputs, schema, constants.weights, updates)
                     : StateCapture.capture(request, schema, constants.weights, updates);
             if (!configurations.isEmpty()) graphAnnotations = new GraphAnnotations(Map.of(), configurations);
         } else {
             var selected = Collections.newSetFromMap(new IdentityHashMap<Tensor, Boolean>());
             selected.addAll(projection.selected());
+            if (author) selected.addAll(values.values());
             var mapped = effectOnly
                     ? StateCapture.captureUpdatesWithValues(orderedInputs, schema, constants.weights, updates, selected)
                     : StateCapture.captureForwardWithValues(request, schema, constants.weights, updates, selected);
+            captured = mapped.values();
             inference = mapped.graph();
             var executable = inference.graph().graph();
-            if (mapped.values().size() == selected.size()) {
+            if (mapped.values().keySet().containsAll(projection.selected())) {
                 graphAnnotations = projection.resolve(executable, mapped.values(), configurations, Optional.empty());
             } else {
                 // Visit the same publications (including private state updates) first, so
@@ -644,7 +643,9 @@ final class OnnxImport {
                                 Map.of(), literals, false, true));
                 }
             }
-            return new ModelArtifact(program, snapshot);
+            var artifact = new ModelArtifact(program, snapshot);
+            if (!author || !defaultStates.isEmpty() || outputs.size() != publicOutputCount) return artifact;
+            return OnnxAuthoring.finish(artifact, schedule.nodes(), values, captured, constants.retainedInvocations);
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }

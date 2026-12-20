@@ -216,7 +216,7 @@ final class OnnxTrainingImport {
     }
 
     private static ModelArtifact capture(ModelProto model, GraphProto graph, String where, OnnxExternalData external) {
-        var artifact = OnnxImport.convert(model.toBuilder().setGraph(graph).build(), external);
+        var artifact = OnnxImport.convert(model.toBuilder().setGraph(graph).build(), external, null, false);
         require(artifact.program().tensorInference().isPresent(), "Structured values in ONNX TrainingInfo are unsupported: " + where);
         return artifact;
     }
