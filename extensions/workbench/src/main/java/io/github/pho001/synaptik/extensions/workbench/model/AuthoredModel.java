@@ -1090,6 +1090,8 @@ final class AuthoredModel implements ModelEditor.GraphContent {
         uuid.setToolTipText(id.toString());
         var name = field("Use name", use.layer().name(), 16);
         button("Rename use", () -> edit(() -> draft.revision().withUseName(id, name.getText().strip()), use, null, false));
+        for (var role : use.stateUses())
+            field("State " + role.role(), role.slot(), 20).setEditable(false);
         var kind = use.layer().kind();
         var axis = kind.equalsIgnoreCase("gather") || kind.equalsIgnoreCase("gatherElements") ? use.attributes().get("axis") : null;
         if (axis != null) {

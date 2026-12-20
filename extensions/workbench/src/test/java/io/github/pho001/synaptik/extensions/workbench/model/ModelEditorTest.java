@@ -138,6 +138,87 @@ class ModelEditorTest {
         });
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"onnx", "synmodel", "java"})
+    void editsNamedBlocksAndConnectionsAcrossNativeAndImportedModels(String format, @TempDir Path temp) throws Exception {
+        var path = temp.resolve("source." + (format.equals("onnx") ? "onnx" : "synmodel"));
+        if (format.equals("java")) {
+            var data = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3));
+            var linear = Model.builder().inputExact(data).named("linear").linear(2).build();
+            var relu = Model.builder().inputExact(linear.outputDescriptor()).named("activation").relu().build();
+            var model = ModelRevision.createNative(List.of(data), PrecisionPolicy.FLOAT32)
+                    .withBlockAtPublication(0, "linear", linear, 0, List.of())
+                    .withBlockAtPublication(0, "activation", relu, 0, List.of());
+            Artifacts.save(path, model.build(true).artifact());
+        } else {
+            var onnx = temp.resolve("source.onnx");
+            try (var stream = getClass().getResourceAsStream("/onnx/named-linear-relu.onnx")) {
+                Files.copy(stream, onnx);
+            }
+            if (!path.equals(onnx)) {
+                Artifacts.save(path, Onnx.read(onnx));
+                Files.delete(onnx);
+            }
+        }
+        var original = ModelFixtures.load(path);
+        var source = authored(original.artifact());
+        var activation = namedUse(source, "activation").useId().orElseThrow();
+        var linear = namedUse(source, "linear");
+        var target = temp.resolve("edited.synmodel");
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, original, () -> {});
+            try {
+                assertTrue(editor.editable());
+                button(canvas(editor), "activation").doClick(0);
+                control(editor.parameters, JTextField.class, "Use name").setText("rectify");
+                button(editor.parameters, "Rename use").doClick(0);
+                assertEquals(activation.toString(), control(editor.parameters, JTextField.class, "Use ID").getText());
+                button(canvas(editor), "Input").doClick(0);
+                control(editor.parameters, JTextField.class, "New input name").setText("other");
+                control(editor.parameters, JTextField.class, "New input shape").setText("1 3");
+                button(editor.parameters, "Add model input").doClick(0);
+
+                button(canvas(editor), "linear").doClick(0);
+                assertEquals(2, linear.stateUses().size());
+                for (var role : linear.stateUses()) {
+                    var field = control(editor.parameters, JTextField.class, "State " + role.role());
+                    assertEquals(role.slot(), field.getText());
+                    assertFalse(field.isEditable());
+                }
+                dragWire(canvas(editor), "Input · Output " + (source.inputs().size() + 1), "linear · Input 1", 0);
+                assertTrue(labels(editor.connections).contains("← other"), editor.status::getText);
+                button(editor.view(), "Undo").doClick(0);
+                button(canvas(editor), "linear").doClick(0);
+                assertFalse(labels(editor.connections).contains("← other"));
+                button(editor.view(), "Redo").doClick(0);
+                button(canvas(editor), "linear").doClick(0);
+                var tree = layoutCatalog(editor, "tanh");
+                var canvas = canvas(editor);
+                dragCatalogLayer(tree, ModelLayerCatalog.TANH, canvas, "linear · Input 1");
+                assertDoesNotThrow(() -> editor.save(target));
+            } finally { editor.close(); }
+        });
+        var edited = ModelFixtures.load(target);
+        var result = authored(edited.artifact());
+        assertEquals(activation, namedUse(result, "rectify").useId().orElseThrow());
+        var ports = new AuthoredPorts(result.graph());
+        var updated = namedUse(result, "linear");
+        assertEquals(linear.useId(), updated.useId());
+        var tanh = result.structure().children().stream()
+                .filter(child -> child.layer().kind().equals("Tanh")).findFirst().orElseThrow();
+        assertEquals(unalias(ports, tanh.anchor().orElseThrow().result()), unalias(ports, ports.inputs(updated).getFirst()));
+        assertEquals(result.graph().inputs().get(result.inputs().getLast().graphInputIndex()),
+                unalias(ports, ports.inputs(tanh).getFirst()));
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(target, edited, () -> {});
+            try {
+                button(canvas(editor), "rectify").doClick(0);
+                assertEquals(activation.toString(), control(editor.parameters, JTextField.class, "Use ID").getText());
+                assertTrue(labels(editor.connections).contains("← linear"));
+            } finally { editor.close(); }
+        });
+    }
+
     @Test void opensImportedReluForEditingInBothFormats(@TempDir Path temp) throws Exception {
         var relu = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, Shape.of(2))).relu().build();
         var onnx = temp.resolve("relu.onnx");
