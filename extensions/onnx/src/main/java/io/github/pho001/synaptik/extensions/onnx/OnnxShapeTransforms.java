@@ -39,7 +39,7 @@ final class OnnxShapeTransforms {
         }
     }
 
-    private record Rearrange(boolean toSpace, long size, Image.ChannelPacking packing, long opset) implements Plan {
+    record Rearrange(boolean toSpace, long size, Image.ChannelPacking packing, long opset) implements Plan {
         @Override public Tensor apply(Tensor input) {
             require(opset >= 13 || input.descriptor().dataType() != DataType.BFLOAT16,
                     (toSpace ? "DepthToSpace" : "SpaceToDepth") + " BFLOAT16 requires opset 13");

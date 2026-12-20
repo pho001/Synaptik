@@ -19,7 +19,7 @@ final class OnnxShortTimeFourier {
         return new Plan(OnnxReduction.flag(attributes, "onesided", 1));
     }
 
-    private record Plan(boolean onesided) implements OnnxGradientRouting.SignalPlan {
+    record Plan(boolean onesided) implements OnnxGradientRouting.SignalPlan {
         @Override public List<Tensor> lower(List<Tensor> inputs, OnnxImport.Regions regions) {
             require(inputs.size() >= 2 && inputs.size() <= 4 && inputs.getFirst() != null && inputs.get(1) != null,
                     "STFT requires a signal and frame_step, with optional window and frame_length");

@@ -545,6 +545,39 @@ class OnnxAuthoredImportTest {
                 .addAllInts(List.of(values));
     }
 
+    @Test void imageRearrangementAndScanExposeOnlyTheirOuterPorts() throws Exception {
+        var input = OnnxTensor.FLOAT32.descriptor(Shape.of(1, 4, 1, 1));
+        var image = OnnxTensor.FLOAT32.descriptor(Shape.of(1, 1, 2, 2));
+        var row = OnnxTensor.FLOAT32.descriptor(Shape.of(1, 2, 2));
+        var body = GraphProto.newBuilder().setName("body")
+                .addInput(valueInfo("slice", row)).addOutput(valueInfo("next", row))
+                .addNode(node("Add", "next", "slice", "offset"));
+        var model = read(GraphProto.newBuilder().addInput(valueInfo("channels", input))
+                .addInput(valueInfo("offset", row))
+                .addNode(node("DepthToSpace", "image", "channels").setName("unpack")
+                        .addAttribute(OnnxExport.integer("blocksize", 2)))
+                .addNode(node("Scan", "pixels", "image").setName("rows")
+                        .addAttribute(OnnxExport.integer("num_scan_inputs", 1))
+                        .addAttribute(AttributeProto.newBuilder().setType(AttributeProto.AttributeType.GRAPH)
+                                .setName("body").setG(body)))
+                .addOutput(valueInfo("pixels", image)));
+        var revision = ModelRevision.open(model);
+        var unpack = use(revision, "unpack");
+        assertEquals("2", unpack.attributes().get("blockSize"));
+        assertEquals("BLOCK_FIRST", unpack.attributes().get("packing"));
+        var rows = use(revision, "rows");
+        assertEquals("RegionScan", rows.layer().kind());
+        assertEquals(List.of("input/0", "capture/0"),
+                rows.children().stream().map(child -> child.attributes().get("role")).toList());
+        var saved = reopen(revision.withUseName(unpack.useId().orElseThrow(), "pixels").build(true).artifact(), "image");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(saved).compileInference()) {
+            var out = session.run(List.of(HostValue.floats(input.shape(), 1, 2, 3, 4),
+                    HostValue.floats(row.shape(), 10, 20, 30, 40)));
+            assertArrayEquals(new float[]{11, 22, 33, 44}, out.getFirst().toFloatArray());
+        }
+    }
+
     @ParameterizedTest @ValueSource(strings = {"Conv", "ConvTranspose"})
     void groupedConvolutionsKeepTheirActualGeometryAndIndependentDataPorts(String kind) throws IOException {
         var input = OnnxTensor.FLOAT32.descriptor(Shape.of(1, 2, 4));

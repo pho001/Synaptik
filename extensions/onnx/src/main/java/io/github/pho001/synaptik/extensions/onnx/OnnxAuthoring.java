@@ -13,6 +13,7 @@ import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.GraphValue;
 import io.github.pho001.synaptik.graph.ir.NodeId;
 import io.github.pho001.synaptik.graph.ir.ValueId;
+import io.github.pho001.synaptik.graph.specialization.ShapeValues;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.LayerInfo;
@@ -41,6 +42,8 @@ import java.util.UUID;
 
 /** Adds logical block boundaries to the completed public graph. The inference graph has no aliases. */
 final class OnnxAuthoring {
+    private static final Set<String> CONTROL = Set.of("If", "Loop", "Scan");
+    private static final Set<String> COMPOSITE = Set.of("STFT", "DepthToSpace", "SpaceToDepth");
     private static final Set<String> NORMALIZATIONS = Set.of("BatchNormalization", "GroupNormalization",
             "InstanceNormalization", "LayerNormalization", "RMSNormalization");
     private static final Set<String> SPATIAL = Set.of("Conv", "ConvTranspose", "MaxPool", "AveragePool",
@@ -74,15 +77,16 @@ final class OnnxAuthoring {
                                     "Softmax", "LogSoftmax", "Cast", "Identity", "Dropout", "Concat", "Gather", "TopK", "Clip" -> true;
                             default -> TRANSFORMS.contains(node.getOpType()) || ARITHMETIC.contains(node.getOpType())
                                     || SPATIAL.contains(node.getOpType()) || NORMALIZATIONS.contains(node.getOpType())
-                                    || OnnxRecurrent.Kind.supports(node.getOpType());
+                                    || OnnxRecurrent.Kind.supports(node.getOpType()) || CONTROL.contains(node.getOpType())
+                                    || COMPOSITE.contains(node.getOpType());
                         });
     }
 
     static ModelArtifact finish(ModelArtifact imported, List<NodeProto> instructions, Map<String, Tensor> tensors,
                                 Map<Tensor, ValueId> captured, Map<NodeProto, OnnxImport.NativeInvocation> plans,
-                                Map<String, OnnxTensor.Literal> literals, Graph graph) {
+                                Map<String, OnnxTensor.Literal> literals, ShapeValues shapes, Graph graph) {
         var program = imported.program();
-        if (program.inputNames().isEmpty()) return imported;
+        if (program.inputNames().isEmpty() || !replayable(graph)) return imported;
         var author = new OnnxAuthoring(program.inference(), graph);
         for (var node : instructions) {
             String name = node.getName().isBlank() ? node.getOpType() + "/" + author.uses.size() : node.getName();
@@ -104,13 +108,63 @@ final class OnnxAuthoring {
                 if (input == null || result == null || !author.transform(name, input, result, node, plan, literals)) return imported;
                 continue;
             }
+            boolean control = CONTROL.contains(node.getOpType());
+            if (control) {
+                // Only outer captures cross the boundary. Local constants and region ports stay in their graph.
+                var captures = new java.util.LinkedHashSet<String>();
+                for (var body : OnnxImport.subgraphs(node)) captures.addAll(OnnxImport.freeNames(body));
+                // An explicit carry and a lexical capture are independent connections, even for the same value.
+                if (!java.util.Collections.disjoint(captures, operands)) return imported;
+                operands = new ArrayList<>(operands);
+                operands.addAll(captures);
+            }
+            if (node.getOpType().equals("STFT")) {
+                var transform = (OnnxShortTimeFourier.Plan) plan.operation();
+                var attrs = new LinkedHashMap<String, String>();
+                attrs.put("onesided", Boolean.toString(transform.onesided()));
+                var roles = List.of("signal", "frameStep", "window", "frameLength");
+                var names = new ArrayList<>(operands);
+                var inputs = new ArrayList<ValueId>();
+                for (int i = 0; i < operands.size(); i++) {
+                    if (operands.get(i).isEmpty()) continue;
+                    var value = tensors.get(operands.get(i));
+                    var id = captured.get(value);
+                    var fixed = i == 1 || i == 3 ? shapes.scalar(value) : null;
+                    if (fixed != null && fixed.symbolic() == null) {
+                        // A sibling may still use the original scalar. A symbolic frame count can also
+                        // retain the raw length for a range check that cannot be rewired independently.
+                        if (i == 3 && id != null && !tensors.get(operands.getFirst()).descriptor()
+                                .shape().dimension(1).isStatic()) return imported;
+                        attrs.put(roles.get(i), Long.toString(fixed.literal()));
+                        names.set(i, "");
+                    } else inputs.add(id);
+                }
+                var result = captured.get(tensors.get(node.getOutput(0)));
+                if (result == null || !author.verifiedPorts(inputs, List.of(result))) return imported;
+                author.block(node, name, "STFT", inputs, roles, List.of(result), List.of("spectrum"), attrs, names);
+                continue;
+            }
             var inputs = operands.stream().filter(port -> !port.isEmpty())
                     .map(port -> captured.get(tensors.get(port))).toList();
             if (SPATIAL.contains(node.getOpType()) || NORMALIZATIONS.contains(node.getOpType())
-                    || OnnxRecurrent.Kind.supports(node.getOpType())) {
+                    || OnnxRecurrent.Kind.supports(node.getOpType()) || control || COMPOSITE.contains(node.getOpType())) {
                 var results = node.getOutputList().stream().filter(port -> !port.isEmpty())
                         .map(port -> captured.get(tensors.get(port))).toList();
                 if (!author.verifiedPorts(inputs, results)) return imported;
+                if (control) {
+                    var roles = new ArrayList<String>();
+                    for (int i = 0; i < operands.size(); i++)
+                        roles.add(i < node.getInputCount() ? "input/" + i : "capture/" + (i - node.getInputCount()));
+                    var outputs = new ArrayList<String>();
+                    for (int i = 0; i < results.size(); i++) outputs.add("output/" + i);
+                    author.block(node, name, "Region" + node.getOpType(), inputs, roles, results, outputs, Map.of(), operands);
+                    continue;
+                }
+                if (plan.operation() instanceof OnnxShapeTransforms.Rearrange image) {
+                    author.block(node, name, node.getOpType(), inputs, List.of("data"), results, List.of("output"),
+                            Map.of("blockSize", Long.toString(image.size()), "packing", image.packing().name()));
+                    continue;
+                }
                 if (plan.operation() instanceof OnnxRecurrent.Plan scan) {
                     var options = scan.options();
                     // The operands still carry packed gates. Do not describe them as native cell parameters.
@@ -214,6 +268,21 @@ final class OnnxAuthoring {
         return labels;
     }
 
+    private static boolean replayable(Graph graph) {
+        for (var node : graph.nodes()) {
+            boolean supported = switch (node.operation()) {
+                case GraphOperation.RuntimeIf _, GraphOperation.RuntimeLoop _ -> false;
+                case GraphOperation.If branch -> branch.whenTrue().residuals().isEmpty() && branch.whenFalse().residuals().isEmpty()
+                        && replayable(branch.whenTrue().graph()) && replayable(branch.whenFalse().graph());
+                case GraphOperation.While loop -> replayable(loop.condition().graph()) && replayable(loop.body().graph());
+                case GraphOperation.Scan scan -> !scan.lengthAware() && scan.activity().isEmpty() && replayable(scan.body().graph());
+                case GraphOperation.Primitive _, GraphOperation.Alias _ -> true;
+            };
+            if (!supported) return false;
+        }
+        return true;
+    }
+
     private boolean distinctInlets(List<ValueId> inputs) {
         var seen = new java.util.HashSet<ValueId>();
         for (var input : inputs) if (!state.containsKey(input) && !seen.add(input)) return false;
@@ -311,18 +380,23 @@ final class OnnxAuthoring {
     private void block(NodeProto node, String name, String kind, List<ValueId> inputs, List<String> roles,
                        List<ValueId> outputs,
                        List<String> outputRoles, Map<String, String> options) {
+        block(node, name, kind, inputs, roles, outputs, outputRoles, options, node.getInputList());
+    }
+
+    private void block(NodeProto node, String name, String kind, List<ValueId> inputs, List<String> roles,
+                       List<ValueId> outputs, List<String> outputRoles, Map<String, String> options, List<String> operands) {
         var owner = UUID.randomUUID();
         var inlets = new ArrayList<ModelStructure>();
         var aliases = new HashMap<ValueId, ValueId>();
         var states = new ArrayList<ModelStructure.StateUse>();
         var attrs = new LinkedHashMap<>(options);
         for (int i = 0, port = 0; port < inputs.size(); i++) {
-            if (node.getInput(i).isEmpty()) continue;
+            if (operands.get(i).isEmpty()) continue;
             var id = inputs.get(port++);
             var role = roles.get(i);
             if (state.containsKey(id)) {
                 var slot = state.get(id);
-                attrs.put("stateName/" + role, node.getInput(i));
+                attrs.put("stateName/" + role, operands.get(i));
                 slots.putIfAbsent(slot, new Model.StateSlot(owner, role, false, Optional.empty()));
                 states.add(new ModelStructure.StateUse(role, slot));
             } else {
@@ -332,7 +406,21 @@ final class OnnxAuthoring {
                 aliases.put(id, inlet.anchor().orElseThrow().result());
             }
         }
+        int start = nodes.size();
         for (var output : outputs) copy(output, aliases);
+        if (CONTROL.contains(node.getOpType())) {
+            // Initializers declared inside a region are captured by its enclosing IR operation.
+            var seen = new java.util.HashSet<>(inputs);
+            for (var operation : nodes.subList(start, nodes.size())) {
+                for (var id : operation.inputs()) {
+                    if (!state.containsKey(id) || !seen.add(id)) continue;
+                    var role = "local/" + states.size();
+                    var slot = state.get(id);
+                    slots.putIfAbsent(slot, new Model.StateSlot(owner, role, false, Optional.empty()));
+                    states.add(new ModelStructure.StateUse(role, slot));
+                }
+            }
+        }
         var data = inlets.stream().map(inlet -> inlet.layer().inputs().getFirst()).toList();
         attrs.put("blockBoundary", "true");
         var names = states.stream().map(ModelStructure.StateUse::slot).toList();

@@ -2,6 +2,7 @@ package io.github.pho001.synaptik.extensions.onnx;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
@@ -11,6 +12,8 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.NodeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.OperatorSetIdProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.TensorProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ValueInfoProto;
+import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
@@ -64,6 +67,20 @@ class OnnxIfExecutionTest {
                 new Sample(nestedInputs(true, true), List.of(floats(15, 31), floats(85, 169))),
                 new Sample(nestedInputs(true, false), List.of(floats(28, 26), floats(40, 50))),
                 new Sample(nestedInputs(false, true), List.of(floats(-5, -8), floats(5, 8)))), List.of());
+    }
+
+    @Test void aPrivateRandomUpdateIsNotAnEditablePublication() throws Exception {
+        var yes = GraphProto.newBuilder().setName("sample").addNode(node("RandomUniformLike", "noise", "x"))
+                .addOutput(port("noise", OnnxTensor.FLOAT32, 2));
+        var no = GraphProto.newBuilder().setName("skip").addNode(node("Identity", "copy", "x"))
+                .addOutput(port("copy", OnnxTensor.FLOAT32, 2));
+        var graph = GraphProto.newBuilder().setName("random_if")
+                .addInput(port("p", OnnxTensor.BOOL)).addInput(port("x", OnnxTensor.FLOAT32, 2))
+                .addNode(conditional("p", yes, no, "y")).addOutput(port("y", OnnxTensor.FLOAT32, 2));
+        var model = Onnx.read(source(graph));
+        assertEquals(List.of("y"), model.program().outputNames());
+        assertTrue(model.program().source().isEmpty());
+        assertTrue(model.program().inference().bindings().stream().anyMatch(b -> b.updateIndex().isPresent()));
     }
 
     @Test void rejectsInvalidGatherOnlyWhenItsBranchIsSelected() throws Exception {
@@ -153,6 +170,21 @@ class OnnxIfExecutionTest {
         var saved = directory.resolve("native.synmodel");
         Artifacts.save(saved, Onnx.read(source));
         var loaded = Artifacts.load(saved);
+        if (graph.getName().equals("incompatible_if")) assertTrue(loaded.program().source().isEmpty());
+        if (graph.getName().equals("nested_if")) {
+            var revision = ModelRevision.open(loaded);
+            var sourceModel = revision.authoredSource().orElseThrow();
+            var use = sourceModel.structure().children().getFirst();
+            assertEquals("RegionIf", use.layer().kind());
+            assertEquals(6, use.layer().inputs().size());
+            assertEquals(2, use.children().getFirst().stateUses().size());
+            var branch = sourceModel.computation().graph().graph().nodes().stream()
+                    .filter(n -> n.operation() instanceof GraphOperation.If).findFirst().orElseThrow();
+            var thenBody = ((GraphOperation.If) branch.operation()).whenTrue();
+            var local = new ModelStructure.Anchor(List.of(new ModelStructure.RegionStep(branch.id(), "whenTrue")),
+                    thenBody.results().getFirst());
+            assertThrows(IllegalArgumentException.class, () -> revision.withPublication(0, local));
+        }
         var exported = directory.resolve("export.onnx");
         Onnx.write(exported, loaded);
         return List.of(loaded, Onnx.read(exported));

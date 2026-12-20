@@ -35,6 +35,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class OnnxShortTimeFourierTest {
@@ -68,11 +69,57 @@ class OnnxShortTimeFourierTest {
         var two = HostValue.ints(Shape.scalar(), 2);
         var one = HostValue.ints(Shape.scalar(), 1);
         var weights = HostValue.floats(Shape.of(2), 1, 2);
-        check(read(graph, 17), List.of(new Sample(List.of(signal, one, weights, two),
+        var imported = read(graph, 17);
+        var block = imported.program().source().orElseThrow().structure().children().getFirst();
+        assertEquals("STFT", block.layer().kind());
+        assertEquals("false", block.attributes().get("onesided"));
+        assertEquals(List.of("signal", "frameStep", "window", "frameLength"),
+                block.children().stream().map(child -> child.attributes().get("role")).toList());
+        check(imported, List.of(new Sample(List.of(signal, one, weights, two),
                         HostValue.floats(Shape.of(1, 2, 2, 2), 7, 10, -5, -6, 13, 16, -7, -8)),
                 new Sample(List.of(signal, two, HostValue.floats(Shape.of(1), 1), one),
                         HostValue.floats(Shape.of(1, 2, 1, 2), 1, 2, 5, 6))),
                 List.of(List.of(signal, HostValue.ints(Shape.scalar(), 0), weights, two), List.of(signal, one, weights, one)));
+    }
+
+    @Test void fixedStepAndLengthSurviveAsSettingsWithoutInventingRuntimePorts() throws Exception {
+        var graph = GraphProto.newBuilder().setName("fixed")
+                .addInput(port("signal", OnnxTensor.FLOAT32, 1, 6, 1))
+                .addOutput(port("spectrum", OnnxTensor.FLOAT32, 1, 3, 2, 2))
+                .addNode(NodeProto.newBuilder().setOpType("STFT").addAllInput(List.of("signal", "hop", "", "length"))
+                        .addOutput("spectrum"));
+        for (String name : List.of("hop", "length"))
+            graph.addInitializer(TensorProto.newBuilder().setName(name).setDataType(OnnxTensor.INT64.number).addInt64Data(2));
+        var file = directory.resolve("fixed.synmodel");
+        Artifacts.save(file, read(graph, 17));
+        var block = Artifacts.load(file).program().source().orElseThrow().structure().children().getFirst();
+        assertEquals("STFT", block.layer().kind());
+        assertEquals(1, block.layer().inputs().size());
+        assertEquals("2", block.attributes().get("frameStep"));
+        assertEquals("2", block.attributes().get("frameLength"));
+    }
+
+    @Test void anotherConsumerOfAFoldedStepDoesNotCreateAWireToTheSpectrum() throws Exception {
+        var graph = GraphProto.newBuilder().setName("shared_step")
+                .addInput(port("signal", OnnxTensor.FLOAT32, 1, 6, 1)).addInput(port("other", OnnxTensor.INT64))
+                .addOutput(port("spectrum", OnnxTensor.FLOAT32, 1, 3, 2, 2)).addOutput(port("sum", OnnxTensor.INT64))
+                .addNode(NodeProto.newBuilder().setOpType("Add").addAllInput(List.of("a", "b")).addOutput("step"))
+                .addNode(NodeProto.newBuilder().setOpType("STFT").addAllInput(List.of("signal", "step", "", "length"))
+                        .addOutput("spectrum"))
+                .addNode(NodeProto.newBuilder().setOpType("Add").addAllInput(List.of("other", "step")).addOutput("sum"));
+        for (String name : List.of("a", "b", "length"))
+            graph.addInitializer(TensorProto.newBuilder().setName(name).setDataType(OnnxTensor.INT64.number)
+                    .addInt64Data(name.equals("length") ? 2 : 1));
+        var block = read(graph, 17).program().source().orElseThrow().structure().children().stream()
+                .filter(use -> use.layer().kind().equals("STFT")).findFirst().orElseThrow();
+        assertEquals("2", block.attributes().get("frameStep"));
+        assertEquals(List.of("signal"), block.children().stream().map(child -> child.attributes().get("role")).toList());
+
+        // With symbolic time the IR still uses the shared scalar to validate a fixed descriptor range.
+        graph.setInput(0, port("signal", OnnxTensor.FLOAT32, 1, -1, 1))
+                .setOutput(0, port("spectrum", OnnxTensor.FLOAT32, 1, -1, 2, 2));
+        graph.getNodeBuilder(1).setInput(1, "length").setInput(3, "step");
+        assertTrue(read(graph, 17).program().source().isEmpty());
     }
 
     @Test void gradientRebindsAFoldedHopWithAnOmittedWindow() throws Exception {

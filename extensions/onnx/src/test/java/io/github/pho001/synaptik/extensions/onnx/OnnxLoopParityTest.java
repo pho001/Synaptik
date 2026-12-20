@@ -45,6 +45,19 @@ class OnnxLoopParityTest {
                 new Example(List.of(integer(-4), decimal(2), decimal(5), flags(Shape.scalar(), (byte) 0)), List.of(decimal(2)))));
     }
 
+    @Test void doesNotMergeAnInitialCarryWithAnIndependentCaptureOfTheSameValue() throws Exception {
+        var body = body().addInput(port("previous", OnnxTensor.FLOAT32))
+                .addOutput(port("next", OnnxTensor.FLOAT32))
+                .addNode(node("Identity", "active").addOutput("continue"))
+                .addNode(node("Add", "previous", "x").addOutput("next"));
+        var graph = GraphProto.newBuilder().setName("shared_carry")
+                .addInput(port("limit", OnnxTensor.INT64)).addInput(port("x", OnnxTensor.FLOAT32))
+                .addInput(port("other", OnnxTensor.FLOAT32)).addOutput(port("final", OnnxTensor.FLOAT32))
+                .addNode(loop(body, "limit", "", "x").addOutput("final"));
+        assertTrue(Onnx.read(write(graph, 11)).program().source().isEmpty());
+        check(graph, 11, List.of(new Example(List.of(integer(2), decimal(3), decimal(10)), List.of(decimal(9)))));
+    }
+
     @Test void loop11WithTrailingConditionOmittedStacksHistoryWithoutCarries() throws Exception {
         var body = body().addOutput(port("sample", OnnxTensor.INT64))
                 .addInitializer(falseValue("stop"))
@@ -105,6 +118,12 @@ class OnnxLoopParityTest {
 
     private void check(GraphProto.Builder graph, int opset, List<Example> examples) throws Exception {
         var imported = Onnx.read(write(graph, opset));
+        if (graph.getName().equals("historical_loop")) {
+            var loop = imported.program().source().orElseThrow().structure().children().getFirst();
+            assertEquals("RegionLoop", loop.layer().kind());
+            assertEquals(List.of("input/0", "input/2", "capture/0", "capture/1"),
+                    loop.children().stream().map(child -> child.attributes().get("role")).toList());
+        }
         var export = directory.resolve("export.onnx");
         Onnx.write(export, imported);
         var models = List.of(imported, Onnx.read(export));
