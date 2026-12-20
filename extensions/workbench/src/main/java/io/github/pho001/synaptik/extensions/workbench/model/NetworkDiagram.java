@@ -4,22 +4,13 @@ import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
-import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
-import java.awt.KeyboardFocusManager;
-import java.awt.Point;
 import java.util.ArrayDeque;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutionException;
-import java.util.function.BiConsumer;
-import java.util.function.Consumer;
-import java.util.function.Predicate;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import javax.swing.BorderFactory;
 import javax.swing.ButtonGroup;
@@ -42,45 +33,26 @@ public final class NetworkDiagram extends JPanel {
     private final JTextArea details = new JTextArea();
     private final JButton back = SwingControls.button("Back", this::back);
     private final JButton open = SwingControls.button("Open block", this::open);
-    private final Consumer<ModelStructure> selection;
-    private final BiConsumer<ModelStructure, NetworkCanvas> configureCanvas;
-    private final boolean inlineGroups;
-    private final Supplier<Map<String, Map<String, Point>>> placements;
-    private final Set<String> expanded = new HashSet<>();
     private AuthoredRegion.View authoredView;
     private SwingWorker<NetworkLayout.Result, Void> job;
     private ModelStructure selectedBlock;
-    private boolean focusCanvas;
     private Direction direction = Direction.RIGHT;
     private boolean layerDetails = true;
 
     public NetworkDiagram(ModelStructure root) {
-        this(root, structure -> {}, (scope, canvas) -> {}, false, Map::of, List.of());
+        this(root, List.of());
     }
 
     public static NetworkDiagram authored(Model.Source source) {
         var root = source.structure();
-        return new NetworkDiagram(root, structure -> {}, (scope, canvas) -> {}, false, Map::of,
-                AuthoredRegion.from(source, root));
+        return new NetworkDiagram(root, AuthoredRegion.from(source, root));
     }
 
-    NetworkDiagram(ModelStructure root, Consumer<ModelStructure> selection,
-                   BiConsumer<ModelStructure, NetworkCanvas> configureCanvas,
-                   Supplier<Map<String, Map<String, Point>>> placements) {
-        this(root, selection, configureCanvas, true, placements, List.of());
-    }
-
-    private NetworkDiagram(ModelStructure root, Consumer<ModelStructure> selection,
-                           BiConsumer<ModelStructure, NetworkCanvas> configureCanvas, boolean inlineGroups,
-                           Supplier<Map<String, Map<String, Point>>> placements, List<AuthoredRegion> regions) {
+    private NetworkDiagram(ModelStructure root, List<AuthoredRegion> regions) {
         super(new BorderLayout(0, 10));
-        this.selection = selection;
-        this.configureCanvas = configureCanvas;
-        this.inlineGroups = inlineGroups;
-        this.placements = placements;
         scopes.push(root);
         authoredView = regions.isEmpty() ? null : AuthoredRegion.View.from(regions.getFirst(), root);
-        if (!inlineGroups) addFigureControls(regions);
+        addFigureControls(regions);
 
         WorkbenchTheme.style(viewport, theme -> {
             viewport.setBorder(BorderFactory.createLineBorder(theme.rule));
@@ -88,11 +60,8 @@ public final class NetworkDiagram extends JPanel {
         });
         viewport.getVerticalScrollBar().setUnitIncrement(20);
         viewport.getHorizontalScrollBar().setUnitIncrement(20);
-        if (inlineGroups) viewport.getViewport().addChangeListener(event -> {
-            if (viewport.getViewport().getView() instanceof NetworkCanvas canvas) canvas.positionGroupToggles();
-        });
         viewport.setPreferredSize(new Dimension(560, 145));
-        viewport.getAccessibleContext().setAccessibleName(inlineGroups ? "Model canvas" : "Network graph");
+        viewport.getAccessibleContext().setAccessibleName("Network graph");
         add(viewport, BorderLayout.CENTER);
 
         details.setEditable(false);
@@ -104,18 +73,16 @@ public final class NetworkDiagram extends JPanel {
             details.setBackground(theme.surface);
         });
         details.getAccessibleContext().setAccessibleName("Layer details");
-        if (!inlineGroups) {
-            var inspector = new JPanel(new BorderLayout(8, 0));
-            inspector.setOpaque(false);
-            var detailScroll = new JScrollPane(details);
-            detailScroll.setBorder(BorderFactory.createEmptyBorder());
-            inspector.add(detailScroll, BorderLayout.CENTER);
-            var actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
-            actions.setOpaque(false);
-            actions.add(open);
-            inspector.add(actions, BorderLayout.EAST);
-            add(inspector, BorderLayout.SOUTH);
-        }
+        var inspector = new JPanel(new BorderLayout(8, 0));
+        inspector.setOpaque(false);
+        var detailScroll = new JScrollPane(details);
+        detailScroll.setBorder(BorderFactory.createEmptyBorder());
+        inspector.add(detailScroll, BorderLayout.CENTER);
+        var actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        actions.setOpaque(false);
+        actions.add(open);
+        inspector.add(actions, BorderLayout.EAST);
+        add(inspector, BorderLayout.SOUTH);
         inspect(null);
         relayout();
     }
@@ -165,83 +132,11 @@ public final class NetworkDiagram extends JPanel {
         relayout(selectedBlock);
     }
 
-    Direction direction() { return direction; }
     JTextArea connectionDetails() { return details; }
 
     void showLayerDetails(boolean show) {
         layerDetails = show;
         if (viewport.getViewport().getView() instanceof NetworkCanvas canvas) canvas.showLayerDetails(show);
-    }
-
-    void cancelLayout() {
-        if (job != null) job.cancel(true);
-    }
-
-    void scope(ModelStructure root) {
-        scope(root, null);
-    }
-
-    void scope(ModelStructure root, Predicate<ModelStructure> select) {
-        scopes.clear();
-        scopes.push(root);
-        if (select != null && reveal(select)) return;
-        inspect(null);
-        relayout();
-    }
-
-    void refresh(ModelStructure root) {
-        var position = viewport.getViewport().getViewPosition();
-        scopes.clear();
-        scopes.push(root);
-        var path = new ArrayDeque<ModelStructure>();
-        var selection = selectedBlock;
-        if (selection != null && find(root, node -> sameBlock(node, selection), path))
-            relayout(path.getLast(), position);
-        else {
-            inspect(null);
-            relayout(null, position);
-        }
-    }
-
-    private static boolean sameBlock(ModelStructure node, ModelStructure selection) {
-        String initializer = selection.attributes().get("onnxInitializer");
-        return initializer == null ? node.layer().name().equals(selection.layer().name())
-                : initializer.equals(node.attributes().get("onnxInitializer"));
-    }
-
-    void showGroup(ModelStructure root, String name) {
-        expanded.add(name);
-        focusCanvas = true;
-        scope(root, child -> name.equals(child.attributes().get("onnxGroup")));
-    }
-
-    boolean reveal(Predicate<ModelStructure> match) {
-        var path = new ArrayDeque<ModelStructure>();
-        if (!find(scopes.getLast(), match, path)) return false;
-        var target = path.removeLast();
-        if (inlineGroups) {
-            for (var scope : path)
-                if (scope.layer().kind().equals("Group")) expanded.add(scope.layer().name());
-        } else {
-            scopes.clear();
-            path.forEach(scopes::push);
-        }
-        inspect(null);
-        relayout(target);
-        return true;
-    }
-
-    private static boolean find(ModelStructure scope, Predicate<ModelStructure> match, ArrayDeque<ModelStructure> path) {
-        path.addLast(scope);
-        for (var child : scope.children()) {
-            if (!match.test(child)) continue;
-            path.addLast(child);
-            return true;
-        }
-        for (var child : scope.children())
-            if (!child.children().isEmpty() && find(child, match, path)) return true;
-        path.removeLast();
-        return false;
     }
 
     private void back() {
@@ -274,21 +169,11 @@ public final class NetworkDiagram extends JPanel {
                 && (authoredView == null ? !block.children().isEmpty() : authoredView.children.containsKey(block));
     }
 
-    private void toggle(ModelStructure block) {
-        String name = block.layer().name();
-        if (!expanded.remove(name)) expanded.add(name);
-        relayout(block);
-    }
-
     private void relayout() {
         relayout(null);
     }
 
     private void relayout(ModelStructure target) {
-        relayout(target, null);
-    }
-
-    private void relayout(ModelStructure target, Point position) {
         var scope = scopes.peek();
         var path = scopes.reversed().stream().map(item -> item.layer().name()).collect(Collectors.joining(" › "));
         scopeTitle.setText(path + " · " + scope.layer().kind());
@@ -296,15 +181,11 @@ public final class NetworkDiagram extends JPanel {
         back.setEnabled(scopes.size() > 1);
         var direction = this.direction;
         var view = authoredView;
-        var groups = Set.copyOf(expanded);
-        var points = placements.get();
         if (job != null) job.cancel(true);
-        var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-        focusCanvas |= inlineGroups && owner != null && SwingUtilities.isDescendingFrom(owner, viewport);
         viewport.setViewportView(new JLabel("Laying out model…", JLabel.CENTER));
         job = new SwingWorker<>() {
             @Override protected NetworkLayout.Result doInBackground() {
-                return view == null ? NetworkLayout.compute(scope, direction, groups, points)
+                return view == null ? NetworkLayout.compute(scope, direction)
                         : NetworkLayout.compute(view, direction);
             }
 
@@ -312,27 +193,17 @@ public final class NetworkDiagram extends JPanel {
                 if (job != this || isCancelled()) return;
                 try {
                     var result = get();
-                    var canvas = inlineGroups
-                            ? new NetworkCanvas(result, null, NetworkDiagram.this::inspect, Map.of(), null, null,
-                                    new NetworkCanvas.Groups(NetworkDiagram.this::toggle, configureCanvas))
-                            : new NetworkCanvas(result, null, NetworkDiagram.this::inspect, Map.of(), null,
-                                    node -> open(node.structure()));
-                    configureCanvas.accept(scope, canvas);
+                    var canvas = new NetworkCanvas(result, null, NetworkDiagram.this::inspect, Map.of(), null,
+                            node -> open(node.structure()));
                     canvas.showLayerDetails(layerDetails);
                     viewport.setViewportView(canvas);
-                    if (focusCanvas) {
-                        focusCanvas = false;
-                        canvas.requestFocusInWindow();
-                    }
                     int height = Math.clamp(canvas.getPreferredSize().height + 20, 145, 450);
                     viewport.setPreferredSize(new Dimension(560, height));
                     revalidate();
                     var selected = target == null ? null : canvas.nodeFor(target);
                     if (selected != null) inspect(selected);
-                    if (selected != null || position != null) SwingUtilities.invokeLater(() -> {
-                        if (viewport.getViewport().getView() != canvas) return;
-                        if (position != null) viewport.getViewport().setViewPosition(position);
-                        else if (selected != null) canvas.scrollTo(selected);
+                    if (selected != null) SwingUtilities.invokeLater(() -> {
+                        if (viewport.getViewport().getView() == canvas) canvas.scrollTo(selected);
                     });
                 } catch (ExecutionException error) {
                     var message = new JTextArea("Could not lay out this scope. " + error.getCause().getMessage());
@@ -366,7 +237,6 @@ public final class NetworkDiagram extends JPanel {
             details.setText(text.toString());
             details.setCaretPosition(0);
         }
-        selection.accept(selectedBlock);
         viewport.getViewport().repaint();
     }
 

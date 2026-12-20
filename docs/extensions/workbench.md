@@ -21,7 +21,11 @@ The files in `examples/` use the same notebook, workflow and model readers as us
 
 When recording or exporting a workflow WAV under a new name, choose a volume that supports hard links. Workbench publishes the completed recording in one step. If another export takes the same name first, its recording is preserved.
 
-Opening a structured `.synmodel` without embedded ONNX source shows its named inputs and outputs, including sequence, optional, and map types. It is read-only in the model editor: **Save As…** copies the runnable artifact without turning it into an editable neural network. An embedded ONNX source still opens in the ONNX editor. If a native revision changes a captured output or an inference export removes ONNX training phases, the derived `.synmodel` opens as a read-only capture instead; the original remains editable in the ONNX editor. For predictions with composite inputs or outputs, use [Java `runValues`](onnx.md#execute-in-java).
+## Open and save a model
+
+Workbench imports an `.onnx` file into the same model editor that opens `.synmodel` files. Choose **Save** and select a `.synmodel` destination. You can reopen this copy without the ONNX file. To produce an ONNX file, use the workflow's **Save Model** block with **ONNX inference**.
+
+Models with an authored definition support layer editing. Captured programs open as read-only diagrams. For structured programs, the inspector lists named inputs and outputs in order, including sequence, optional, and map types. **Save As…** creates a runnable copy in either read-only view. For predictions with composite inputs or outputs, use [Java `runValues`](onnx.md#execute-in-java).
 
 ## Workflow training data and closing a run
 

@@ -44,6 +44,14 @@ public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin or
         return Artifacts.save(target, artifact);
     }
 
+    static Origin saveCopy(ModelArtifact model, Origin origin, Path target) throws IOException {
+        var destination = documentPath(target);
+        var copy = forSaveAs(model, origin, destination);
+        var version = origin == null ? Artifacts.save(destination, copy)
+                : publish(origin.path(), origin.version(), destination, copy);
+        return new Origin(destination, version, copy);
+    }
+
     public static ModelArtifact forSaveAs(ModelArtifact model, Origin origin, Path target) throws IOException {
         if (model.runSection().flatMap(section -> section.directory()).isEmpty()) return model;
         var checkpoint = origin == null ? RunFiles.decode(model)

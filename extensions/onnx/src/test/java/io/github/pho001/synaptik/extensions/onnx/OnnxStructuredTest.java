@@ -70,6 +70,30 @@ class OnnxStructuredTest {
     private static final ValueType.OptionalValue OPTIONAL = new ValueType.OptionalValue(SEQUENCE);
     @TempDir Path directory;
 
+    @Test void runsOrderedCompositeOutputsFromANativeCopyWithoutTheOnnxFile() throws Exception {
+        var vector = tensor(DataType.FLOAT32, 2);
+        var sequence = new ValueType.Sequence(vector);
+        var samples = new Port("samples", new ValueType.OptionalValue(sequence));
+        var count = new Port("count", INT);
+        var result = new Port("result", samples.type());
+        var identity = new StructuredGraph.Builtin(StructuredGraph.Kind.IDENTITY, List.of(samples.name()),
+                List.of(result), 0, false);
+        var onnx = directory.resolve("structured.onnx");
+        var copy = directory.resolve("structured.synmodel");
+        Onnx.write(onnx, artifact(new Block(List.of(samples, count), List.of(identity), List.of(count, result))));
+        Artifacts.save(copy, Onnx.read(onnx));
+        Files.delete(onnx);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(copy).compileInference()) {
+            var value = HostValue.floats(Shape.of(2), -4, 2);
+            var outputs = session.runValues(List.of(OptionalValue.of(sequence, SequenceValue.of(vector, List.of(value))),
+                    HostValue.longs(SCALAR, 7)));
+            assertArrayEquals(new long[]{7}, ((HostValue) outputs.getFirst()).toLongArray());
+            var rows = (SequenceValue) ((OptionalValue) outputs.getLast()).value().orElseThrow();
+            assertArrayEquals(value.toFloatArray(), ((HostValue) rows.elements().getFirst()).toFloatArray());
+        }
+    }
+
     @Test void initializesAnAbsentLoopCarryAndUnwrapsTheResultOfAZeroTripLoop() throws Exception {
         var present = GraphProto.newBuilder().setName("present")
                 .addNode(node("OptionalGetElement", "present_seq", "carry"))

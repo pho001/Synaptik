@@ -58,16 +58,12 @@ final class StructuredModel implements ModelEditor.DocumentContent {
     }
 
     @Override public JComponent canvas() { return view; }
-    @Override public boolean editable() { return false; }
     @Override public Path path() { return path; }
     @Override public boolean needsSave() { return false; }
 
     @Override public void save(Path target) throws IOException {
-        var destination = ModelFile.documentPath(target);
-        var copy = ModelFile.forSaveAs(artifact, origin, destination);
-        var version = ModelFile.publish(origin.path(), origin.version(), destination, copy);
-        origin = new ModelFile.Origin(destination, version, copy);
-        artifact = copy;
+        origin = ModelFile.saveCopy(artifact, origin, target);
+        artifact = origin.artifact();
         path = target;
         editor.modelChanged();
     }

@@ -66,6 +66,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.stream.IntStream;
@@ -76,6 +77,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static java.lang.foreign.ValueLayout.JAVA_BYTE;
 import static java.lang.foreign.ValueLayout.JAVA_FLOAT_UNALIGNED;
@@ -92,6 +94,42 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 @Isolated("Runtime aliases temporarily change the process compiler catalog")
 class WorkflowDataLearningTest {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void savingAnInlineImportRebindsOnlyTheOnnxReference(boolean imported, @TempDir Path temp) throws Exception {
+        var model = Model.builder().input(DataType.FLOAT32, 1, 2).relu().build();
+        var onnx = temp.resolve("source.onnx");
+        Onnx.write(onnx, ModelPreparation.inference(model, model.initialState()));
+        var source = imported ? onnx : temp.resolve("source.synmodel");
+        if (!imported) Artifacts.save(source, Onnx.read(onnx));
+        var loaded = ModelEditor.readSource(source, false);
+        var target = temp.resolve("saved.synmodel");
+        var path = temp.resolve("model.workflow.json");
+        var graph = new Workflow();
+        var block = graph.add(WorkflowCatalog.LOAD_MODEL, 0, 0).withFile(source.getFileName().toString());
+        graph.update(block);
+
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new ModelEditor(source, loaded, () -> {}, Map.of());
+                var workflow = new WorkflowEditor(graph, path, worker, () -> {}, (parent, reference) ->
+                        parent.showInline(editor, "Workflow", reference.file(), parent::backFromInline));
+                try {
+                    workflow.openReferencedDocument(block.id());
+                    assertFalse(editor.editable());
+                    assertDoesNotThrow(() -> editor.save(target));
+                    workflow.useSavedModel(editor, target);
+                    assertEquals(imported, workflow.needsSave());
+                    assertDoesNotThrow(() -> workflow.save(path));
+                } finally { workflow.close(); }
+            });
+        }
+        Files.delete(onnx);
+        var reference = temp.resolve(Workflow.read(path).block(block.id()).file());
+        assertEquals(imported ? target : source, reference);
+        assertEquals(loaded.artifact().program(), WorkflowModels.read(reference).model().program());
+    }
+
     @Test void csvExportsSignalOnDemandAndEscapesTableCells(@TempDir Path temp) throws Exception {
         var block = new Workflow().add(WorkflowCatalog.CSV_EXPORT, 0, 0);
         var samples = new double[]{1, 2, 3, 4};

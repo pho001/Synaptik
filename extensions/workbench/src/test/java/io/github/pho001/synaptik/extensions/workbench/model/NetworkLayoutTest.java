@@ -3,14 +3,14 @@ package io.github.pho001.synaptik.extensions.workbench.model;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelRevision;
-import io.github.pho001.synaptik.extensions.onnx.OnnxDiagram;
+import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.NotebookDisplay;
 import io.github.pho001.synaptik.extensions.workbench.ui.FigureOutput;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figures;
-import io.github.pho001.synaptik.extensions.workbench.ui.graph.NetworkBlockStyle;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
 import io.github.pho001.synaptik.nn.initialization.Initializers;
+import io.github.pho001.synaptik.nn.layers.Selection;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.layers.recurrent.Recurrent;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
@@ -25,9 +25,8 @@ import io.github.pho001.synaptik.tensor.shape.Shape;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
-import java.awt.Point;
-import java.awt.event.InputEvent;
 import java.awt.event.MouseEvent;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -55,7 +54,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -461,99 +459,26 @@ class NetworkLayoutTest {
         assertEquals(values.get(1), result.authoredOutlets().get(retained.getSources().getFirst()));
     }
 
-    @Test void keepsOuterConnectionsWhenShowingAColoredGroupInline() throws Exception {
-        var ports = List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 16)));
-        var op = new OnnxDiagram("slice", "Slice", ports, ports, List.of(),
-                Map.of("input/0", "in:0", "onnxNode", "0"));
-        var group = new OnnxDiagram("Preprocessing", "Group", ports, ports, List.of(op),
-                Map.of("input/0", "out:0:source/prepare", "output/0", "out:0:slice", "onnxGroup", "Preprocessing"));
-        var layer = new OnnxDiagram("recurrent", "LSTM", ports, ports, List.of(),
-                Map.of("input/0", "out:0:Preprocessing", "onnxNode", "1"));
-        var flow = new OnnxDiagram("condition", "If", ports, ports, List.of(),
-                Map.of("input/0", "out:0:recurrent", "onnxNode", "2"));
-        var preparation = new OnnxDiagram("source/prepare", "Identity", ports, ports, List.of(),
-                Map.of("input/0", "in:0", "onnxNode", "3"));
-        var model = new OnnxDrawing(new OnnxDiagram("source/", "Wired", ports, ports,
-                List.of(group, preparation, layer, flow), Map.of("output/0", "out:0:condition"))).root();
+    @Test void laysOutBothImportedTopKOutputsInOrderAfterSavingANativeCopy(@TempDir Path temp) throws Exception {
+        var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 4));
+        var model = Selection.topK("ranking", input, 2, -1, PrecisionPolicy.FLOAT32);
+        var onnx = temp.resolve("ranking.onnx");
+        var copy = temp.resolve("ranking.synmodel");
+        Onnx.write(onnx, ModelPreparation.inference(model, model.initialState()));
+        var imported = ModelFixtures.load(onnx);
+        Artifacts.save(copy, imported.artifact());
+        Files.delete(onnx);
+        var reopened = ModelFixtures.load(copy);
         for (var direction : List.of(Direction.RIGHT, Direction.DOWN)) {
-            var collapsed = NetworkLayout.compute(model, direction);
-            var expanded = NetworkLayout.compute(model, direction, Set.of("Preprocessing"));
-            var frame = expanded.nodes().get(2);
-            assertNull(collapsed.nodes().get(2).contents());
-            assertEquals(NetworkBlockStyle.GROUP, frame.style());
-            assertEquals(NetworkBlockStyle.OP, frame.contents().nodes().get(2).style());
-            assertEquals(NetworkBlockStyle.LAYER, expanded.nodes().get(4).style());
-            assertEquals(NetworkBlockStyle.FLOW, expanded.nodes().get(5).style());
-            assertEquals(5, collapsed.graph().getContainedEdges().size());
-            assertEquals(5, expanded.graph().getContainedEdges().size());
-            assertTrue(expanded.graph().getContainedEdges().stream().anyMatch(edge ->
-                    ElkGraphUtil.getSourceNode(edge) == expanded.nodes().get(3).geometry()
-                            && ElkGraphUtil.getTargetNode(edge) == frame.geometry()));
-            assertEquals(2, frame.contents().graph().getContainedEdges().size());
-            assertTrue(frame.geometry().getWidth() >= frame.contents().canvasSize().width + 2 * NetworkLayout.GROUP_INSET);
-            SwingUtilities.invokeAndWait(() -> {
-                var placed = new AtomicReference<Map<String, Point>>();
-                var groupCanvas = new AtomicReference<NetworkCanvas>();
-                var canvas = new NetworkCanvas(expanded, null, node -> {}, Map.of(), null, null,
-                        new NetworkCanvas.Groups(scope -> {}, (scope, contents) -> {
-                            contents.enableEditing(new NetworkCanvas.Editing((from, into) -> {}, into -> {},
-                                    node -> {}, placed::set), node -> {}, scope, Map.of());
-                            groupCanvas.set(contents);
-                        }));
-                canvas.setSize(canvas.getPreferredSize());
-                canvas.doLayout();
-                var inner = groupCanvas.get();
-                inner.setSize(inner.getPreferredSize());
-                inner.doLayout();
-                var slice = java.util.Arrays.stream(inner.getComponents()).filter(JButton.class::isInstance)
-                        .filter(component -> "slice".equals(component.getAccessibleContext().getAccessibleName())).findFirst().orElseThrow();
-                var before = inner.placements();
-                var outer = canvas.placements();
-                int dx = direction == Direction.RIGHT ? 9 : 0;
-                int dy = direction == Direction.DOWN ? 9 : 0;
-                mouse(slice, MouseEvent.MOUSE_PRESSED, 15, 15);
-                mouse(slice, MouseEvent.MOUSE_DRAGGED, 15 + dx, 15 + dy);
-                mouse(slice, MouseEvent.MOUSE_RELEASED, 15, 15);
-                var expected = new java.util.LinkedHashMap<>(before);
-                var original = before.get("layer/slice");
-                expected.put("layer/slice", new Point(original.x + dx, original.y + dy));
-                assertEquals(expected, placed.get());
-                assertEquals(outer, canvas.placements());
-            });
-        }
-    }
-
-    private static void mouse(Component component, int event, int x, int y) {
-        int modifiers = event == MouseEvent.MOUSE_RELEASED ? 0 : InputEvent.BUTTON1_DOWN_MASK;
-        int button = event == MouseEvent.MOUSE_DRAGGED ? MouseEvent.NOBUTTON : MouseEvent.BUTTON1;
-        component.dispatchEvent(new MouseEvent(component, event, 0, modifiers, x, y, 1, false, button));
-    }
-
-    @Test void routesASharedInitializerFromOnePortAndShowsItsTypeAndShape() {
-        var weights = List.of(new TensorDescriptor(DataType.FLOAT32, Shape.of(512, 128)));
-        String name = "initializer/base_model.lstm_local.weight_hh_l0";
-        var initializer = new OnnxDiagram(name, "Initializer", List.of(), weights, List.of(),
-                Map.of("onnxInitializer", "base_model.lstm_local.weight_hh_l0"));
-        var operations = new java.util.ArrayList<OnnxDiagram>();
-        operations.add(initializer);
-        for (int i = 0; i < 4; i++) {
-            operations.add(new OnnxDiagram("slice_" + i, "Slice", weights, weights, List.of(),
-                    Map.of("input/0", "out:0:" + name, "onnxNode", Integer.toString(i))));
-        }
-        var scalar = new io.github.pho001.synaptik.tensor.TensorDescriptor(DataType.INT64,
-                io.github.pho001.synaptik.tensor.shape.Shape.of());
-        assertEquals("int64 · scalar", NetworkLayout.initializerDetails(scalar));
-        var root = new OnnxDrawing(new OnnxDiagram("ONNX graph", "Wired", List.of(), List.of(), operations, Map.of())).root();
-
-        for (var direction : List.of(Direction.RIGHT, Direction.DOWN)) {
-            var graph = NetworkLayout.compute(root, direction);
-            var source = graph.nodes().get(2);
-            assertEquals(NetworkBlockStyle.INITIALIZER, source.style());
-            assertEquals("weight_hh_l0", source.displayTitle());
-            assertEquals("float32 · 512 × 128", source.displayParameters());
-            var edges = graph.graph().getContainedEdges();
-            assertEquals(4, edges.size());
-            for (var edge : edges) assertSame(source.output(0), ElkGraphUtil.getSourcePort(edge));
+            var layout = NetworkLayout.compute(reopened.definition(), direction);
+            var captured = layout.nodes().stream().filter(node -> node.kind().equals("Captured")).findFirst().orElseThrow();
+            var output = layout.nodes().stream().filter(node -> node.title().equals("Output")).findFirst().orElseThrow();
+            assertEquals(List.of(DataType.FLOAT32, DataType.INT64),
+                    output.inputs().stream().map(TensorDescriptor::dataType).toList());
+            for (int i = 0; i < 2; i++) {
+                var edge = output.geometry().getPorts().get(i).getIncomingEdges().getFirst();
+                assertSame(captured.output(i), ElkGraphUtil.getSourcePort(edge));
+            }
         }
     }
 

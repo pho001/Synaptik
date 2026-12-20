@@ -511,19 +511,12 @@ final class WorkbenchWindow {
         var model = workbench instanceof ModelEditor editor ? editor : null;
         if (model != null && !model.hasModel()) return false;
         if (!choosePath && target != null && (workflow || model != null) && !workbench.needsSave()) return true;
-        String suffix = model != null ? model.extension() : workflow ? Workflow.EXTENSION : ".ipynb";
+        String suffix = model != null ? ModelEditor.EXTENSION : workflow ? Workflow.EXTENSION : ".ipynb";
         try {
             if (target == null || choosePath) {
                 files.setDialogTitle(model != null ? "Save Model" : workflow ? "Save Workflow" : "Save Java Notebook");
-                var onnxFilter = new FileNameExtensionFilter("ONNX model (*.onnx)", "onnx");
-                var synaptikFilter = new FileNameExtensionFilter("Synaptik model (*.synmodel)", "synmodel");
                 files.resetChoosableFileFilters();
-                if (model != null && model.canSaveOnnx()) {
-                    files.addChoosableFileFilter(synaptikFilter);
-                    files.addChoosableFileFilter(onnxFilter);
-                }
-                files.setFileFilter(suffix.equals(ModelEditor.ONNX_EXTENSION) ? onnxFilter
-                        : model != null ? synaptikFilter
+                files.setFileFilter(model != null ? new FileNameExtensionFilter("Synaptik model (*.synmodel)", "synmodel")
                         : workflow ? new FileNameExtensionFilter("Workflow (*.workflow.json)", "json")
                         : new FileNameExtensionFilter("Jupyter notebook (*.ipynb)", "ipynb"));
                 files.setSelectedFile(target == null
@@ -533,14 +526,7 @@ final class WorkbenchWindow {
                 if (files.showSaveDialog(frame) != JFileChooser.APPROVE_OPTION) return false;
                 target = files.getSelectedFile().toPath().toAbsolutePath().normalize();
                 var filename = name(target).toLowerCase(Locale.ROOT);
-                if (model != null && model.canSaveOnnx()) {
-                    String chosen = files.getFileFilter() == onnxFilter ? ModelEditor.ONNX_EXTENSION
-                            : files.getFileFilter() == synaptikFilter ? ModelEditor.EXTENSION : suffix;
-                    if (!suffix.equals(chosen) && filename.endsWith(suffix))
-                        target = target.resolveSibling(stem(name(target)) + chosen);
-                    else if (!filename.endsWith(ModelEditor.EXTENSION) && !filename.endsWith(ModelEditor.ONNX_EXTENSION))
-                        target = target.resolveSibling(name(target) + chosen);
-                } else if (!filename.endsWith(suffix))
+                if (!filename.endsWith(suffix))
                     target = target.resolveSibling(target.getFileName() + suffix);
                 if (Files.exists(target)) {
                     if (Files.isDirectory(target)) throw new IOException("Choose a document file.");
@@ -560,7 +546,7 @@ final class WorkbenchWindow {
             var title = new Tab(workbench, name(target)).documentName();
             for (var tab : documents) for (var document : tab.openDocuments()) {
                 if (document instanceof WorkflowEditor editor) {
-                    if (model != null) editor.useSavedModel(workbench, target);
+                    if (model != null) editor.useSavedModel(model, target);
                     editor.updateInlineTitle(workbench, title);
                     if (sourceChanged) editor.sourceSaved(target);
                 }

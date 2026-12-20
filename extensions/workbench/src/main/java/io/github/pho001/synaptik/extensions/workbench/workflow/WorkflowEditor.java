@@ -1394,9 +1394,9 @@ public final class WorkflowEditor implements WorkbenchDocument {
         changed.run();
     }
 
-    public void useSavedModel(WorkbenchDocument model, Path target) {
-        if (inlineDocument != model || model instanceof ModelEditor editor && !editor.editable()) return;
-        bindModelSource(target);
+    public void useSavedModel(ModelEditor model, Path target) {
+        if (inlineDocument != model) return;
+        if (model.editable() || ModelFile.isOnnx(referencePath(openedBlock))) bindModelSource(target);
     }
 
     public boolean replaceInlineModel(ModelEditor previous, ModelEditor next, Path target) {

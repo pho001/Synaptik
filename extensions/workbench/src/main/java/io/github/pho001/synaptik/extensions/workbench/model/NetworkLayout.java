@@ -3,7 +3,6 @@ package io.github.pho001.synaptik.extensions.workbench.model;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.DiagramStyle;
 import io.github.pho001.synaptik.extensions.workbench.ui.graph.NetworkBlockStyle;
 import io.github.pho001.synaptik.graph.ir.Graph;
-import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
@@ -38,7 +37,6 @@ import org.eclipse.elk.graph.util.ElkGraphUtil;
 /** Builds one scope from declared NN metadata and asks ELK to lay it out. */
 final class NetworkLayout {
     static final int PADDING = 18;
-    static final int GROUP_HEADER = 35, GROUP_INSET = 12;
     private static final Pattern KERNEL_FIELDS = Pattern.compile("\\b(kernel(?:Depth|Height|Width)?)=([1-9][0-9]*)(?=[,\\]])");
 
     private final ElkNode graph = ElkGraphUtil.createGraph();
@@ -46,21 +44,13 @@ final class NetworkLayout {
     private final Set<ElkEdge> annotations = new HashSet<>();
     private final PortSide inSide;
     private final PortSide outSide;
-    private final Direction direction;
-    private final Set<String> expanded;
-    private final Map<String, Map<String, Point>> placements;
     private final boolean orderedPorts;
-    private int operationNodes;
 
     static final class ScopeLimit extends IllegalArgumentException {
         ScopeLimit(String message) { super(message); }
     }
 
-    private NetworkLayout(Direction direction, Set<String> expanded, Map<String, Map<String, Point>> placements,
-                          boolean orderedPorts) {
-        this.direction = direction;
-        this.expanded = expanded;
-        this.placements = placements;
+    private NetworkLayout(Direction direction, boolean orderedPorts) {
         this.orderedPorts = orderedPorts;
         inSide = direction == Direction.RIGHT ? PortSide.WEST : PortSide.NORTH;
         outSide = direction == Direction.RIGHT ? PortSide.EAST : PortSide.SOUTH;
@@ -73,16 +63,7 @@ final class NetworkLayout {
     }
 
     static Result compute(ModelStructure scope, Direction direction) {
-        return compute(scope, direction, Set.of());
-    }
-
-    static Result compute(ModelStructure scope, Direction direction, Set<String> expanded) {
-        return compute(scope, direction, expanded, Map.of());
-    }
-
-    static Result compute(ModelStructure scope, Direction direction, Set<String> expanded,
-                          Map<String, Map<String, Point>> placements) {
-        var layout = new NetworkLayout(direction, expanded, placements, false);
+        var layout = new NetworkLayout(direction, false);
         layout.build(scope);
         return layout.finish(Map.of(), Map.of());
     }
@@ -97,14 +78,14 @@ final class NetworkLayout {
 
     static Result compute(AuthoredRegion region, Direction direction, Set<AuthoredRegion.Inlet> disconnected,
                           ModelStructure focus, int focusedOperand, AuthoredPorts ports) {
-        var layout = new NetworkLayout(direction, Set.of(), Map.of(), true);
+        var layout = new NetworkLayout(direction, true);
         var authored = layout.new Authored(region, disconnected, focus, focusedOperand, ports);
         authored.build();
         return layout.finish(Map.copyOf(authored.valuesByPort), Map.copyOf(authored.portsByHiddenAlias));
     }
 
     static Result compute(AuthoredRegion.View view, Direction direction) {
-        var layout = new NetworkLayout(direction, Set.of(), Map.of(), true);
+        var layout = new NetworkLayout(direction, true);
         var authored = layout.new Authored(view.region, Set.of(), null, -1, view.ports);
         authored.build(view);
         return layout.finish(Map.copyOf(authored.valuesByPort), Map.copyOf(authored.portsByHiddenAlias));
@@ -304,7 +285,7 @@ final class NetworkLayout {
                     opaque(scope, input, output, blocks);
                 }
             }
-            case "Wired", "Group" -> wired(scope, input, output, blocks);
+            case "Wired" -> wired(scope, input, output, blocks);
             default -> opaque(scope, input, output, blocks);
         }
     }
@@ -358,10 +339,7 @@ final class NetworkLayout {
         String prefix = scopeName.substring(0, scopeName.lastIndexOf('/') + 1);
         for (var block : blocks) {
             String name = block.structure().layer().name();
-            var attributes = block.structure().attributes();
-            boolean onnx = attributes.containsKey("onnxNode") || attributes.containsKey("onnxGroup")
-                    || attributes.containsKey("onnxInitializer");
-            previous.put(!onnx && name.startsWith(prefix) ? name.substring(prefix.length()) : name, block);
+            previous.put(name.startsWith(prefix) ? name.substring(prefix.length()) : name, block);
         }
         for (var block : blocks)
             for (int i = 0; i < block.inputs().size(); i++)
@@ -415,11 +393,8 @@ final class NetworkLayout {
         var layer = structure.layer();
         String name = layer.name();
         if (name.endsWith("/model")) name = name.substring(0, name.length() - "/model".length());
-        String title = structure.attributes().containsKey("onnxGroup") || layer.kind().equals("ScopeOutput")
+        String title = layer.kind().equals("ScopeOutput")
                 ? name : name.substring(name.lastIndexOf('/') + 1);
-        String initializer = structure.attributes().get("onnxInitializer");
-        if (initializer != null)
-            title = initializer.substring(Math.max(initializer.lastIndexOf('/'), initializer.lastIndexOf('.')) + 1);
         String kind = switch (layer.kind()) {
             case "ResidualAdd", "ADD" -> "Add";
             case "CONCAT" -> "Concat";
@@ -445,26 +420,15 @@ final class NetworkLayout {
     private Node add(String title, String kind, List<TensorDescriptor> inputs, List<TensorDescriptor> outputs,
                      ModelStructure structure, int firstOperand, List<String> boundaryNames) {
         var style = ModelLayerCatalog.styleOf(structure);
-        if (style != NetworkBlockStyle.INITIALIZER && operationNodes++ >= 256)
+        if (nodes.size() >= 256)
             throw new ScopeLimit("This scope exceeds 256 nodes.");
         var geometry = ElkGraphUtil.createNode(graph);
         geometry.setIdentifier("n" + nodes.size());
         double portSpan = 9.0 * Math.max(inputs.size(), outputs.size()) + 8;
-        Result contents = style == NetworkBlockStyle.GROUP && expanded.contains(structure.layer().name())
-                ? compute(structure, direction, expanded, placements) : null;
-        int width = switch (style) {
-            case GROUP -> 161;
-            case INITIALIZER -> 154;
-            case null, default -> 112;
-        };
-        int height = style == null || style == NetworkBlockStyle.GROUP ? 54 : 67;
+        int width = 112;
+        int height = style == null ? 54 : 67;
         if (inSide == PortSide.WEST) geometry.setDimensions(width, Math.max(height, portSpan));
         else geometry.setDimensions(Math.max(width, portSpan), height);
-        if (contents != null) {
-            var size = contents.canvasSize(placements.getOrDefault(structure.layer().name(), Map.of()));
-            geometry.setDimensions(Math.max(geometry.getWidth(), size.width + 2 * GROUP_INSET),
-                    Math.max(geometry.getHeight(), size.height + GROUP_HEADER + GROUP_INSET));
-        }
         geometry.setProperty(CoreOptions.PORT_CONSTRAINTS, orderedPorts ? PortConstraints.FIXED_ORDER : PortConstraints.FIXED_SIDE);
         for (int i = 0; i < inputs.size(); i++) {
             var port = port(geometry, inSide);
@@ -476,7 +440,7 @@ final class NetworkLayout {
             if (orderedPorts) port.setProperty(CoreOptions.PORT_INDEX, outSide == PortSide.SOUTH
                     ? inputs.size() + outputs.size() - i - 1 : i);
         }
-        var node = new Node(geometry, title, kind, inputs, outputs, structure, parameters(structure), style, contents, firstOperand,
+        var node = new Node(geometry, title, kind, inputs, outputs, structure, parameters(structure), style, firstOperand,
                 boundaryNames);
         nodes.add(node);
         return node;
@@ -529,7 +493,6 @@ final class NetworkLayout {
         if (structure == null) return "";
         var layer = structure.layer();
         var options = structure.attributes();
-        if (options.containsKey("onnxInitializer")) return initializerDetails(layer.outputs().getFirst());
         return switch (layer.kind()) {
             case "Linear" -> pair(lastExtent(layer.inputs()), " → ", lastExtent(layer.outputs()));
             case "Conv1d" -> kernel(options, "Kernel ", "kernelWidth");
@@ -550,14 +513,6 @@ final class NetworkLayout {
                     pair(options.get("heads"), " ", "1".equals(options.get("heads")) ? "head" : "heads");
             default -> "";
         };
-    }
-
-    static String initializerDetails(TensorDescriptor descriptor) {
-        var type = descriptor.narrowInteger().map(Enum::name).or(() -> descriptor.encodedDataType().map(Enum::name))
-                .orElse(descriptor.dataType().name());
-        var shape = descriptor.shape().rank() == 0 ? "scalar"
-                : Arrays.stream(descriptor.shape().toLongArray()).mapToObj(Long::toString).collect(Collectors.joining(" × "));
-        return type.toLowerCase(java.util.Locale.ROOT) + " · " + shape;
     }
 
     private static String lastExtent(List<TensorDescriptor> ports) {
@@ -588,9 +543,9 @@ final class NetworkLayout {
 
     record Node(ElkNode geometry, String title, String kind, List<TensorDescriptor> inputs,
                 List<TensorDescriptor> outputs, ModelStructure structure, String displayParameters,
-                NetworkBlockStyle style, Result contents, int firstOperand, List<String> boundaryNames) {
+                NetworkBlockStyle style, int firstOperand, List<String> boundaryNames) {
         ElkPort output(int index) { return geometry.getPorts().get(inputs.size() + index); }
-        String name() { return structure == null ? title : structure.attributes().getOrDefault("onnxInitializer", structure.layer().name()); }
+        String name() { return structure == null ? title : structure.layer().name(); }
         String boundaryName(int index) { return boundaryNames.isEmpty() ? null : boundaryNames.get(index); }
         String portName(boolean output, int index) {
             var boundary = boundaryName(index);
@@ -609,10 +564,9 @@ final class NetworkLayout {
             }
             return (output ? "Output " : "Input ") + (index + 1);
         }
-        String displayTitle() { return kind.isEmpty() || kind.equals("Group") || style == NetworkBlockStyle.INITIALIZER ? title : kind; }
+        String displayTitle() { return kind.isEmpty() ? title : kind; }
         String displaySubtitle() {
-            if (kind.equals("Group")) return kind;
-            return kind.isEmpty() || style == NetworkBlockStyle.INITIALIZER || title.equals(kind) || title.matches("[0-9]+") ? "" : title;
+            return kind.isEmpty() || title.equals(kind) || title.matches("[0-9]+") ? "" : title;
         }
     }
 
@@ -622,8 +576,6 @@ final class NetworkLayout {
             // If the original operand was hidden behind this outlet, restore the exact boundary value.
             return portsByHiddenAlias.get(previous) == outlet ? previous : authoredOutlets.get(outlet);
         }
-
-        Dimension canvasSize() { return canvasSize(Map.of()); }
 
         Dimension canvasSize(Map<String, Point> placements) {
             double width = graph.getWidth(), height = graph.getHeight();

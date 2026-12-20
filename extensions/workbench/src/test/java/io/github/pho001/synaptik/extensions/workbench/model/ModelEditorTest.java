@@ -138,47 +138,51 @@ class ModelEditorTest {
         });
     }
 
-    @Test void opensBothFormatsInTheModelEditorAndSavesTheirOwnFormat(@TempDir Path temp) throws Exception {
+    @Test void opensAuthoredModelsForEditingAndSavesImportedInferenceAsANativeCapture(@TempDir Path temp) throws Exception {
         var nativePath = Path.of("examples/audio-classification/tone-classifier.synmodel");
-        var nativeSource = ModelEditor.readSource(nativePath, false);
+        var nativeSource = ModelFixtures.load(nativePath);
         var onnxPath = temp.resolve("classifier.onnx");
         Onnx.write(onnxPath, nativeSource.artifact());
-        var onnxSource = ModelEditor.readSource(onnxPath, false);
-
+        var imported = ModelFixtures.load(onnxPath);
+        assertNull(imported.origin());
+        var converted = temp.resolve("classifier.synmodel");
         SwingUtilities.invokeAndWait(() -> {
-            var nativeEditor = new ModelEditor(nativePath, nativeSource, () -> {});
-            var onnxEditor = new ModelEditor(onnxPath, onnxSource, () -> {});
+            var authored = new ModelEditor(nativePath, nativeSource, () -> {});
             try {
-                assertEquals(nativePath, nativeEditor.path());
-                assertEquals(onnxPath, onnxEditor.path());
-                for (var editor : List.of(nativeEditor, onnxEditor)) {
+                assertTrue(authored.editable());
+                assertEquals(nativePath, authored.path());
+                control(authored.view(), JButton.class, "Undo");
+                control(authored.view(), JTree.class, "Model catalog");
+            } finally { authored.close(); }
+        });
+
+        for (var path : List.of(onnxPath, converted)) {
+            var loaded = path.equals(onnxPath) ? imported : ModelFixtures.load(path);
+            assertEquals("Captured", loaded.definition().layer().kind());
+            assertEquals(imported.artifact().program(), loaded.artifact().program());
+            assertSnapshot(imported.artifact().state(), loaded.artifact().state());
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new ModelEditor(path, loaded, () -> {});
+                try {
+                    assertFalse(editor.editable());
+                    assertNull(editor.path());
                     assertEquals("Parameters", editor.inspector.getTitleAt(0));
                     assertEquals("Connections", editor.inspector.getTitleAt(1));
-                    control(editor.view(), JButton.class, "Undo");
                     control(editor.view(), JToggleButton.class, "Arrange →");
-                    control(editor.view(), JTree.class, "Model catalog");
                     control(editor.view(), javax.swing.JScrollPane.class, "Model canvas");
-                    var target = temp.resolve("saved" + editor.extension());
-                    assertDoesNotThrow(() -> editor.save(target));
-                    assertEquals(editor == onnxEditor ? onnxSource.getClass() : nativeSource.getClass(),
-                            assertDoesNotThrow(() -> ModelEditor.readSource(target, false)).getClass());
-                }
-                control(onnxEditor.view(), JToggleButton.class, "Show all initializers");
-                var converted = temp.resolve("classifier-from-onnx.synmodel");
-                assertDoesNotThrow(() -> onnxEditor.save(converted));
-                assertEquals(ModelEditor.EXTENSION, onnxEditor.extension());
-                assertEquals(converted, onnxEditor.path());
-                assertFalse(onnxEditor.needsSave());
-                assertTrue(assertDoesNotThrow(() -> Artifacts.hasHeader(converted)));
-                var loaded = assertDoesNotThrow(() -> ModelEditor.readSource(converted, false));
-                assertEquals(ModelEditor.OnnxSource.class, loaded.getClass());
-                assertEquals(onnxSource.artifact().program().inputNames(),
-                        assertDoesNotThrow(() -> ModelFile.read(converted, false)).model().program().inputNames());
-            } finally {
-                nativeEditor.close();
-                onnxEditor.close();
-            }
-        });
+                    button(canvas(editor), "Output").doClick(0);
+                    var output = imported.artifact().program().outputNames().getFirst();
+                    assertTrue(components(editor.connections).filter(JLabel.class::isInstance)
+                            .map(JLabel.class::cast).anyMatch(label -> label.getText().startsWith(output + " · ")));
+                    if (path.equals(onnxPath)) {
+                        assertDoesNotThrow(() -> editor.save(converted));
+                        assertEquals(converted, editor.path());
+                        assertFalse(editor.needsSave());
+                    }
+                } finally { editor.close(); }
+            });
+            if (path.equals(onnxPath)) Files.delete(onnxPath);
+        }
     }
 
     @Test void migratesArchivedGustyV5WithoutLosingPortsWeightsPredictionOrEditing(@TempDir Path temp) throws Exception {
@@ -2116,7 +2120,6 @@ class ModelEditorTest {
         var model = Model.builder().input(DataType.FLOAT32, 1, 2).named("source").linear(1).build();
         var onnx = temp.resolve("source.onnx");
         Onnx.write(onnx, ModelPreparation.inference(model, model.initialState()));
-        var imported = ModelEditor.readSource(onnx, false);
         var original = onnx;
         if (captured) {
             original = temp.resolve("captured.synmodel");
@@ -2134,9 +2137,9 @@ class ModelEditorTest {
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(originalPath, source, () -> {});
             try {
+                assertFalse(editor.editable());
+                assertTrue(editor.status.getText().contains("read only"));
                 if (captured) {
-                    assertFalse(editor.editable());
-                    assertTrue(editor.status.getText().contains("read only"));
                     assertTrue(components(editor.view()).noneMatch(JTree.class::isInstance));
                     button(canvas(editor), "Input").doClick(0);
                     control(editor.view(), JToggleButton.class, "Arrange →").doClick(0);
@@ -2144,7 +2147,7 @@ class ModelEditorTest {
                             .anyMatch(label -> label.getText().startsWith("captured input · FLOAT32")));
                     assertFalse(editor.needsSave());
                     assertDoesNotThrow(() -> editor.save(copy));
-                } else assertTrue(editor.editable());
+                }
                 var replacement = replacementEditor(editor);
                 try {
                     assertThrows(IOException.class, () -> replacement.save(originalPath));

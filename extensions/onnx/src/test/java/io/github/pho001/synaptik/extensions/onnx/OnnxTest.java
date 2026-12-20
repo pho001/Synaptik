@@ -4,10 +4,12 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
+import io.github.pho001.synaptik.artifact.StatefulTraining;
+import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto.AttributeType;
+import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.GraphProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ModelProto;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.NodeProto;
@@ -18,14 +20,17 @@ import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.ValueInfoPro
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateCapture;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
 import io.github.pho001.synaptik.nn.model.ModelStructure;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
 import io.github.pho001.synaptik.runtime.Runtimes;
+import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateRole;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
+import io.github.pho001.synaptik.tensor.dtype.ScalarValue;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
@@ -160,6 +165,93 @@ class OnnxTest {
         assertEquals(StateRole.BUFFER, entry.role());
         assertEquals(expected.descriptor(), entry.descriptor());
         assertEquals(-1L, expected.data().mismatch(model.state().data(name)), name);
+    }
+
+    @Test void projectsImportedTrainingForInferenceAndResumesUpdatedWeights() throws Exception {
+        var original = importAdd(true);
+        var prediction = directory.resolve("prediction.synmodel");
+        var updated = directory.resolve("updated.synmodel");
+        var input = List.of(HostValue.floats(Shape.of(2), 2, 3));
+        assertEquals("external_update",
+                original.program().statefulTraining().orElseThrow().algorithms().getFirst().name());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var execution = Execution.on(runtime);
+            try (var session = execution.load(original).compileInference()) {
+                session.save(prediction);
+            }
+            assertTrue(Artifacts.load(prediction).program().statefulTraining().isEmpty());
+            try (var session = execution.load(prediction).compileInference()) {
+                assertArrayEquals(new float[]{3, 4}, session.run(input).getFirst().toFloatArray());
+            }
+            try (var session = execution.statefulTraining(original)) {
+                session.step(0, input);
+                Artifacts.save(updated, session.artifact());
+            }
+            try (var resumed = execution.statefulTraining(Artifacts.load(updated))) {
+                assertArrayEquals(new float[]{9, 10}, resumed.predict(input).getFirst().toFloatArray());
+            }
+        }
+    }
+
+    @Test void nativeCopiesPreserveRestoredWeightsSpecializationAndPublicNames() throws Exception {
+        var original = importAdd(false);
+        var shape = ((ValueType.Tensor) original.program().inputTypes().getFirst()).descriptor().shape();
+        var axis = assertInstanceOf(DynamicDimension.class, shape.dimension(0));
+        var bindings = new ShapeBindings(Map.of(axis, 2L));
+        var changed = directory.resolve("changed.synmodel");
+        var restored = directory.resolve("restored.synmodel");
+        var specialized = directory.resolve("specialized.synmodel");
+        var name = original.state().schema().entries().getFirst().name();
+        var replacement = StateSnapshot.of(original.state().schema(),
+                Map.of(name, HostValue.floats(Shape.scalar(), 7).toByteArray()));
+
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            var execution = Execution.on(runtime);
+            try (var session = execution.load(original).constrainShapes(bindings).compileInference()) {
+                session.restore(replacement);
+                session.save(changed);
+                session.restore(original.state());
+                session.save(restored);
+            }
+            var input = List.of(HostValue.floats(Shape.of(2), 2, 3));
+            try (var session = execution.load(changed).compileInference()) {
+                assertArrayEquals(new float[]{9, 10}, session.run(input).getFirst().toFloatArray());
+            }
+            try (var session = execution.load(restored).compileInference()) {
+                assertArrayEquals(new float[]{3, 4}, session.run(input).getFirst().toFloatArray());
+            }
+            try (var session = execution.load(original).shapes(bindings).compileInference()) {
+                session.save(specialized);
+            }
+        }
+        assertEquals(bindings.dimensions(), Artifacts.load(specialized).program().dimensions());
+        var relabeled = directory.resolve("relabeled.synmodel");
+        var renamed = original.program().withPortNames(List.of("new_features"), original.program().outputNames());
+        Artifacts.save(relabeled, new ModelArtifact(renamed, original.state(), original.storedValues()));
+        assertEquals(List.of("new_features"), Artifacts.load(relabeled).program().inputNames());
+    }
+
+    private ModelArtifact importAdd(boolean trainable) throws IOException {
+        var input = Tensor.input(DataType.FLOAT32, Shape.ofDimensions(new DynamicDimension("items")));
+        var weight = Tensor.input(DataType.FLOAT32, Shape.scalar());
+        var schema = new StateSchema(List.of(new StateEntry("weight", StateRole.PARAMETER, weight.descriptor())));
+        var graph = StateCapture.capture(CaptureRequest.forward(List.of(input.add(weight))).withInputs(List.of(input, weight)),
+                schema, Map.of("weight", weight), Map.of());
+        var program = new ModelProgram(graph, Optional.empty(), Map.of())
+                .withPortNames(List.of("features"), List.of("prediction"));
+        if (trainable) {
+            var next = weight.add(ScalarValue.float32(6));
+            var step = StatefulTraining.capture(schema, Map.of(program.inputNames().getFirst(), input),
+                    Map.of("weight", weight), Map.of("training_output", next), Map.of("weight", next));
+            var initialize = StatefulTraining.capture(schema, Map.of(), Map.of("weight", weight), Map.of(),
+                    Map.of("weight", Tensor.scalar(ScalarValue.float32(1))));
+            program = program.withStatefulTraining(new StatefulTraining(schema, Map.of(),
+                    List.of(new StatefulTraining.Algorithm("external_update", Optional.of(initialize), Optional.of(step)))));
+        }
+        var state = StateSnapshot.of(schema, Map.of("weight", HostValue.floats(Shape.scalar(), 1).toByteArray()));
+        var onnx = directory.resolve("add.onnx");
+        Onnx.write(onnx, new ModelArtifact(program, state));
+        return Onnx.read(onnx);
     }
 
     @Test void reportsUnsupportedOperatorAndRejectsContradictoryExternalWeights() throws Exception {

@@ -21,8 +21,6 @@ import io.github.pho001.synaptik.execution.run.TrainingBatch;
 import io.github.pho001.synaptik.execution.run.TrainingRunner;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;
 import io.github.pho001.synaptik.extensions.catalog.LayerPreset;
-import io.github.pho001.synaptik.extensions.onnx.Onnx;
-import io.github.pho001.synaptik.extensions.onnx.OnnxDocument;
 import io.github.pho001.synaptik.graph.ir.GraphOperation;
 import io.github.pho001.synaptik.graph.ir.ValueId;
 import io.github.pho001.synaptik.nn.initialization.InitializationOptions;
@@ -508,12 +506,12 @@ class StudioWorkflowTest {
 
     @Test void capturedTopKReconnectionShowsTheNewOutputTypeBeforeSaveAndAfterReopen() throws Exception {
         Path source = directory.resolve("captured-top-k.synmodel"), target = directory.resolve("captured-indices.synmodel");
-        var embedded = packCapturedTopK(source);
+        var captured = saveCapturedTopK(source);
         var token = Artifacts.versionToken(source);
         var original = ArtifactInspection.open(source);
         Path copy = directory.resolve("inference-copy.synmodel");
         original.document().saveAs(original.options(), 'i', copy);
-        assertTrue(embedded.sameSource(OnnxDocument.openEmbedded(copy, Artifacts.load(copy)).orElseThrow()));
+        assertEquals(captured, Artifacts.load(copy).program());
 
         try (var io = inspect(source)) {
             io.await("Selected N0", 0);
@@ -538,9 +536,8 @@ class StudioWorkflowTest {
         }
 
         assertEquals(token, Artifacts.versionToken(source));
-        assertTrue(embedded.sameSource(OnnxDocument.openEmbedded(source, Artifacts.load(source)).orElseThrow()));
+        assertEquals(captured, Artifacts.load(source).program());
         var reopened = Artifacts.load(target);
-        assertTrue(OnnxDocument.openEmbedded(target, reopened).isEmpty());
         var indices = new ValueType.Tensor(new TensorDescriptor(DataType.INT64, Shape.of(1, 2)));
         assertEquals(List.of(indices, indices), reopened.program().outputTypes());
         assertEquals(List.of("values", "indices"), reopened.program().outputNames());
@@ -563,9 +560,9 @@ class StudioWorkflowTest {
         }
     }
 
-    @Test void restoringOriginalCapturedOutputsBeforeSavingKeepsEditableOnnx() throws Exception {
+    @Test void restoringCapturedOutputsBeforeSavingPreservesValuesAndIndices() throws Exception {
         Path source = directory.resolve("captured-top-k.synmodel"), target = directory.resolve("restored-top-k.synmodel");
-        var embedded = packCapturedTopK(source);
+        var captured = saveCapturedTopK(source);
         var token = Artifacts.versionToken(source);
         try (var io = inspect(source)) {
             io.await("Selected N0", 0);
@@ -584,18 +581,25 @@ class StudioWorkflowTest {
         }
 
         assertEquals(token, Artifacts.versionToken(source));
-        assertTrue(embedded.sameSource(OnnxDocument.openEmbedded(target, Artifacts.load(target)).orElseThrow()));
+        var restored = Artifacts.load(target);
+        assertEquals(captured.outputNames(), restored.program().outputNames());
+        assertEquals(captured.outputTypes(), restored.program().outputTypes());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.defaults());
+             var compiled = Execution.on(runtime).load(restored).compileInference()) {
+            var results = compiled.run(List.of(HostValue.ints(Shape.of(1, 4), 2, 9, -3, 5)));
+            assertArrayEquals(new int[]{9, 5}, results.getFirst().toIntArray());
+            assertArrayEquals(new long[]{1, 3}, results.getLast().toLongArray());
+        }
     }
 
-    private OnnxDocument packCapturedTopK(Path destination) throws IOException {
-        Path onnx = directory.resolve("top-k.onnx");
+    private ModelProgram saveCapturedTopK(Path destination) throws IOException {
         var input = new TensorDescriptor(DataType.INT32, Shape.of(1, 4));
         var topK = Selection.topK("top-k", input, 2, -1, PrecisionPolicy.FLOAT32);
         var inference = ModelPreparation.inference(topK, topK.initialState()).program().inference();
         var captured = new ModelProgram(inference, Optional.empty(), Map.of())
                 .withPortNames(List.of("input"), List.of("values", "indices"));
-        Onnx.write(onnx, new ModelArtifact(captured, topK.initialState()));
-        return OnnxDocument.open(onnx, false).saveSynaptik(destination);
+        Artifacts.save(destination, new ModelArtifact(captured, topK.initialState()));
+        return captured;
     }
 
     @Test void capturedReplacementKeepsTheNamedSignatureWithoutOverwritingOrInheritingState() throws Exception {

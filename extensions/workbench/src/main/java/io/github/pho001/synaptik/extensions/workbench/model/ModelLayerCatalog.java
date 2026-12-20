@@ -143,42 +143,15 @@ enum ModelLayerCatalog {
         };
     }
 
-    String onnxOperator() {
-        return switch (this) {
-            case LINEAR -> "Gemm";
-            case RELU -> "Relu";
-            case LEAKY_RELU -> "LeakyRelu";
-            case BATCH_NORM -> "BatchNormalization";
-            case LAYER_NORM -> "LayerNormalization";
-            case PERMUTE -> "Transpose";
-            case EXPAND_DIMS -> "Unsqueeze";
-            case SELECT, LAST_TIME_STEP -> "Gather";
-            case SUBTRACT -> "Sub";
-            case MULTIPLY -> "Mul";
-            case DIVIDE -> "Div";
-            case GREATER_THAN -> "Greater";
-            case WHILE -> "Loop";
-            default -> label.replace(" ", "");
-        };
-    }
-
     @Override public String toString() { return label; }
 
     private static final Set<String> CONTROL = Set.of("Conditional", "If", "While", "Loop", "Scan", "Repeat");
-    private static final Set<String> ONNX_LAYER_KINDS = Set.of("Conv", "ConvTranspose", "Gemm", "MaxPool", "AveragePool",
-            "GlobalAveragePool", "GlobalMaxPool", "InstanceNormalization", "GroupNormalization", "HardSigmoid", "HardSwish");
     private static final Set<String> NATIVE_OP_KINDS = Set.of("sliceaxis", "scaleshift", "matmul", "residualadd");
 
     static NetworkBlockStyle styleOf(ModelStructure structure) {
         if (structure == null) return null;
-        if (structure.attributes().containsKey("onnxInitializer")) return INITIALIZER;
         String kind = structure.layer().kind();
-        if (kind.equals("Group")) return GROUP;
         if (CONTROL.contains(kind)) return FLOW;
-        if (structure.attributes().containsKey("onnxNode")) {
-            return ONNX_LAYER_KINDS.contains(kind) || Arrays.stream(ModelLayerCatalog.values())
-                    .anyMatch(entry -> entry.section() == ModelLayerCatalog.Section.LAYERS && entry.onnxOperator().equals(kind)) ? LAYER : OP;
-        }
         String normalized = kind.toLowerCase(Locale.ROOT);
         return NATIVE_OP_KINDS.contains(normalized) || Arrays.stream(ModelLayerCatalog.values())
                 .anyMatch(entry -> entry.section() == ModelLayerCatalog.Section.TENSOR_OPS

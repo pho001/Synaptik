@@ -62,7 +62,7 @@ import javax.swing.undo.AbstractUndoableEdit;
 import org.eclipse.elk.core.options.Direction;
 
 /** Authored graph commands plus document-only placement and incomplete connections. */
-final class AuthoredModel implements ModelEditor.Content {
+final class AuthoredModel implements ModelEditor.GraphContent {
     private static final String INITIALIZER = "synaptik.init.";
     private static final String ROOT_INPUTS = "model-inputs";
     private static final int FOCUS_INLET_LIMIT = 16;
@@ -146,7 +146,7 @@ final class AuthoredModel implements ModelEditor.Content {
         opened = loaded;
         checkpoint = loaded.checkpoint();
         var artifact = loaded.artifact();
-        path = hasTraining(artifact) ? null : editor.source();
+        path = loaded.origin() == null || hasTraining(artifact) ? null : editor.source();
         draft = new Draft(artifact, loaded.revision(), layoutOf(artifact), inputBindings(artifact), Set.of(), null);
         if (loaded.origin() != null) {
             saved = draft;
@@ -200,8 +200,7 @@ final class AuthoredModel implements ModelEditor.Content {
     }
 
     @Override public JComponent canvas() { return view; }
-    @Override public boolean editable() { return true; }
-    @Override public String catalogHint() {
+    String catalogHint() {
         return "Drop on empty canvas to place before wiring, or on a connection to insert. "
                 + "Insertion can add named model inputs for extra layer ports.";
     }
@@ -229,7 +228,7 @@ final class AuthoredModel implements ModelEditor.Content {
         return renderer;
     }
 
-    @Override public void catalogActions(JPanel toolbar, JPanel actions) {
+    void catalogActions(JPanel toolbar, JPanel actions) {
         catalogOutput.setRenderer(literalLabels());
         catalogOutput.getAccessibleContext().setAccessibleName("Catalog output");
         catalogOutputRow.setVisible(false);
@@ -241,7 +240,7 @@ final class AuthoredModel implements ModelEditor.Content {
         actions.add(catalogResultRow, 1);
     }
 
-    @Override public void updateCatalogActions() {
+    void updateCatalogActions() {
         var block = editor.catalogSelection();
         var next = !canDrag(block) ? List.<CatalogOutput>of() : editableOutputSlots().stream()
                 .filter(slot -> eligiblePublication(block, slot)).map(slot -> new CatalogOutput(slot, outputName(slot))).toList();
@@ -294,17 +293,17 @@ final class AuthoredModel implements ModelEditor.Content {
         return null;
     }
 
-    @Override public boolean canAdd(ModelLayerCatalog block) {
+    boolean canAdd(ModelLayerCatalog block) {
         if (!canDrag(block)) return false;
         for (int index : editableOutputSlots()) if (eligiblePublication(block, index)) return true;
         return false;
     }
 
-    @Override public boolean canDrag(ModelLayerCatalog block) {
+    boolean canDrag(ModelLayerCatalog block) {
         return block != null && editableTopologyRoot();
     }
 
-    @Override public void addLayer(ModelLayerCatalog block) {
+    void addLayer(ModelLayerCatalog block) {
         if (catalogOutput.getSelectedItem() instanceof CatalogOutput target) {
             var layer = publicationLayer(block, target.index());
             if (layer == null) return;
@@ -349,7 +348,7 @@ final class AuthoredModel implements ModelEditor.Content {
         }).orElse(null);
     }
 
-    @Override public CatalogDrag.Target dropTarget(ModelLayerCatalog block, MouseEvent event) {
+    CatalogDrag.Target dropTarget(ModelLayerCatalog block, MouseEvent event) {
         if (!canDrag(block)) return null;
         var canvas = CatalogDrag.canvasAt(viewport, event, NetworkCanvas.class);
         if (canvas == null) return null;
@@ -696,7 +695,7 @@ final class AuthoredModel implements ModelEditor.Content {
                 selection = node == null ? null : NetworkCanvas.id(node);
                 if (viewport.getViewport().getView() instanceof NetworkCanvas current) showInspector(current, node);
             }, placements, new NetworkCanvas.Editing((from, into) -> connect(result, from, into), this::disconnect,
-                    node -> delete(node.structure()), this::place, () -> true,
+                    node -> delete(node.structure()), this::place,
                     (from, into) -> canConnect(result, from, into),
                     this::disconnected, node -> node.structure() != null, this::editableInlet));
             canvas.showLayerDetails(editor.layerDetails.isSelected());
@@ -1479,8 +1478,6 @@ final class AuthoredModel implements ModelEditor.Content {
 
     private static void removePlacement(ModelStructure use, Map<String, Point> positions) {
         use.useId().ifPresent(id -> positions.remove("use/" + id));
-        if (use.attributes().containsKey("onnxNode") && use.attributes().containsKey("outputName/0"))
-            positions.remove("value/" + use.attributes().get("outputName/0"));
         for (var child : use.children()) removePlacement(child, positions);
     }
 

@@ -25,7 +25,6 @@ import io.github.pho001.synaptik.execution.run.RunStage;
 import io.github.pho001.synaptik.execution.run.ValidationMonitor;
 import io.github.pho001.synaptik.execution.run.ValidationProgress;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
-import io.github.pho001.synaptik.extensions.onnx.OnnxDocument;
 import io.github.pho001.synaptik.graph.capture.CapturedGraph;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.StateBinding;
@@ -132,7 +131,7 @@ class ArtifactInspectionTest {
                 inspection.roots().stream().map(ArtifactInspection.Region::path).toList());
     }
 
-    @Test void nativeInferenceExportDetachesTheTrainingSourceButKeepsWeightsAndMetadata() throws Exception {
+    @Test void nativeInferenceExportOmitsTrainingButKeepsWeightsAndMetadata() throws Exception {
         var weighted = ModelInspectionFixture.weightedModel(2);
         var empty = new StateSchema(List.of());
         var input = ((ValueType.Tensor) weighted.program().inputTypes().getFirst()).descriptor();
@@ -145,29 +144,25 @@ class ArtifactInspectionTest {
         var metadata = new ModelMetadata("weighted", "test producer", "1", "example", 2, "model description",
                 Map.of("license", "test"), "graph description", Map.of("purpose", "test"));
         var program = weighted.program().withStatefulTraining(training).withMetadata(metadata);
-        Path onnx = directory.resolve("training.onnx"), source = directory.resolve("training.synmodel");
-        Onnx.write(onnx, new ModelArtifact(program, weighted.state()));
-        var embedded = OnnxDocument.open(onnx, false).saveSynaptik(source);
-        var token = Artifacts.versionToken(source);
+        Path source = directory.resolve("training.synmodel");
+        var token = Artifacts.save(source, new ModelArtifact(program, weighted.state()));
 
         var opened = ArtifactInspection.open(source);
         Path copy = directory.resolve("training-copy.synmodel"), target = directory.resolve("inference.synmodel");
         opened.document().saveAs(opened.options(), 'm', copy);
         var copyModel = Artifacts.load(copy);
-        assertTrue(embedded.sameSource(OnnxDocument.openEmbedded(copy, copyModel).orElseThrow()));
+        assertEquals(program, copyModel.program());
         assertEquals("external_update", copyModel.program().statefulTraining().orElseThrow().algorithms().getFirst().name());
 
         var saved = opened.document().saveAs(opened.options(), 'i', target, null, Onnx.ExportOptions.DEFAULT);
         assertEquals(List.of("algorithm 'external_update' update"), saved.omittedPhases());
         var projected = Artifacts.load(saved.path());
         assertTrue(projected.program().statefulTraining().isEmpty());
-        assertTrue(OnnxDocument.openEmbedded(saved.path(), projected).isEmpty());
         assertEquals(metadata, projected.program().metadata().orElseThrow());
         var originalState = opened.document().model().state();
         var weights = projected.state().schema().entries().getFirst().name();
         assertEquals(-1L, originalState.data(weights).mismatch(projected.state().data(weights)));
         assertEquals(token, Artifacts.versionToken(source));
-        assertTrue(embedded.sameSource(OnnxDocument.openEmbedded(source, Artifacts.load(source)).orElseThrow()));
     }
 
     @Test void structuredTrainingShowsTypedDefaultsAndDoesNotListPrivateStorageAsInputs() throws Exception {

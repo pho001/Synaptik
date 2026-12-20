@@ -1,15 +1,12 @@
 package io.github.pho001.synaptik.extensions.workbench.model;
 
 import com.formdev.flatlaf.util.SystemInfo;
-import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.ArtifactPaths;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
-import io.github.pho001.synaptik.execution.run.RunFiles;
-import io.github.pho001.synaptik.extensions.onnx.OnnxDocument;
 import io.github.pho001.synaptik.extensions.workbench.WorkbenchDocument;
 import io.github.pho001.synaptik.extensions.workbench.ui.SwingControls;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
@@ -26,7 +23,6 @@ import java.awt.GridLayout;
 import java.awt.event.ActionEvent;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
-import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
@@ -55,9 +51,8 @@ import org.eclipse.elk.core.options.Direction;
 
 public final class ModelEditor implements WorkbenchDocument {
     public static final String EXTENSION = ".synmodel";
-    public static final String ONNX_EXTENSION = ".onnx";
 
-    public sealed interface Source permits Loaded, OnnxSource, StructuredSource {
+    public sealed interface Source permits Loaded, StructuredSource {
         ModelArtifact artifact();
     }
 
@@ -67,10 +62,6 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     record StructuredSource(ModelArtifact artifact, ModelFile.Origin origin) implements Source {}
-
-    record OnnxSource(OnnxDocument document, String version) implements Source {
-        @Override public ModelArtifact artifact() { return document.model(); }
-    }
 
     public record InputFeatures(String source, io.github.pho001.synaptik.tensor.shape.Shape shape) {}
 
@@ -90,34 +81,20 @@ public final class ModelEditor implements WorkbenchDocument {
 
     interface DocumentContent {
         JComponent canvas();
-        boolean editable();
         Path path();
         boolean needsSave();
         void save(Path path) throws IOException;
-        default void close() {}
     }
 
     interface GraphContent extends DocumentContent {
         Direction direction();
         void arrange(Direction direction);
         void showLayerDetails(boolean show);
-        default boolean busy() { return false; }
         InputSignature inputSignature();
-    }
-
-    interface Content extends GraphContent {
-        default boolean canAdd(ModelLayerCatalog block) { return editable() && !busy() && block != null; }
-        default boolean canDrag(ModelLayerCatalog block) { return canAdd(block); }
-        default String catalogHint() { return "Add a block to the canvas or drag it onto a connection to insert it"; }
-        void addLayer(ModelLayerCatalog block);
-        CatalogDrag.Target dropTarget(ModelLayerCatalog block, MouseEvent event);
-        default void catalogActions(JPanel toolbar, JPanel actions) {}
-        default void updateCatalogActions() {}
     }
 
     private final Path source;
     private final List<Path> protectedSources;
-    private final String extension;
     private final Runnable changed;
     private final JPanel root = new JPanel(new BorderLayout());
     private final JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 4));
@@ -141,24 +118,14 @@ public final class ModelEditor implements WorkbenchDocument {
 
     public static boolean accepts(Path source) {
         var name = source.getFileName().toString().toLowerCase(Locale.ROOT);
-        return name.endsWith(EXTENSION) || name.endsWith(ONNX_EXTENSION);
+        return name.endsWith(EXTENSION) || ModelFile.isOnnx(source);
     }
 
     public static Source readSource(Path source, boolean repairOnnxBatch) throws IOException {
-        if (ModelFile.isOnnx(source)) return new OnnxSource(OnnxDocument.open(source, repairOnnxBatch), null);
-        var document = ModelFile.documentPath(source);
-        var opened = Artifacts.open(document);
-        var artifact = opened.artifact();
-        var version = opened.version();
-        if (artifact.program().source().isEmpty() && artifact.runSection().isEmpty()) {
-            var embedded = OnnxDocument.openEmbedded(source, artifact);
-            if (embedded.isPresent()) return new OnnxSource(embedded.orElseThrow(), version);
-        }
-        var origin = new ModelFile.Origin(document, version, artifact);
-        if (artifact.program().structuredInference().isPresent()) return new StructuredSource(artifact, origin);
-        var checkpoint = artifact.program().source().isPresent() && artifact.runSection().isPresent()
-                ? RunFiles.decode(opened, document).orElseThrow() : null;
-        return new Loaded(artifact, ModelRevision.open(artifact), origin, checkpoint);
+        var file = ModelFile.read(source, repairOnnxBatch);
+        var artifact = file.model();
+        if (artifact.program().structuredInference().isPresent()) return new StructuredSource(artifact, file.origin());
+        return new Loaded(artifact, ModelRevision.open(artifact), file.origin(), file.checkpoint());
     }
 
     public static ModelEditor promptNewModel(Component owner, Runnable changed) {
@@ -193,7 +160,7 @@ public final class ModelEditor implements WorkbenchDocument {
     public ModelEditor replacementDraft(Runnable changed) {
         if (content instanceof StructuredModel)
             throw new IllegalStateException("The structured model has no editable tensor network to replace.");
-        if (!(content instanceof GraphContent graph) || graph.busy()) throw new IllegalStateException("No model is ready to replace.");
+        if (!(content instanceof GraphContent graph)) throw new IllegalStateException("No model is ready to replace.");
         var signature = graph.inputSignature();
         var paths = new LinkedHashSet<>(protectedSources);
         if (source != null) paths.add(source);
@@ -230,11 +197,9 @@ public final class ModelEditor implements WorkbenchDocument {
         this.source = source;
         this.protectedSources = protectedSources;
         this.changed = changed;
-        extension = source != null && ModelFile.isOnnx(source) ? ONNX_EXTENSION : EXTENSION;
         content = switch (loaded) {
             case Loaded synaptik -> synaptik.artifact().program().source().isPresent()
                     ? new AuthoredModel(this, synaptik, inputSources) : new CapturedModel(this, synaptik, inputSources);
-            case OnnxSource onnx -> new OnnxModel(this, onnx);
             case StructuredSource structured -> new StructuredModel(this, structured);
             case null -> null;
         };
@@ -247,7 +212,7 @@ public final class ModelEditor implements WorkbenchDocument {
         root.add(statusBar(), BorderLayout.SOUTH);
         if (content instanceof GraphContent graph) showContent(graph);
         else root.add(content.canvas(), BorderLayout.CENTER);
-        if (!(content instanceof Content graph)) {
+        if (!(content instanceof AuthoredModel graph)) {
             catalogDrag = null;
             updateControls();
             return;
@@ -276,11 +241,11 @@ public final class ModelEditor implements WorkbenchDocument {
         inspector.addTab("Connections", new JScrollPane(connections));
         inspector.setMinimumSize(new Dimension(275, 120));
         var center = SwingControls.split(graph.canvas(), inspector, .70, 635);
-        root.add(graph instanceof Content ? SwingControls.split(catalog, center, .0, 225) : center, BorderLayout.CENTER);
+        root.add(graph instanceof AuthoredModel ? SwingControls.split(catalog, center, .0, 225) : center, BorderLayout.CENTER);
     }
 
     private void addSelected(ModelLayerCatalog block) {
-        if (content instanceof Content graph && graph.canAdd(block)) graph.addLayer(block);
+        if (content instanceof AuthoredModel graph && graph.canAdd(block)) graph.addLayer(block);
     }
 
     ModelLayerCatalog catalogSelection() { return catalog.selected(); }
@@ -293,7 +258,7 @@ public final class ModelEditor implements WorkbenchDocument {
         tools.add(chooseSource);
         if (content == null) return tools;
         if (content instanceof GraphContent graph) {
-            if (graph instanceof Content) {
+            if (graph instanceof AuthoredModel) {
                 tools.add(undo);
                 tools.add(redo);
             }
@@ -327,10 +292,9 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     public void replaceNetworkWith(Runnable action) {
-        if (!(content instanceof GraphContent graph)) return;
+        if (!(content instanceof GraphContent)) return;
         replaceNetwork.setToolTipText("Start a separate model with the same inputs and no existing layers or weights");
         replaceNetwork.addActionListener(event -> action.run());
-        replaceNetwork.setEnabled(!graph.busy());
         toolbar.add(replaceNetwork, 1);
     }
 
@@ -365,7 +329,7 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     private void editHistory(boolean forward) {
-        if (!(content instanceof Content graph) || graph.busy()) return;
+        if (!(content instanceof AuthoredModel)) return;
         if (forward && history.canRedo()) history.redo();
         if (!forward && history.canUndo()) history.undo();
         updateControls();
@@ -373,12 +337,10 @@ public final class ModelEditor implements WorkbenchDocument {
 
     void updateControls() {
         if (content instanceof GraphContent graph) {
-            boolean ready = !graph.busy();
-            replaceNetwork.setEnabled(ready);
             (graph.direction() == Direction.RIGHT ? horizontal : vertical).setSelected(true);
-            if (graph instanceof Content editing) {
-                undo.setEnabled(ready && history.canUndo());
-                redo.setEnabled(ready && history.canRedo());
+            if (graph instanceof AuthoredModel editing) {
+                undo.setEnabled(history.canUndo());
+                redo.setEnabled(history.canRedo());
                 add.setEnabled(editing.canAdd(catalog.selected()));
                 editing.updateCatalogActions();
             }
@@ -392,12 +354,10 @@ public final class ModelEditor implements WorkbenchDocument {
         changed.run();
     }
 
-    public boolean editable() { return content != null && content.editable(); }
+    public boolean editable() { return content instanceof AuthoredModel; }
     public boolean hasModel() { return content != null; }
     public boolean hasSource() { return source != null; }
     public Path source() { return source; }
-    public String extension() { return path() == null ? extension : ModelFile.isOnnx(path()) ? ONNX_EXTENSION : EXTENSION; }
-    public boolean canSaveOnnx() { return content instanceof OnnxModel; }
 
     @Override public JPanel view() { return root; }
     @Override public void installSaveAction(Action action) { toolbar.add(new JButton(action), 0); }
@@ -416,6 +376,5 @@ public final class ModelEditor implements WorkbenchDocument {
     }
     @Override public void close() {
         if (catalogDrag != null) catalogDrag.cancel();
-        if (content != null) content.close();
     }
 }
