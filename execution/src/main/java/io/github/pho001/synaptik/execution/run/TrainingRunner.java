@@ -8,7 +8,7 @@ import io.github.pho001.synaptik.execution.StateSlice;
 import io.github.pho001.synaptik.execution.TrainingBuilder;
 import io.github.pho001.synaptik.execution.TrainingResult;
 import io.github.pho001.synaptik.execution.TrainingSession;
-import io.github.pho001.synaptik.execution.ArtifactPaths;
+import io.github.pho001.synaptik.artifact.ArtifactPaths;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.BFloat16Bits;
 import io.github.pho001.synaptik.tensor.dtype.Float16Bits;

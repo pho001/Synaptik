@@ -1,6 +1,6 @@
 package io.github.pho001.synaptik.extensions.studio;
 
-import io.github.pho001.synaptik.execution.ArtifactPaths;
+import io.github.pho001.synaptik.artifact.ArtifactPaths;
 import java.io.IOException;
 import java.nio.file.Path;
 

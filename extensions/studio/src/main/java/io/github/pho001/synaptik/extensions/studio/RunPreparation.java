@@ -2,7 +2,7 @@ package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
-import io.github.pho001.synaptik.execution.ArtifactPaths;
+import io.github.pho001.synaptik.artifact.ArtifactPaths;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.run.RunValidation;
 import io.github.pho001.synaptik.execution.run.BatchSource;

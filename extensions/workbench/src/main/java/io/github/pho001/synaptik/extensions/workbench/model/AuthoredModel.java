@@ -3,7 +3,7 @@ package io.github.pho001.synaptik.extensions.workbench.model;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelRevision;
-import io.github.pho001.synaptik.execution.ArtifactPaths;
+import io.github.pho001.synaptik.artifact.ArtifactPaths;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.extensions.workbench.model.AuthoredRegion.Inlet;
 import io.github.pho001.synaptik.extensions.workbench.model.InputShapes.FeatureBinding;

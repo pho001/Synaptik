@@ -1,4 +1,4 @@
-package io.github.pho001.synaptik.execution;
+package io.github.pho001.synaptik.artifact;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -12,7 +12,7 @@ import java.util.HashSet;
  * Filesystem identity checks shared by applications and artifact/run export admission.
  * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="pathIdentity"}
  *
- * @see io.github.pho001.synaptik.execution.Execution
+ * @see Artifacts
  */
 public final class ArtifactPaths {
     private ArtifactPaths() {}

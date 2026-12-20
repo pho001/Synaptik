@@ -5,7 +5,7 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.RunSection;
 import io.github.pho001.synaptik.artifact.checkpoint.Checkpoint;
-import io.github.pho001.synaptik.execution.ArtifactPaths;
+import io.github.pho001.synaptik.artifact.ArtifactPaths;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;

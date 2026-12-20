@@ -2528,6 +2528,9 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Opened#e
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Opened#hashCode():int final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Opened#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactMigration.Opened#versionToken():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactPaths#followsPublication(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactPaths#samePublicationPath(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ArtifactPaths#sameTarget(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#hasHeader(java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#load(java.nio.file.Path):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.artifact.Artifacts#load(java.nio.file.Path,io.github.pho001.synaptik.artifact.ArtifactLimits):io.github.pho001.synaptik.artifact.ModelArtifact public static throws java.io.IOException
@@ -3416,9 +3419,6 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#compileTr
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#constrainShapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.ArtifactBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#shapes(io.github.pho001.synaptik.graph.specialization.ShapeBindings):io.github.pho001.synaptik.execution.ArtifactBuilder public
 APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactBuilder#specializationLimit(int):io.github.pho001.synaptik.execution.ArtifactBuilder public
-APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactPaths#followsPublication(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactPaths#samePublicationPath(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.ArtifactPaths#sameTarget(java.nio.file.Path,java.nio.file.Path):boolean public static throws java.io.IOException
 APPLICATION METHOD io.github.pho001.synaptik.execution.BackwardResult#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.BackwardResult#gradients():java.util.List<io.github.pho001.synaptik.execution.HostValue> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.BackwardResult#hashCode():int final public
@@ -8416,6 +8416,7 @@ APPLICATION TYPE io.github.pho001.synaptik.artifact.ArtifactLimits final public 
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ArtifactMigration final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ArtifactMigration.Archive final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.ArtifactMigration.Opened final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.artifact.ArtifactPaths final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.Artifacts final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.artifact.Artifacts.Opened final public static record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.artifact.CollectionAdjoints final public class extends java.lang.Object
@@ -8551,7 +8552,6 @@ APPLICATION TYPE io.github.pho001.synaptik.data.text.TextReadLimits final public
 APPLICATION TYPE io.github.pho001.synaptik.data.text.TextReaders final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.data.text.WhitespaceTokenizer final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.ArtifactBuilder final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.execution.ArtifactPaths final public class extends java.lang.Object
 APPLICATION TYPE io.github.pho001.synaptik.execution.BackwardResult final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.ComplexTensorValue final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.Value
 APPLICATION TYPE io.github.pho001.synaptik.execution.Execution final public class extends java.lang.Object
