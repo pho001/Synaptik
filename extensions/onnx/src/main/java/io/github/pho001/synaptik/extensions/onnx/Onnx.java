@@ -128,7 +128,8 @@ public final class Onnx {
     private static ModelArtifact importModel(ModelProto model, OnnxExternalData external, OnnxImport.BatchRepair batchRepair)
             throws IOException {
         try {
-            return Autocast.disabled().call(() -> OnnxImport.convert(model, external, batchRepair));
+            return Autocast.disabled().call(() -> OnnxAuthoring.finish(model,
+                    OnnxImport.convert(model, external, batchRepair)));
         } catch (UncheckedIOException failure) {
             throw new IOException("Cannot import ONNX: " + failure.getMessage(), failure.getCause());
         } catch (IllegalArgumentException | IllegalStateException | ArithmeticException | IndexOutOfBoundsException failure) {

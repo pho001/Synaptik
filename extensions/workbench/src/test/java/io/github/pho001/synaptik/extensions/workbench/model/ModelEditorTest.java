@@ -138,6 +138,23 @@ class ModelEditorTest {
         });
     }
 
+    @Test void opensImportedReluForEditingInBothFormats(@TempDir Path temp) throws Exception {
+        var relu = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, Shape.of(2))).relu().build();
+        var onnx = temp.resolve("relu.onnx");
+        Onnx.write(onnx, ModelPreparation.inference(relu, relu.initialState()));
+        var saved = temp.resolve("relu.synmodel");
+        for (var file : List.of(onnx, saved)) {
+            var loaded = ModelFixtures.load(file);
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new ModelEditor(file, loaded, () -> {});
+                try {
+                    assertTrue(editor.editable());
+                } finally { editor.close(); }
+            });
+            if (file.equals(onnx)) Artifacts.save(saved, loaded.artifact());
+        }
+    }
+
     @Test void opensAuthoredModelsForEditingAndSavesImportedInferenceAsANativeCapture(@TempDir Path temp) throws Exception {
         var nativePath = Path.of("examples/audio-classification/tone-classifier.synmodel");
         var nativeSource = ModelFixtures.load(nativePath);
