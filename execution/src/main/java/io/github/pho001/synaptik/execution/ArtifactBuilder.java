@@ -19,7 +19,7 @@ public final class ArtifactBuilder {
     private final ModelArtifact artifact;
     private ShapeBindings shapes;
     private ShapeBindings constraints = ShapeBindings.empty();
-    private int maxSpecializations = StatefulSpecializations.DEFAULT_CACHE_LIMIT;
+    private int maxSpecializations = Execution.DEFAULT_SPECIALIZATION_LIMIT;
 
     /**
      * Limits the number of retained variants per graph when it needs specialization (default eight).

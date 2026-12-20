@@ -1,7 +1,7 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
-import io.github.pho001.synaptik.execution.RuntimeOptimization;
+import io.github.pho001.synaptik.execution.profiling.RuntimeOptimization;
 import io.github.pho001.synaptik.execution.run.RunCheckpoint;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.execution.run.data.pipeline.PipelineConfig;

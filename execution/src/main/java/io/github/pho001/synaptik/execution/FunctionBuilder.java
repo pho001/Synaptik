@@ -108,7 +108,7 @@ public final class FunctionBuilder {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="inferenceAndFunctions"}
      * @return an owned bounded specialization-cache lease
      */
-    public PolymorphicFunction compilePolymorphic() { return compilePolymorphic(8); }
+    public PolymorphicFunction compilePolymorphic() { return compilePolymorphic(Execution.DEFAULT_SPECIALIZATION_LIMIT); }
 
     /**
      * Captures once and creates a bounded cache of concrete compiled signatures; the default bound is eight.

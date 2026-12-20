@@ -2,8 +2,8 @@ package io.github.pho001.synaptik.extensions.workbench.workflow;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.execution.RuntimeOptimization;
-import io.github.pho001.synaptik.execution.RuntimeTransition;
+import io.github.pho001.synaptik.execution.profiling.RuntimeOptimization;
+import io.github.pho001.synaptik.execution.profiling.RuntimeTransition;
 import io.github.pho001.synaptik.execution.run.data.BatchSource;
 import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure;
@@ -20,8 +20,8 @@ import java.util.Map;
 import java.util.OptionalLong;
 import java.util.Set;
 
-import static io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning;
-import static io.github.pho001.synaptik.execution.RuntimeOptimization.Workload;
+import static io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning;
+import static io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload;
 import static io.github.pho001.synaptik.extensions.workbench.workflow.WorkflowCatalog.Parameter;
 
 final class WorkflowCompiler {

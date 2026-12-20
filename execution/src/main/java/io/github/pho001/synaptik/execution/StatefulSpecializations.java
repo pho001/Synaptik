@@ -26,7 +26,6 @@ import java.util.function.IntFunction;
 
 /** Bounded code leases only: all variants borrow the session's single current device state. */
 final class StatefulSpecializations implements AutoCloseable {
-    static final int DEFAULT_CACHE_LIMIT = 8;
     private final DeviceRuntime runtime;
     private final StatefulGraph graph;
     private final ShapeBindings fixed;

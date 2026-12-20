@@ -1,7 +1,11 @@
-package io.github.pho001.synaptik.execution;
+package io.github.pho001.synaptik.execution.profiling;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.execution.InferenceSession;
+import io.github.pho001.synaptik.execution.TrainingSession;
 import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.runtime.*;
 import io.github.pho001.synaptik.state.StateSnapshot;
@@ -444,7 +448,7 @@ public final class RuntimeOptimization {
 
     private static InferenceSession compileInference(DeviceRuntime runtime, Workload workload) {
         return Execution.on(runtime).load(workload.model())
-                .specializationLimit(Math.max(StatefulSpecializations.DEFAULT_CACHE_LIMIT, workload.batches().size() * 2))
+                .specializationLimit(Math.max(Execution.DEFAULT_SPECIALIZATION_LIMIT, workload.batches().size() * 2))
                 .compileInference();
     }
 

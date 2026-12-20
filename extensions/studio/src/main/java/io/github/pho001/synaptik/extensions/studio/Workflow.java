@@ -375,7 +375,7 @@ final class Workflow implements RunSession {
     private void optimize(RunPreparation prepared) throws IOException {
         optimizing = true;
         var base = details;
-        var request = usingSavedProfile ? options.withOptimization(new io.github.pho001.synaptik.execution.RuntimeOptimization.Settings(
+        var request = usingSavedProfile ? options.withOptimization(new io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings(
                 options.optimization().autotuning(), options.optimization().budgetSeconds(), true), java.util.Map.of(), true) : options;
         var result = TuiOptimization.select(request, prepared, prepared == null ? inspection.model() : null,
                 () -> { synchronized (this) { return stop; } }, message -> {

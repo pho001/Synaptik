@@ -36,6 +36,9 @@ import java.util.OptionalInt;
  * @see io.github.pho001.synaptik.execution.TrainingSession
  */
 public final class Execution {
+    /** Default maximum number of retained compiled variants per specialized graph. */
+    public static final int DEFAULT_SPECIALIZATION_LIMIT = 8;
+
     /** The public tensor boundary of a frozen model phase. */
     public enum Phase {
         /** Prediction inputs, excluding named defaults. */

@@ -1,7 +1,8 @@
-package io.github.pho001.synaptik.execution;
+package io.github.pho001.synaptik.execution.profiling;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;

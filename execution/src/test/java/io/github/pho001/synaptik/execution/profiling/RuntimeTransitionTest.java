@@ -1,6 +1,8 @@
-package io.github.pho001.synaptik.execution;
+package io.github.pho001.synaptik.execution.profiling;
 
 import io.github.pho001.synaptik.artifact.*;
+import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.execution.run.data.TrainingBatch;
 import io.github.pho001.synaptik.graph.capture.CaptureRequest;
 import io.github.pho001.synaptik.graph.capture.GraphCapture;

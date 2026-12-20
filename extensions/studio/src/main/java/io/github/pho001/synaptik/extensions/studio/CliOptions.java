@@ -4,7 +4,7 @@ import io.github.pho001.synaptik.artifact.ArtifactPaths;
 import io.github.pho001.synaptik.execution.run.ValidationMonitor;
 import io.github.pho001.synaptik.execution.run.ReduceLROnPlateau;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
-import io.github.pho001.synaptik.execution.RuntimeOptimization;
+import io.github.pho001.synaptik.execution.profiling.RuntimeOptimization;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;

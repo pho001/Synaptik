@@ -88,7 +88,7 @@ A [profile](../appendix/glossary.md#profile) combines a named provider option ma
 | IREE CPU | O2, O1, O3 | `optimization-level=2`, `1`, `3` |
 | IREE Metal | O2, O2 + aggressive fusion, O1, O3 | `optimization-level=2`, `1`, `3`; the extra O2 profile sets `aggressive-fusion=true` |
 
-The execution layer's current [`RuntimeOptimization`](../../execution/src/main/java/io/github/pho001/synaptik/execution/RuntimeOptimization.java) implements measured selection over a detached model and representative batches with private session state. It is not part of `DeviceRuntime.compile` and is not a process-global executable cache. Important distinctions:
+The execution layer's current [`RuntimeOptimization`](../../execution/src/main/java/io/github/pho001/synaptik/execution/profiling/RuntimeOptimization.java) implements measured selection over a detached model and representative batches with private session state. It is not part of `DeviceRuntime.compile` and is not a process-global executable cache. Important distinctions:
 
 * **Auto** compares default profiles for an automatic provider/device request. A concrete explicit target normally retains its compilation path without a benchmark unless refresh or tuning is requested.
 * **On** additionally considers the provider's alternative profiles. If the constrained target offers no alternatives, selection rejects the unsupported autotuning request rather than pretending to tune.

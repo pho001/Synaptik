@@ -1,6 +1,9 @@
-package io.github.pho001.synaptik.execution;
+package io.github.pho001.synaptik.execution.profiling;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.execution.Execution;
+import io.github.pho001.synaptik.execution.HostValue;
+import io.github.pho001.synaptik.execution.TrainingSession;
 import io.github.pho001.synaptik.runtime.*;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;

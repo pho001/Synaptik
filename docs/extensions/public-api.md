@@ -150,6 +150,8 @@ The command queue is bounded (currently 32 admitted commands). Terminal runners,
 
 ## Public measured optimization APIs
 
+Import `RuntimeOptimization` and `RuntimeTransition` from `io.github.pho001.synaptik.execution.profiling`.
+
 `RuntimeOptimization.Settings(autotuning, budgetSeconds, refresh)` separates policy from runtime configuration. `Autotuning.AUTO` reuses compatible profiles and compares default targets when selection is automatic; `ON` additionally searches provider-declared extra profiles; `OFF` disables those extra settings searches, but an automatic target request still needs measured target resolution. Budget is 1–3600 seconds and limits starting extra searches, not total time spent in already-running compilation or in baseline candidates. `refresh=true` bypasses profile reuse.
 
 `Workload(model, batches, training, accumulationSteps, sourceIdentity[, validationBatches])` owns detached representative batches and a detached model. Supply 1–64 training/inference representative batches, at most 64 validation batches, a positive accumulation window and an identity reflecting the source. Validation batches are for training workloads only. Selection compiles/runs a **private** model state and must not advance your live source. Studio samples independently opened sources, leaving the admitted run's source untouched.

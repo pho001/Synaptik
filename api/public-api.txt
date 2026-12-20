@@ -228,35 +228,6 @@ APPLICATION COMPONENT io.github.pho001.synaptik.data.text.TextReadLimits#maxByte
 APPLICATION COMPONENT io.github.pho001.synaptik.data.text.TextReadLimits#maxChars:int position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.BackwardResult#gradients:java.util.List<io.github.pho001.synaptik.execution.HostValue> position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.BackwardResult#objective:io.github.pho001.synaptik.execution.HostValue position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#details:java.lang.String position=6
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#elapsedNanos:java.util.OptionalLong position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#medianBatchNanos:java.util.OptionalLong position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#outcome:io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#parameters:java.lang.String position=5
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#preparationNanos:java.util.OptionalLong position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#target:java.lang.String position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#attempts:java.util.List<io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt> position=8
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#deviceName:java.lang.String position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#medianBatchNanos:java.util.OptionalLong position=7
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#name:java.lang.String position=5
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#preparationNanos:long position=6
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#requestedDevice:java.lang.String position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#requestedProvider:java.lang.String position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#selected:io.github.pho001.synaptik.runtime.RuntimeConfiguration position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#settings:io.github.pho001.synaptik.execution.RuntimeOptimization.Settings position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Result#cached:boolean position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Result#configuration:java.util.Map<java.lang.String,java.lang.String> position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Result#profile:io.github.pho001.synaptik.execution.RuntimeOptimization.Profile position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Settings#autotuning:io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Settings#budgetSeconds:int position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Settings#refresh:boolean position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#accumulationSteps:int position=3
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#batches:java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch> position=1
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#model:io.github.pho001.synaptik.artifact.ModelArtifact position=0
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#sourceIdentity:java.lang.String position=4
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#training:boolean position=2
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#validationBatches:java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch> position=5
-APPLICATION COMPONENT io.github.pho001.synaptik.execution.RuntimeTransition.Result#configuration:java.util.Map<java.lang.String,java.lang.String> position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.StateSlice#descriptor:io.github.pho001.synaptik.tensor.TensorDescriptor position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.StateSlice#name:java.lang.String position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.StateSlice#offset:long position=2
@@ -266,6 +237,35 @@ APPLICATION COMPONENT io.github.pho001.synaptik.execution.TrainingBuilder.Compil
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#exportable:boolean position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#gradientAccumulation:boolean position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#minimumMutableRate:java.util.OptionalDouble position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#details:java.lang.String position=6
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#elapsedNanos:java.util.OptionalLong position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#medianBatchNanos:java.util.OptionalLong position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#outcome:io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#parameters:java.lang.String position=5
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#preparationNanos:java.util.OptionalLong position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#target:java.lang.String position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#attempts:java.util.List<io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt> position=8
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#deviceName:java.lang.String position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#medianBatchNanos:java.util.OptionalLong position=7
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#name:java.lang.String position=5
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#preparationNanos:long position=6
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#requestedDevice:java.lang.String position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#requestedProvider:java.lang.String position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#selected:io.github.pho001.synaptik.runtime.RuntimeConfiguration position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#settings:io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result#cached:boolean position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result#configuration:java.util.Map<java.lang.String,java.lang.String> position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result#profile:io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings#autotuning:io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings#budgetSeconds:int position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings#refresh:boolean position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#accumulationSteps:int position=3
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#batches:java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch> position=1
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#model:io.github.pho001.synaptik.artifact.ModelArtifact position=0
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#sourceIdentity:java.lang.String position=4
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#training:boolean position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#validationBatches:java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch> position=5
+APPLICATION COMPONENT io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Result#configuration:java.util.Map<java.lang.String,java.lang.String> position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.EpochMetrics#epoch:long position=0
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.EpochMetrics#training:io.github.pho001.synaptik.execution.run.MetricProgress position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.execution.run.EpochMetrics#trainingBatchMean:java.util.OptionalDouble position=3
@@ -1501,15 +1501,15 @@ APPLICATION CTOR io.github.pho001.synaptik.data.sampling.BatchSampler#<init>(int
 APPLICATION CTOR io.github.pho001.synaptik.data.sampling.BatchSampler.State#<init>(long,boolean,long,long):void public
 APPLICATION CTOR io.github.pho001.synaptik.data.text.TextReadLimits#<init>(long,int):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.BackwardResult#<init>(io.github.pho001.synaptik.execution.HostValue,java.util.List<io.github.pho001.synaptik.execution.HostValue>):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#<init>(java.lang.String,io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome,java.util.OptionalLong,java.util.OptionalLong,java.util.OptionalLong,java.lang.String,java.lang.String):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#<init>(java.lang.String,java.lang.String,io.github.pho001.synaptik.execution.RuntimeOptimization.Settings,io.github.pho001.synaptik.runtime.RuntimeConfiguration,java.lang.String,java.lang.String,long,java.util.OptionalLong,java.util.List<io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt>):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.RuntimeOptimization.Result#<init>(io.github.pho001.synaptik.execution.RuntimeOptimization.Profile,java.util.Map<java.lang.String,java.lang.String>,boolean):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.RuntimeOptimization.Settings#<init>(io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning,int,boolean):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch>,boolean,int,java.lang.String):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch>,boolean,int,java.lang.String,java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch>):void public
-APPLICATION CTOR io.github.pho001.synaptik.execution.RuntimeTransition.Result#<init>(java.util.Map<java.lang.String,java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.StateSlice#<init>(java.lang.String,io.github.pho001.synaptik.tensor.TensorDescriptor,long,io.github.pho001.synaptik.execution.HostValue,java.util.OptionalLong):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequirements#<init>(boolean,java.util.OptionalDouble,java.util.Optional<java.util.List<java.lang.String>>,boolean):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#<init>(java.lang.String,io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome,java.util.OptionalLong,java.util.OptionalLong,java.util.OptionalLong,java.lang.String,java.lang.String):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#<init>(java.lang.String,java.lang.String,io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings,io.github.pho001.synaptik.runtime.RuntimeConfiguration,java.lang.String,java.lang.String,long,java.util.OptionalLong,java.util.List<io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt>):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result#<init>(io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile,java.util.Map<java.lang.String,java.lang.String>,boolean):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings#<init>(io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning,int,boolean):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch>,boolean,int,java.lang.String):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#<init>(io.github.pho001.synaptik.artifact.ModelArtifact,java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch>,boolean,int,java.lang.String,java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch>):void public
+APPLICATION CTOR io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Result#<init>(java.util.Map<java.lang.String,java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.EpochMetrics#<init>(long,io.github.pho001.synaptik.execution.run.MetricProgress,java.util.Optional<io.github.pho001.synaptik.execution.run.MetricProgress>,java.util.OptionalDouble):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.LossPoint#<init>(long,java.util.OptionalDouble,java.util.OptionalDouble):void public
 APPLICATION CTOR io.github.pho001.synaptik.execution.run.MetricProgress#<init>(long,java.util.List<io.github.pho001.synaptik.execution.run.MetricTotal>):void public
@@ -2068,14 +2068,14 @@ APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.InputIssue#SPECIA
 APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.Phase#EVALUATION:io.github.pho001.synaptik.execution.Execution.Phase final public static ordinal=2
 APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.Phase#INFERENCE:io.github.pho001.synaptik.execution.Execution.Phase final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.execution.Execution.Phase#TRAINING:io.github.pho001.synaptik.execution.Execution.Phase final public static ordinal=1
-APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning#AUTO:io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning final public static ordinal=0
-APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning#OFF:io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning final public static ordinal=2
-APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning#ON:io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning final public static ordinal=1
-APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome#MEASURED:io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome final public static ordinal=0
-APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome#SKIPPED:io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome final public static ordinal=1
-APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome#UNAVAILABLE:io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome final public static ordinal=2
-APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeTransition.Status#REFERENCE_UNAVAILABLE:io.github.pho001.synaptik.execution.RuntimeTransition.Status final public static ordinal=1
-APPLICATION ENUM io.github.pho001.synaptik.execution.RuntimeTransition.Status#VERIFIED:io.github.pho001.synaptik.execution.RuntimeTransition.Status final public static ordinal=0
+APPLICATION ENUM io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning#AUTO:io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning final public static ordinal=0
+APPLICATION ENUM io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning#OFF:io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning final public static ordinal=2
+APPLICATION ENUM io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning#ON:io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning final public static ordinal=1
+APPLICATION ENUM io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome#MEASURED:io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome final public static ordinal=0
+APPLICATION ENUM io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome#SKIPPED:io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome final public static ordinal=1
+APPLICATION ENUM io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome#UNAVAILABLE:io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome final public static ordinal=2
+APPLICATION ENUM io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Status#REFERENCE_UNAVAILABLE:io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Status final public static ordinal=1
+APPLICATION ENUM io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Status#VERIFIED:io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Status final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.execution.run.MetricDirection#MAX:io.github.pho001.synaptik.execution.run.MetricDirection final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.execution.run.MetricDirection#MIN:io.github.pho001.synaptik.execution.run.MetricDirection final public static ordinal=0
 APPLICATION ENUM io.github.pho001.synaptik.execution.run.RunPhase#CLOSED:io.github.pho001.synaptik.execution.run.RunPhase final public static ordinal=7
@@ -2475,6 +2475,7 @@ APPLICATION ENUM io.github.pho001.synaptik.training.GradientMode#ACCUMULATE_AND_
 APPLICATION ENUM io.github.pho001.synaptik.training.GradientMode#RESET_AND_STEP:io.github.pho001.synaptik.training.GradientMode final public static ordinal=0
 APPLICATION FIELD io.github.pho001.synaptik.artifact.ModelMetadata#EMPTY:io.github.pho001.synaptik.artifact.ModelMetadata final public static
 APPLICATION FIELD io.github.pho001.synaptik.data.embedding.GloveReader#MAX_LINE_BYTES:int final public static = 1048576
+APPLICATION FIELD io.github.pho001.synaptik.execution.Execution#DEFAULT_SPECIALIZATION_LIMIT:int final public static = 8
 APPLICATION FIELD io.github.pho001.synaptik.execution.run.RunMetrics#MAX_LOSS_HISTORY:int final public static = 4096
 APPLICATION FIELD io.github.pho001.synaptik.signal.WindowFunction#BLACKMAN:io.github.pho001.synaptik.signal.WindowFunction final public static
 APPLICATION FIELD io.github.pho001.synaptik.signal.WindowFunction#FLAT_TOP:io.github.pho001.synaptik.signal.WindowFunction final public static
@@ -3505,73 +3506,6 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.PolymorphicFunction#isClo
 APPLICATION METHOD io.github.pho001.synaptik.execution.PolymorphicFunction#maxSpecializations():int public
 APPLICATION METHOD io.github.pho001.synaptik.execution.PolymorphicFunction#run(java.util.List<io.github.pho001.synaptik.execution.HostValue>):java.util.List<io.github.pho001.synaptik.execution.HostValue> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.PolymorphicFunction#specializationCount():int public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization#preparationTargets(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.execution.RuntimeOptimization.Settings):java.util.List<io.github.pho001.synaptik.runtime.RuntimeConfiguration> public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization#restore(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.execution.RuntimeOptimization.Settings,io.github.pho001.synaptik.execution.RuntimeOptimization.Workload,java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.execution.RuntimeOptimization.Result public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization#savedProfile(java.util.Map<java.lang.String,java.lang.String>):java.util.Optional<io.github.pho001.synaptik.execution.RuntimeOptimization.Profile> public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization#savedSelection(java.util.Map<java.lang.String,java.lang.String>):java.util.Optional<io.github.pho001.synaptik.runtime.RuntimeConfiguration> public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization#select(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.execution.RuntimeOptimization.Settings,io.github.pho001.synaptik.execution.RuntimeOptimization.Workload,java.util.Map<java.lang.String,java.lang.String>,java.nio.file.Path,java.util.function.BooleanSupplier,java.util.function.Consumer<java.lang.String>):io.github.pho001.synaptik.execution.RuntimeOptimization.Result public static throws java.io.IOException
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#details():java.lang.String public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#elapsedNanos():java.util.OptionalLong public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#medianBatchNanos():java.util.OptionalLong public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#outcome():io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#parameters():java.lang.String public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#preparationNanos():java.util.OptionalLong public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#target():java.lang.String public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning#valueOf(java.lang.String):io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning#values():io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning[] public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome#valueOf(java.lang.String):io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome#values():io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome[] public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#attempts():java.util.List<io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#deviceName():java.lang.String public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#medianBatchNanos():java.util.OptionalLong public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#name():java.lang.String public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#preparationNanos():long public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#requestedDevice():java.lang.String public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#requestedProvider():java.lang.String public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#selected():io.github.pho001.synaptik.runtime.RuntimeConfiguration public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#settings():io.github.pho001.synaptik.execution.RuntimeOptimization.Settings public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Profile#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Result#cached():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Result#configuration():java.util.Map<java.lang.String,java.lang.String> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Result#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Result#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Result#profile():io.github.pho001.synaptik.execution.RuntimeOptimization.Profile public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Result#selected():io.github.pho001.synaptik.runtime.RuntimeConfiguration public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Result#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Settings#autotuning():io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Settings#budgetSeconds():int public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Settings#configuration():java.util.Map<java.lang.String,java.lang.String> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Settings#defaults():io.github.pho001.synaptik.execution.RuntimeOptimization.Settings public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Settings#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Settings#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Settings#refresh():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Settings#saved(java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.execution.RuntimeOptimization.Settings public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Settings#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#accumulationSteps():int public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#batches():java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#model():io.github.pho001.synaptik.artifact.ModelArtifact public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#sourceIdentity():java.lang.String public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#training():boolean public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeOptimization.Workload#validationBatches():java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition#savedResult(java.util.Map<java.lang.String,java.lang.String>):java.util.Optional<io.github.pho001.synaptik.execution.RuntimeTransition.Result> public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition#verify(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.execution.RuntimeOptimization.Workload,java.util.function.BooleanSupplier,java.util.function.Consumer<java.lang.String>):io.github.pho001.synaptik.execution.RuntimeTransition.Result public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#configuration():java.util.Map<java.lang.String,java.lang.String> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#equals(java.lang.Object):boolean final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#hashCode():int final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#maximumAbsoluteError():java.util.OptionalDouble public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#referenceFailure():java.util.Optional<java.lang.String> public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#status():io.github.pho001.synaptik.execution.RuntimeTransition.Status public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Result#toString():java.lang.String final public
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Status#valueOf(java.lang.String):io.github.pho001.synaptik.execution.RuntimeTransition.Status public static
-APPLICATION METHOD io.github.pho001.synaptik.execution.RuntimeTransition.Status#values():io.github.pho001.synaptik.execution.RuntimeTransition.Status[] public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.SequenceValue#elements():java.util.List<io.github.pho001.synaptik.execution.Value> public
 APPLICATION METHOD io.github.pho001.synaptik.execution.SequenceValue#of(io.github.pho001.synaptik.artifact.ValueType,java.util.List<? extends io.github.pho001.synaptik.execution.Value>):io.github.pho001.synaptik.execution.SequenceValue public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.SequenceValue#type():io.github.pho001.synaptik.artifact.ValueType.Sequence public
@@ -3689,6 +3623,73 @@ APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#validateE
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#validateInputDescriptors(java.util.List<io.github.pho001.synaptik.tensor.TensorDescriptor>):void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.TrainingSession#zeroGrad():void public
 APPLICATION METHOD io.github.pho001.synaptik.execution.Value#type():io.github.pho001.synaptik.artifact.ValueType abstract public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization#preparationTargets(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings):java.util.List<io.github.pho001.synaptik.runtime.RuntimeConfiguration> public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization#restore(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings,io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload,java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization#savedProfile(java.util.Map<java.lang.String,java.lang.String>):java.util.Optional<io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile> public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization#savedSelection(java.util.Map<java.lang.String,java.lang.String>):java.util.Optional<io.github.pho001.synaptik.runtime.RuntimeConfiguration> public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization#select(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings,io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload,java.util.Map<java.lang.String,java.lang.String>,java.nio.file.Path,java.util.function.BooleanSupplier,java.util.function.Consumer<java.lang.String>):io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result public static throws java.io.IOException
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#details():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#elapsedNanos():java.util.OptionalLong public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#medianBatchNanos():java.util.OptionalLong public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#outcome():io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#parameters():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#preparationNanos():java.util.OptionalLong public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#target():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning#valueOf(java.lang.String):io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning#values():io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning[] public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome#valueOf(java.lang.String):io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome#values():io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome[] public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#attempts():java.util.List<io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#deviceName():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#medianBatchNanos():java.util.OptionalLong public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#name():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#preparationNanos():long public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#requestedDevice():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#requestedProvider():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#selected():io.github.pho001.synaptik.runtime.RuntimeConfiguration public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#settings():io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result#cached():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result#configuration():java.util.Map<java.lang.String,java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result#profile():io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result#selected():io.github.pho001.synaptik.runtime.RuntimeConfiguration public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings#autotuning():io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings#budgetSeconds():int public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings#configuration():java.util.Map<java.lang.String,java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings#defaults():io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings#refresh():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings#saved(java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#accumulationSteps():int public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#batches():java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#model():io.github.pho001.synaptik.artifact.ModelArtifact public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#sourceIdentity():java.lang.String public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#training():boolean public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload#validationBatches():java.util.List<io.github.pho001.synaptik.execution.run.data.TrainingBatch> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeTransition#savedResult(java.util.Map<java.lang.String,java.lang.String>):java.util.Optional<io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Result> public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeTransition#verify(io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.runtime.RuntimeConfiguration,io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload,java.util.function.BooleanSupplier,java.util.function.Consumer<java.lang.String>):io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Result public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Result#configuration():java.util.Map<java.lang.String,java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Result#equals(java.lang.Object):boolean final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Result#hashCode():int final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Result#maximumAbsoluteError():java.util.OptionalDouble public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Result#referenceFailure():java.util.Optional<java.lang.String> public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Result#status():io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Status public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Result#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Status#valueOf(java.lang.String):io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Status public static
+APPLICATION METHOD io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Status#values():io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Status[] public static
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.EpochMetrics#epoch():long public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.EpochMetrics#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.execution.run.EpochMetrics#hashCode():int final public
@@ -8556,17 +8557,6 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.InferenceSession final publ
 APPLICATION TYPE io.github.pho001.synaptik.execution.MapValue final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.Value
 APPLICATION TYPE io.github.pho001.synaptik.execution.OptionalValue final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.Value
 APPLICATION TYPE io.github.pho001.synaptik.execution.PolymorphicFunction final public class extends java.lang.Object implements java.lang.AutoCloseable
-APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeOptimization final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeOptimization.Attempt final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning final public static enum extends java.lang.Enum<io.github.pho001.synaptik.execution.RuntimeOptimization.Autotuning>
-APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome final public static enum extends java.lang.Enum<io.github.pho001.synaptik.execution.RuntimeOptimization.Outcome>
-APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeOptimization.Profile final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeOptimization.Result final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeOptimization.Settings final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeOptimization.Workload final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeTransition final public class extends java.lang.Object
-APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeTransition.Result final public static record extends java.lang.Record
-APPLICATION TYPE io.github.pho001.synaptik.execution.RuntimeTransition.Status final public static enum extends java.lang.Enum<io.github.pho001.synaptik.execution.RuntimeTransition.Status>
 APPLICATION TYPE io.github.pho001.synaptik.execution.SequenceValue final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.Value
 APPLICATION TYPE io.github.pho001.synaptik.execution.SparseTensorValue final public class extends java.lang.Object implements io.github.pho001.synaptik.execution.Value
 APPLICATION TYPE io.github.pho001.synaptik.execution.StateSlice final public record extends java.lang.Record
@@ -8577,6 +8567,17 @@ APPLICATION TYPE io.github.pho001.synaptik.execution.TrainingBuilder.CompileRequ
 APPLICATION TYPE io.github.pho001.synaptik.execution.TrainingResult final public class extends java.lang.Object implements java.lang.AutoCloseable
 APPLICATION TYPE io.github.pho001.synaptik.execution.TrainingSession final public class extends java.lang.Object implements java.lang.AutoCloseable
 APPLICATION TYPE io.github.pho001.synaptik.execution.Value abstract public sealed interface permits io.github.pho001.synaptik.execution.ComplexTensorValue,io.github.pho001.synaptik.execution.HostValue,io.github.pho001.synaptik.execution.MapValue,io.github.pho001.synaptik.execution.OptionalValue,io.github.pho001.synaptik.execution.SequenceValue,io.github.pho001.synaptik.execution.SparseTensorValue,io.github.pho001.synaptik.execution.StringTensorValue
+APPLICATION TYPE io.github.pho001.synaptik.execution.profiling.RuntimeOptimization final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Attempt final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning final public static enum extends java.lang.Enum<io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Autotuning>
+APPLICATION TYPE io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome final public static enum extends java.lang.Enum<io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Outcome>
+APPLICATION TYPE io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Profile final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Workload final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.profiling.RuntimeTransition final public class extends java.lang.Object
+APPLICATION TYPE io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Result final public static record extends java.lang.Record
+APPLICATION TYPE io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Status final public static enum extends java.lang.Enum<io.github.pho001.synaptik.execution.profiling.RuntimeTransition.Status>
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.EpochMetrics final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.LossPoint final public record extends java.lang.Record
 APPLICATION TYPE io.github.pho001.synaptik.execution.run.MetricDirection final public enum extends java.lang.Enum<io.github.pho001.synaptik.execution.run.MetricDirection>

@@ -15,7 +15,7 @@ Replace the removed `execution.ExtensionApi` and `execution.ModelMetadata` wrapp
 | Wrapped runtime/configuration/catalog | `runtime.Runtimes`, `RuntimeConfiguration`, `RuntimeDescriptor`, `DeviceRuntime` |
 | Wrapped inference | `Execution.on(runtime, trace.context()).load(artifact).compileInference()` |
 | Wrapped runners/checkpoints/progress/trace | Original `execution.run` types and `TrainingRunner.create/resume(...)` |
-| Wrapped optimization/transition | `execution.RuntimeOptimization`, `RuntimeTransition` |
+| Wrapped optimization/transition | `execution.profiling.RuntimeOptimization`, `RuntimeTransition` |
 | Wrapped input validation/state slice/batch files | `Execution.validateInputs`, `StateSlice`, `execution.run.data.BatchFiles` |
 | Copied dtype, dimensions, shape, tensor descriptor | `tensor.dtype`, `tensor.shape`, `tensor.TensorDescriptor` |
 | Copied state schema/entry/role | `state.StateSchema`, `StateEntry`, `StateRole` |

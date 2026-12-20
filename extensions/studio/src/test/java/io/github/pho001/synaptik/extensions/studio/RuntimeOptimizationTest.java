@@ -1,8 +1,8 @@
 package io.github.pho001.synaptik.extensions.studio;
 
 import io.github.pho001.synaptik.artifact.*;
-import io.github.pho001.synaptik.execution.RuntimeOptimization;
-import io.github.pho001.synaptik.execution.RuntimeTransition;
+import io.github.pho001.synaptik.execution.profiling.RuntimeOptimization;
+import io.github.pho001.synaptik.execution.profiling.RuntimeTransition;
 import io.github.pho001.synaptik.execution.run.*;
 import io.github.pho001.synaptik.runtime.*;
 import java.nio.file.*;

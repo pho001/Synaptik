@@ -10,7 +10,7 @@ import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
-import io.github.pho001.synaptik.execution.RuntimeOptimization;
+import io.github.pho001.synaptik.execution.profiling.RuntimeOptimization;
 import io.github.pho001.synaptik.execution.TrainingSession;
 import io.github.pho001.synaptik.execution.run.*;
 import io.github.pho001.synaptik.execution.run.data.BatchFiles;

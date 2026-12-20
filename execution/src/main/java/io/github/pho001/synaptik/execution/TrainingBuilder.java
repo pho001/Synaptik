@@ -55,7 +55,7 @@ public final class TrainingBuilder {
     private LearningRateSchedule learningRate;
     private List<ParameterGroup> parameterGroups = List.of();
     private boolean gradientAccumulation;
-    private int maxSpecializations = StatefulSpecializations.DEFAULT_CACHE_LIMIT;
+    private int maxSpecializations = Execution.DEFAULT_SPECIALIZATION_LIMIT;
     private boolean initializeOnDevice;
 
     /**

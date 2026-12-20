@@ -803,12 +803,12 @@ final class TuiApplication {
                             case "$actionRetune" -> {
                                 if (active()) { notice = "Stop the active execution before benchmarking so timings can be compared fairly."; continue; }
                                 editor.form().retune();
-                                io.github.pho001.synaptik.execution.RuntimeOptimization.Result tuned;
+                                io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Result tuned;
                                 try { tuned = TuiOptimization.show(console, editor.options(), editor.form() == prediction, editor.form()::optimizationStatus); }
                                 finally { editor.form().cancelRetune(); }
                                 if (tuned != null) {
                                     var settings = editor.form().options().optimization();
-                                    editor.form().optimizationConfiguration(new io.github.pho001.synaptik.execution.RuntimeOptimization.Settings(settings.autotuning(), settings.budgetSeconds(), false), tuned.configuration(), true);
+                                    editor.form().optimizationConfiguration(new io.github.pho001.synaptik.execution.profiling.RuntimeOptimization.Settings(settings.autotuning(), settings.budgetSeconds(), false), tuned.configuration(), true);
                                     editor.form().optimizationProfile(tuned.configuration(), "Complete");
                                     notice = "Optimization complete. Profile selected for this plan; it will be stored with the checkpoint.";
                                 } else { editor.form().cancelRetune(); notice = "Optimization cancelled; model and training progress are unchanged."; }

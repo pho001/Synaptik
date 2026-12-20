@@ -28,7 +28,6 @@ import java.util.function.Function;
  * failure does not publish an incomplete state transition.
  */
 public final class StatefulTrainingSession implements AutoCloseable {
-    private static final int MAX_SPECIALIZATIONS = 8;
     private final DeviceRuntime runtime;
     private final ModelProgram program;
     private final StatefulTraining training;
@@ -57,7 +56,7 @@ public final class StatefulTrainingSession implements AutoCloseable {
                 algorithm.update().map(phase -> plan(phase, shapes, trace)).orElse(null))).toList();
         prediction = program.tensorInference().map(graph -> new Transition(graph, shapes, trace)).orElse(null);
         structuredGraph = program.structuredInference().orElse(null);
-        structured = structuredGraph == null ? null : new StructuredExecution(runtime, structuredGraph, trace, MAX_SPECIALIZATIONS);
+        structured = structuredGraph == null ? null : new StructuredExecution(runtime, structuredGraph, trace, Execution.DEFAULT_SPECIALIZATION_LIMIT);
         structuredDefaults = structuredGraph == null ? null : InputAdmission.structuredDefaults(program, structuredGraph);
         structuredTensorPorts = structuredGraph != null
                 && structuredGraph.root().inputs().stream().allMatch(port -> port.type() instanceof ValueType.Tensor)
@@ -388,7 +387,7 @@ public final class StatefulTrainingSession implements AutoCloseable {
 
         ValueTransition(StatefulTraining.ValueStep step, TraceContext trace) {
             this.step = step;
-            execution = new StructuredExecution(runtime, step.graph(), trace, MAX_SPECIALIZATIONS);
+            execution = new StructuredExecution(runtime, step.graph(), trace, Execution.DEFAULT_SPECIALIZATION_LIMIT);
             tensorOutputs = step.graph().root().outputs().subList(0, step.publicOutputCount()).stream()
                     .allMatch(port -> port.type() instanceof ValueType.Tensor);
         }
@@ -457,7 +456,7 @@ public final class StatefulTrainingSession implements AutoCloseable {
         private final Map<String, String> links;
 
         Transition(StatefulGraph graph, ShapeBindings shapes, TraceContext trace) {
-            variants = new StatefulSpecializations(runtime, graph, shapes, trace, MAX_SPECIALIZATIONS);
+            variants = new StatefulSpecializations(runtime, graph, shapes, trace, Execution.DEFAULT_SPECIALIZATION_LIMIT);
             projected = !graph.schema().equals(training.schema());
             var updates = new LinkedHashMap<String, String>();
             boolean writes = false;

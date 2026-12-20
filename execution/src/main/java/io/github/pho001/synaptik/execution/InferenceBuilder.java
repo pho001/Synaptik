@@ -24,7 +24,7 @@ public final class InferenceBuilder {
     private final Model model;
     private StateSnapshot initial;
     private ShapeBindings shapes = ShapeBindings.empty();
-    private int maxSpecializations = StatefulSpecializations.DEFAULT_CACHE_LIMIT;
+    private int maxSpecializations = Execution.DEFAULT_SPECIALIZATION_LIMIT;
     private boolean initializeOnDevice;
 
     /**
