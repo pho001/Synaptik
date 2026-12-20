@@ -69,7 +69,7 @@ class WorkflowCancellationTest {
             try {
                 SwingUtilities.invokeAndWait(() -> {
                     var editor = new WorkflowEditor(new Workflow(), null, worker, () -> {});
-                    preview.set(editor.previewModel(temp.resolve("missing.onnx")));
+                    preview.set(editor.previewModel(temp.resolve("missing.onnx"), false));
                     editor.close();
                 });
             } finally { release.countDown(); }

@@ -123,6 +123,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class ModelEditorTest {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void batchDiagnosticsFitTheWindowAlongsideSaveAndReplace(boolean repair) throws Exception {
+        var path = Path.of("src/test/resources/onnx/batch-shape.onnx");
+        var loaded = ModelEditor.readSource(path, repair);
+        SwingUtilities.invokeAndWait(() -> {
+            var editor = new ModelEditor(path, loaded, () -> {});
+            try {
+                editor.installSaveAction(new javax.swing.AbstractAction("Save") {
+                    @Override public void actionPerformed(ActionEvent event) {}
+                });
+                editor.replaceNetworkWith(() -> {});
+                var title = repair ? "Repaired ONNX batch annotations" : "Fixed ONNX batch annotations";
+                var report = button(editor.view(), title + " (" + loaded.file().batchShapeConflicts().size() + ")");
+                for (int width : List.of(900, 1180)) {
+                    editor.view().setSize(width, 620);
+                    layoutComponents(editor.view());
+                    assertTrue(report.getWidth() > 0 && report.getHeight() > 0);
+                    assertTrue(((javax.swing.JComponent) report.getParent()).getVisibleRect().contains(report.getBounds()));
+                }
+            } finally { editor.close(); }
+        });
+    }
+
     @Test void emptyEditorOffersSourceSelectionWithoutUnsavedChanges(@TempDir Path temp) throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(() -> {});
@@ -1560,7 +1584,7 @@ class ModelEditorTest {
         }
         var loaded = ModelFixtures.load(path);
         var local = ModelFile.withInputBinding(loaded.artifact(), "private");
-        var original = new ModelEditor.Loaded(local, ModelRevision.open(local), null, null);
+        var original = new ModelEditor.Loaded(new ModelFile(local, null, null), ModelRevision.open(local));
         SwingUtilities.invokeAndWait(() -> {
             var editor = new ModelEditor(path, original, () -> {});
             try {

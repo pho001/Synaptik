@@ -76,6 +76,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -95,18 +96,22 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 @Isolated("Runtime aliases temporarily change the process compiler catalog")
 class WorkflowDataLearningTest {
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void savingAnInlineImportRebindsOnlyTheOnnxReference(boolean imported, @TempDir Path temp) throws Exception {
+    @CsvSource({"true,true", "false,true", "true,false", "false,false"})
+    void savingAnInlineModelRebindsEditableModelsAndImportedCaptures(boolean imported, boolean editable,
+                                                                   @TempDir Path temp) throws Exception {
         var model = Model.builder().input(DataType.FLOAT32, 1, 2).relu().build();
         var onnx = temp.resolve("source.onnx");
-        Onnx.write(onnx, ModelPreparation.inference(model, model.initialState()));
+        if (editable) Onnx.write(onnx, ModelPreparation.inference(model, model.initialState()));
+        else try (var stream = getClass().getResourceAsStream("/onnx/batch-shape.onnx")) { Files.copy(stream, onnx); }
         var source = imported ? onnx : temp.resolve("source.synmodel");
-        if (!imported) Artifacts.save(source, Onnx.read(onnx));
-        var loaded = ModelEditor.readSource(source, false);
+        if (!imported) Artifacts.save(source, ModelEditor.readSource(onnx, !editable).artifact());
+        var loaded = ModelEditor.readSource(source, !editable);
         var target = temp.resolve("saved.synmodel");
         var path = temp.resolve("model.workflow.json");
         var graph = new Workflow();
-        var block = graph.add(WorkflowCatalog.LOAD_MODEL, 0, 0).withFile(source.getFileName().toString());
+        var block = graph.add(WorkflowCatalog.LOAD_MODEL, 0, 0, imported && !editable
+                ? Map.of(WorkflowModels.ONNX_BATCH_SHAPE, WorkflowModels.REPAIR_ONNX_BATCH) : Map.of())
+                .withFile(source.getFileName().toString());
         graph.update(block);
 
         try (var worker = Executors.newSingleThreadExecutor()) {
@@ -116,18 +121,104 @@ class WorkflowDataLearningTest {
                         parent.showInline(editor, "Workflow", reference.file(), parent::backFromInline));
                 try {
                     workflow.openReferencedDocument(block.id());
-                    assertFalse(editor.editable());
+                    assertEquals(editable, editor.editable());
                     assertDoesNotThrow(() -> editor.save(target));
                     workflow.useSavedModel(editor, target);
-                    assertEquals(imported, workflow.needsSave());
+                    assertEquals(editable || imported, workflow.needsSave());
                     assertDoesNotThrow(() -> workflow.save(path));
                 } finally { workflow.close(); }
             });
         }
         Files.delete(onnx);
-        var reference = temp.resolve(Workflow.read(path).block(block.id()).file());
-        assertEquals(imported ? target : source, reference);
-        assertEquals(loaded.artifact().program(), WorkflowModels.read(reference).model().program());
+        var saved = Workflow.read(path).block(block.id());
+        assertFalse(saved.repairsOnnxBatch());
+        var reference = temp.resolve(saved.file());
+        assertEquals(imported || editable ? target : source, reference);
+        var reopened = WorkflowModels.read(reference).model();
+        assertEquals(loaded.artifact().program().inputTypes(), reopened.program().inputTypes());
+        assertEquals(Artifacts.programFingerprint(loaded.artifact().program()), Artifacts.programFingerprint(reopened.program()));
+    }
+
+    @Test void firstModelChoiceCanRequireRepairBeforeTheBlockHasAFile(@TempDir Path temp) throws Exception {
+        var input = temp.resolve("conflict.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/batch-repair-required.onnx")) { Files.copy(stream, input); }
+        assertThrows(IOException.class, () -> ModelEditor.readSource(input, false));
+        var loaded = ModelEditor.readSource(input, true);
+        var graph = new Workflow();
+        var block = graph.add(WorkflowCatalog.LOAD_MODEL, 0, 0);
+        var path = temp.resolve("batch.workflow.json");
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            SwingUtilities.invokeAndWait(() -> {
+                var empty = new ModelEditor(() -> {});
+                var workflow = new WorkflowEditor(graph, path, worker, () -> {}, (parent, reference) ->
+                        parent.showInline(empty, "Workflow", "Model", parent::backFromInline));
+                try {
+                    workflow.openReferencedDocument(block.id());
+                    var repaired = new ModelEditor(input, loaded, () -> {}, Map.of());
+                    assertTrue(workflow.replaceInlineModel(empty, repaired, input));
+                    assertDoesNotThrow(() -> workflow.save(path));
+                } finally { workflow.close(); }
+            });
+        }
+        var saved = Workflow.read(path);
+        assertTrue(saved.block(block.id()).repairsOnnxBatch());
+        var node = WorkflowRun.evaluate(saved.snapshot(), temp, Map.of()).get(block.id());
+        assertNull(node.error(), node::error);
+        assertEquals(loaded.artifact().program().inputTypes(), WorkflowModels.model(node.value()).model().program().inputTypes());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void savingWhileChangingBatchModeEvaluatesOnlyTheFinalInlineBinding(boolean overwriteTrainingSource,
+                                                                       @TempDir Path temp) throws Exception {
+        var input = temp.resolve("batch.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/batch-shape.onnx")) { Files.copy(stream, input); }
+        var original = ModelEditor.readSource(input, false);
+        var dynamic = ModelEditor.readSource(input, true);
+        var graph = new Workflow();
+        var block = graph.add(WorkflowCatalog.LOAD_MODEL, 0, 0).withFile(input.toString());
+        graph.update(block);
+        var path = temp.resolve("batch.workflow.json");
+        var first = temp.resolve("fixed.synmodel");
+        var last = temp.resolve("dynamic.synmodel");
+        Workflow.Block train;
+        if (overwriteTrainingSource) {
+            Artifacts.save(last, original.artifact());
+            var second = graph.add(WorkflowCatalog.LOAD_MODEL, 0, 0).withFile(last.toString());
+            graph.update(second);
+            train = graph.add(WorkflowCatalog.TRAIN, 0, 0);
+            graph.connect(second.id(), "model", train.id(), 0);
+        } else train = null;
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            SwingUtilities.invokeAndWait(() -> {
+                var editor = new ModelEditor(input, original, () -> {}, Map.of());
+                var workflow = new WorkflowEditor(graph, path, worker, () -> {}, (parent, reference) ->
+                        parent.showInline(editor, "Workflow", "Model", parent::backFromInline));
+                try {
+                    if (train != null) workflow.cached.put(train.id(),
+                            new WorkflowRun.Node(new WorkflowValue.Model(original.artifact()), null, List.of(), null));
+                    workflow.openReferencedDocument(block.id());
+                    assertDoesNotThrow(() -> editor.save(first));
+                    workflow.useSavedModel(editor, first);
+                    workflow.sourceSaved(first);
+                    var repaired = new ModelEditor(input, dynamic, () -> {}, Map.of());
+                    assertTrue(workflow.replaceInlineModel(editor, repaired, input));
+                    assertTrue(graph.block(block.id()).repairsOnnxBatch());
+                    assertDoesNotThrow(() -> repaired.save(last));
+                    workflow.useSavedModel(repaired, last);
+                    if (train != null) assertTrue(workflow.cached.containsKey(train.id()));
+                    workflow.sourceSaved(last);
+                    if (train != null) assertFalse(workflow.cached.containsKey(train.id()));
+                    assertTrue(workflow.ready());
+                    assertEquals(last, workflow.referencePath(graph.block(block.id())));
+                    assertFalse(graph.block(block.id()).repairsOnnxBatch());
+                    workflow.backFromInline();
+                    assertEquals(overwriteTrainingSource, workflow.ready(), "Invalidated training needs an explicit Run");
+                } finally { workflow.close(); }
+            });
+        }
+        Files.delete(input);
+        assertEquals(dynamic.artifact().program().inputTypes(), WorkflowModels.read(last).model().program().inputTypes());
     }
 
     @Test void exportedOnnxInvalidatesTheCachedModelBeforeTheNextInferenceEdit(@TempDir Path temp) throws Exception {
@@ -165,6 +256,58 @@ class WorkflowDataLearningTest {
         workflow.update(infer.withParameters(settings));
         var result = WorkflowRun.evaluate(workflow.snapshot(), temp, remaining);
         assertArrayEquals(new float[]{-2}, WorkflowModels.tensor(result.get(infer.id()).value()).toFloatArray());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void batchDiagnosticsAndExportAgreeWithTheStandaloneEditor(boolean repair, @TempDir Path temp) throws Exception {
+        var path = temp.resolve("batch.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/batch-shape.onnx")) { Files.copy(stream, path); }
+        var standalone = ModelEditor.readSource(path, repair);
+        var graph = new Workflow();
+        var loader = graph.add(WorkflowCatalog.LOAD_MODEL, 0, 0, repair
+                ? Map.of(WorkflowModels.ONNX_BATCH_SHAPE, WorkflowModels.REPAIR_ONNX_BATCH) : Map.of()).withFile(path.toString());
+        graph.update(loader);
+        var saver = graph.add(WorkflowCatalog.SAVE_MODEL, 200, 0, Map.of("format", "ONNX inference"));
+        graph.connect(loader.id(), "model", saver.id(), 0);
+        var results = WorkflowRun.evaluate(graph.snapshot(), temp, Map.of());
+        var loaded = results.get(loader.id());
+        assertNull(loaded.error(), loaded::error);
+        var model = WorkflowModels.model(loaded.value()).model();
+        assertEquals(Artifacts.programFingerprint(standalone.artifact().program()), Artifacts.programFingerprint(model.program()));
+        assertEquals(standalone.artifact().program().portNames(), model.program().portNames());
+        assertEquals(standalone.artifact().program().source().isPresent(), model.program().source().isPresent());
+        assertEquals(repair, standalone.file().repaired());
+        var report = assertInstanceOf(Figure.ValuesTable.class, loaded.figures().getFirst());
+        assertEquals(WorkflowModels.onnxBatchReport(standalone.file()), report);
+        assertEquals(repair ? 2 : 1, report.rows().size());
+        assertEquals(List.of("middle", "0", "1", "batch"), report.rows().getFirst());
+        write(path, results.get(saver.id()));
+        var exported = Onnx.read(path);
+        assertEquals(model.program().portNames(), exported.program().portNames());
+        var values = HostValue.longs(Shape.of(2, 3), 1, 2, 3, 4, 5, 6);
+        try (var runtime = Runtimes.open()) {
+            for (var artifact : List.of(standalone.artifact(), model, exported)) {
+                try (var session = Execution.on(runtime).load(artifact).compileInference()) {
+                    if (repair) {
+                        var output = session.run(List.of(values)).getFirst();
+                        assertEquals(Shape.of(2, 1, 3), output.descriptor().shape());
+                        assertArrayEquals(values.toLongArray(), output.toLongArray());
+                    } else assertThrows(IllegalArgumentException.class, () -> session.run(List.of(values)));
+                }
+            }
+        }
+    }
+
+    @Test void missingExternalWeightsFailIdenticallyInBothOpenPaths(@TempDir Path temp) throws Exception {
+        var path = temp.resolve("missing.onnx");
+        try (var stream = getClass().getResourceAsStream("/onnx/external-linear.onnx")) { Files.copy(stream, path); }
+        var failure = assertThrows(IOException.class, () -> ModelEditor.readSource(path, false));
+        var graph = new Workflow();
+        var load = graph.add(WorkflowCatalog.LOAD_MODEL, 0, 0).withFile(path.toString());
+        graph.update(load);
+        var result = WorkflowRun.evaluate(graph.snapshot(), temp, Map.of()).get(load.id());
+        assertTrue(result.error().contains(failure.getMessage()), result::error);
     }
 
     @Test void csvExportsSignalOnDemandAndEscapesTableCells(@TempDir Path temp) throws Exception {

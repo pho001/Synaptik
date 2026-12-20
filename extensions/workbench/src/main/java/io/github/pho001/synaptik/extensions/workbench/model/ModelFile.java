@@ -10,9 +10,19 @@ import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 
-public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin origin) {
+public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin origin,
+                        List<Onnx.BatchShapeConflict> batchShapeConflicts, boolean repaired) {
+    public ModelFile {
+        batchShapeConflicts = List.copyOf(batchShapeConflicts);
+    }
+
+    ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin origin) {
+        this(model, checkpoint, origin, List.of(), false);
+    }
+
     public record Origin(Path path, String version, ModelArtifact artifact) {}
 
     private static final String INPUT_BINDING = "workbench.inputBinding";
@@ -21,8 +31,10 @@ public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin or
     }
 
     public static ModelFile read(Path path, boolean repair) throws IOException {
-        if (isOnnx(path))
-            return new ModelFile(repair ? Onnx.readWithBatchDiagnostics(path, true).model() : Onnx.read(path), null, null);
+        if (isOnnx(path)) {
+            var imported = Onnx.readWithBatchDiagnostics(path, repair);
+            return new ModelFile(imported.model(), null, null, imported.batchShapeConflicts(), repair);
+        }
         var source = documentPath(path);
         var opened = Artifacts.open(source);
         var model = opened.artifact();

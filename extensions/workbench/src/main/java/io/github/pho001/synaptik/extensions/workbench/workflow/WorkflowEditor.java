@@ -1,6 +1,5 @@
 package io.github.pho001.synaptik.extensions.workbench.workflow;
 
-import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.WorkbenchDocument;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelEditor;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelFile;
@@ -105,7 +104,8 @@ public final class WorkflowEditor implements WorkbenchDocument {
     private final AtomicReference<String> trainingToStop = new AtomicReference<>();
     final Map<String, WorkflowRun.Node> cached = new LinkedHashMap<>();
     private final Map<String, WorkflowRun.TrainResult> lastTraining = new LinkedHashMap<>();
-    private final Map<Path, CompletableFuture<ModelPreview>> modelPreviews = new LinkedHashMap<>();
+    private record PreviewKey(Path path, boolean repair) {}
+    private final Map<PreviewKey, CompletableFuture<ModelPreview>> modelPreviews = new LinkedHashMap<>();
     private final Set<Path> pendingSourceSaves = new HashSet<>();
     private final UndoManager history = new UndoManager();
     private final Timer activity = new Timer(100, event -> refreshActivity());
@@ -123,6 +123,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
     private java.util.concurrent.Future<?> pendingWork;
     private volatile Runnable activeTrainingStop;
     private WorkbenchDocument inlineDocument;
+    private boolean runAfterInline;
     private WorkflowEditor caller;
     private Workflow.Block openedBlock;
     private final JLabel breadcrumbTitle = new JLabel();
@@ -408,6 +409,12 @@ public final class WorkflowEditor implements WorkbenchDocument {
         else canvas.refreshSummaries(workflow.affected(block.id()));
         remember(before, "Edit block");
         if (fileChanged) modelPreviews.clear();
+        // Save and Change Source can both rebind the same block before the user returns.
+        if (inlineDocument instanceof ModelEditor) runAfterInline = true;
+        else evaluateAfterEdit();
+    }
+
+    private void evaluateAfterEdit() {
         if (hasWorkflowInputs()) {
             status.setText("Run from the calling workflow");
             showInspector();
@@ -605,7 +612,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
                 return;
             }
             var path = base().resolve(source.file()).normalize();
-            var preview = modelPreviews.computeIfAbsent(path, this::previewModel).getNow(null);
+            var preview = previewModel(path, source.repairsOnnxBatch()).getNow(null);
             if (preview == null) {
                 parameters.add(row(new JLabel("Reading training settings…")));
                 return;
@@ -694,7 +701,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
                     showParameterTable(table);
             return;
         }
-        var preview = modelPreviews.computeIfAbsent(path, this::previewModel).getNow(null);
+        var preview = previewModel(path, block.repairsOnnxBatch()).getNow(null);
         if (preview == null) parameters.add(row(new JLabel("Checking ONNX batch shape…")));
         else if (preview.error() != null) {
             var error = new JLabel("ONNX shape preview unavailable");
@@ -704,15 +711,18 @@ public final class WorkflowEditor implements WorkbenchDocument {
         } else showParameterTable(preview.onnxBatchReport());
     }
 
-    CompletableFuture<ModelPreview> previewModel(Path path) {
+    CompletableFuture<ModelPreview> previewModel(Path path, boolean repair) {
+        return modelPreviews.computeIfAbsent(new PreviewKey(path, repair), this::loadPreview);
+    }
+
+    private CompletableFuture<ModelPreview> loadPreview(PreviewKey key) {
+        var path = key.path();
         var future = CompletableFuture.supplyAsync(() -> {
             checkCancelled();
             try {
-                if (ModelFile.isOnnx(path)) {
-                    var imported = Onnx.readWithBatchDiagnostics(path, false);
-                    return new ModelPreview(null, null, WorkflowModels.onnxBatchReport(imported, false), null);
-                }
-                var value = WorkflowModels.read(path);
+                var file = ModelFile.read(path, key.repair());
+                if (ModelFile.isOnnx(path)) return new ModelPreview(null, null, WorkflowModels.onnxBatchReport(file), null);
+                var value = WorkflowModels.model(file);
                 var run = value.checkpoint();
                 Long completed = run == null ? null : WorkflowLearning.completedEpochs(run);
                 return new ModelPreview(WorkflowLearning.savedSettings(value), completed, null, null);
@@ -722,7 +732,7 @@ public final class WorkflowEditor implements WorkbenchDocument {
         }, worker);
         future.thenRun(() -> SwingUtilities.invokeLater(() -> {
             var block = workflow.block(selected);
-            if (ready() && block != null && modelPreviews.get(path) == future
+            if (ready() && block != null && modelPreviews.get(key) == future
                     && (block.kind() == WorkflowCatalog.TRAIN || block.kind() == WorkflowCatalog.LOAD_MODEL
                     && !block.file().isBlank() && referencePath(block).equals(path)))
                 showInspector();
@@ -1391,12 +1401,16 @@ public final class WorkflowEditor implements WorkbenchDocument {
         page.remove(inlinePage);
         inlinePage = null;
         canvas.requestFocusInWindow();
+        if (runAfterInline) {
+            runAfterInline = false;
+            evaluateAfterEdit();
+        }
         changed.run();
     }
 
     public void useSavedModel(ModelEditor model, Path target) {
         if (inlineDocument != model) return;
-        if (model.editable() || ModelFile.isOnnx(referencePath(openedBlock))) bindModelSource(target);
+        if (model.editable() || ModelFile.isOnnx(referencePath(openedBlock))) bindModelSource(target, false);
     }
 
     public boolean replaceInlineModel(ModelEditor previous, ModelEditor next, Path target) {
@@ -1406,15 +1420,22 @@ public final class WorkflowEditor implements WorkbenchDocument {
         inlinePage.add(next.view(), BorderLayout.CENTER);
         updateInlineTitle(next, target.getFileName().toString());
         previous.close();
-        bindModelSource(target);
+        bindModelSource(target, next.repairsOnnxBatch());
         inlinePage.revalidate();
         inlinePage.repaint();
         changed.run();
         return true;
     }
 
-    private void bindModelSource(Path target) {
-        if (!target.equals(referencePath(openedBlock))) update(openedBlock.withFile(target.toString()));
+    private void bindModelSource(Path target, boolean repair) {
+        var next = target.equals(referencePath(openedBlock)) ? openedBlock : openedBlock.withFile(target.toString());
+        if (repair != next.repairsOnnxBatch()) {
+            var parameters = new java.util.HashMap<>(next.parameters());
+            if (repair) parameters.put(WorkflowModels.ONNX_BATCH_SHAPE, WorkflowModels.REPAIR_ONNX_BATCH);
+            else parameters.remove(WorkflowModels.ONNX_BATCH_SHAPE);
+            next = next.withParameters(parameters);
+        }
+        if (!next.equals(openedBlock)) update(next);
         openedBlock = workflow.block(openedBlock.id());
     }
 

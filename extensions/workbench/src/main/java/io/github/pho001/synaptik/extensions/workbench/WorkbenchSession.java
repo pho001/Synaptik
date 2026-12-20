@@ -11,7 +11,9 @@ import java.util.List;
 import java.util.Properties;
 
 /** Paths of the saved documents that were open when Workbench closed. */
-record WorkbenchSession(List<Path> tabs, Path selected) {
+record WorkbenchSession(List<Tab> tabs, Path selected) {
+    record Tab(Path path, boolean repair) {}
+
     WorkbenchSession { tabs = List.copyOf(tabs); }
 
     static Path userFile() {
@@ -29,20 +31,23 @@ record WorkbenchSession(List<Path> tabs, Path selected) {
         } catch (IllegalArgumentException malformed) {
             throw new IOException("Invalid Workbench session", malformed);
         }
-        var paths = new ArrayList<Path>();
+        var paths = new ArrayList<Tab>();
         for (int index = 0; ; index++) {
             var value = properties.getProperty("tab." + index);
             if (value == null) break;
             var path = absolutePath(value);
-            if (path != null) paths.add(path);
+            if (path != null) paths.add(new Tab(path, Boolean.parseBoolean(properties.getProperty("tab." + index + ".repair"))));
         }
         return new WorkbenchSession(paths, absolutePath(properties.getProperty("selected")));
     }
 
     void write(Path file) throws IOException {
         var properties = new Properties();
-        for (int index = 0; index < tabs.size(); index++)
-            properties.setProperty("tab." + index, tabs.get(index).toString());
+        for (int index = 0; index < tabs.size(); index++) {
+            var tab = tabs.get(index);
+            properties.setProperty("tab." + index, tab.path().toString());
+            if (tab.repair()) properties.setProperty("tab." + index + ".repair", "true");
+        }
         if (selected != null) properties.setProperty("selected", selected.toString());
         Files.createDirectories(file.toAbsolutePath().getParent());
         AtomicFiles.replace(file, temporary -> {

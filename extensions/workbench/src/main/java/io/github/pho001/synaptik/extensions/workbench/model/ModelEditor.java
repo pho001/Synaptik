@@ -52,15 +52,17 @@ public final class ModelEditor implements WorkbenchDocument {
     public static final String EXTENSION = ".synmodel";
 
     public sealed interface Source permits Loaded, StructuredSource {
-        ModelArtifact artifact();
+        ModelFile file();
+        default ModelArtifact artifact() { return file().model(); }
+        default ModelFile.Origin origin() { return file().origin(); }
     }
 
-    record Loaded(ModelArtifact artifact, ModelRevision revision, ModelFile.Origin origin,
-                  RunCheckpoint checkpoint) implements Source {
+    record Loaded(ModelFile file, ModelRevision revision) implements Source {
         ModelStructure definition() { return revision.definition(); }
+        RunCheckpoint checkpoint() { return file.checkpoint(); }
     }
 
-    record StructuredSource(ModelArtifact artifact, ModelFile.Origin origin) implements Source {}
+    record StructuredSource(ModelFile file) implements Source {}
 
     public record InputFeatures(String source, io.github.pho001.synaptik.tensor.shape.Shape shape) {}
 
@@ -94,6 +96,7 @@ public final class ModelEditor implements WorkbenchDocument {
     }
 
     private final Path source;
+    private final boolean repairedBatch;
     private final Runnable changed;
     private final JPanel root = new JPanel(new BorderLayout());
     private final JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 4));
@@ -124,8 +127,8 @@ public final class ModelEditor implements WorkbenchDocument {
     public static Source readSource(Path source, boolean repairOnnxBatch) throws IOException {
         var file = ModelFile.read(source, repairOnnxBatch);
         var artifact = file.model();
-        if (artifact.program().structuredInference().isPresent()) return new StructuredSource(artifact, file.origin());
-        return new Loaded(artifact, ModelRevision.open(artifact), file.origin(), file.checkpoint());
+        if (artifact.program().structuredInference().isPresent()) return new StructuredSource(file);
+        return new Loaded(file, ModelRevision.open(artifact));
     }
 
     public static ModelEditor promptNewModel(Component owner, Runnable changed) {
@@ -167,7 +170,7 @@ public final class ModelEditor implements WorkbenchDocument {
 
     private static ModelEditor draft(ModelRevision revision, Runnable changed) {
         var artifact = revision.build(false).artifact();
-        return new ModelEditor(null, new Loaded(artifact, ModelRevision.open(artifact), null, null),
+        return new ModelEditor(null, new Loaded(new ModelFile(artifact, null, null), ModelRevision.open(artifact)),
                 changed, Map.of());
     }
 
@@ -186,6 +189,7 @@ public final class ModelEditor implements WorkbenchDocument {
 
     public ModelEditor(Path source, Source loaded, Runnable changed, Map<Integer, ModelEditor.InputFeatures> inputSources) {
         this.source = source;
+        repairedBatch = loaded != null && loaded.file().repaired();
         this.changed = changed;
         content = switch (loaded) {
             case Loaded synaptik -> synaptik.artifact().program().source().isPresent()
@@ -193,13 +197,31 @@ public final class ModelEditor implements WorkbenchDocument {
             case StructuredSource structured -> new StructuredModel(this, structured);
             case null -> null;
         };
-        root.add(toolbar(), BorderLayout.NORTH);
+        var header = new JPanel(new BorderLayout());
+        header.add(toolbar(), BorderLayout.NORTH);
+        root.add(header, BorderLayout.NORTH);
         if (content == null) {
             root.add(new JLabel("Choose a .synmodel or .onnx file.", JLabel.CENTER), BorderLayout.CENTER);
             catalogDrag = null;
             return;
         }
         root.add(statusBar(), BorderLayout.SOUTH);
+        if (!loaded.file().batchShapeConflicts().isEmpty()) {
+            var conflicts = loaded.file().batchShapeConflicts();
+            var title = loaded.file().repaired() ? "Repaired ONNX batch annotations" : "Fixed ONNX batch annotations";
+            var report = new JButton(title + " (" + conflicts.size() + ")");
+            report.addActionListener(event -> {
+                var text = new javax.swing.JTextArea(12, 50);
+                text.setEditable(false);
+                for (var c : conflicts) text.append(c.value() + " · axis " + c.axis() + " · declared "
+                        + c.declared() + " · inferred " + c.symbol() + "\n");
+                text.setCaretPosition(0);
+                JOptionPane.showMessageDialog(root, new JScrollPane(text), title, JOptionPane.INFORMATION_MESSAGE);
+            });
+            var row = new JPanel(new FlowLayout(FlowLayout.LEADING, 4, 0));
+            row.add(report);
+            header.add(row, BorderLayout.SOUTH);
+        }
         values.show(loaded.artifact(), content instanceof AuthoredModel authored ? authored : null);
         if (content instanceof GraphContent graph) showContent(graph);
         else root.add(SwingControls.split(content.canvas(), values.view, .70, 635), BorderLayout.CENTER);
@@ -350,6 +372,7 @@ public final class ModelEditor implements WorkbenchDocument {
     public boolean editable() { return content instanceof AuthoredModel; }
     public boolean hasModel() { return content != null; }
     public Path source() { return source; }
+    public boolean repairsOnnxBatch() { return repairedBatch && path() == null; }
 
     @Override public JPanel view() { return root; }
     @Override public void installSaveAction(Action action) { toolbar.add(new JButton(action), 0); }

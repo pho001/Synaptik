@@ -7,6 +7,7 @@ import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.extensions.onnx.Onnx;
 import io.github.pho001.synaptik.extensions.workbench.help.WorkbenchHelp;
 import io.github.pho001.synaptik.extensions.workbench.model.ModelEditor;
+import io.github.pho001.synaptik.extensions.workbench.model.ModelFile;
 import io.github.pho001.synaptik.extensions.workbench.notebook.NotebookEditor;
 import io.github.pho001.synaptik.extensions.workbench.notebook.NotebookFile;
 import io.github.pho001.synaptik.extensions.workbench.ui.WorkbenchTheme;
@@ -162,10 +163,11 @@ final class WorkbenchWindow {
         new SwingWorker<List<PendingTab>, Void>() {
             @Override protected List<PendingTab> doInBackground() {
                 var pending = new ArrayList<PendingTab>();
-                for (var file : session.tabs().stream().distinct().toList()) {
+                for (var tab : session.tabs().stream().distinct().toList()) {
+                    var file = tab.path();
                     try {
                         if (Files.isRegularFile(file))
-                            pending.add(new PendingTab(file, readTab(file.toRealPath())));
+                            pending.add(new PendingTab(file, readTab(file.toRealPath(), tab.repair())));
                     } catch (NoSuchFileException missing) {
                         // The file disappeared during restoration.
                     } catch (IOException | RuntimeException error) {
@@ -336,30 +338,43 @@ final class WorkbenchWindow {
     private void open() {
         files.setDialogTitle("Open Workbench Document");
         files.setFileFilter(new FileNameExtensionFilter("Notebooks, workflows and models", "ipynb", "json", "synmodel", "synrun", "onnx"));
-        if (files.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+        var repair = new JCheckBox("Keep ONNX batch dynamic");
+        files.setAccessory(repair);
         try {
-            openDocument(files.getSelectedFile().toPath());
+            if (files.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
+            openDocument(files.getSelectedFile().toPath(), repair.isSelected());
         } catch (IOException error) {
             showError("Could not open document", error);
+        } finally {
+            files.setAccessory(null);
         }
     }
 
-    void openDocument(Path file) throws IOException {
+    void openDocument(Path file) throws IOException { openDocument(file, false); }
+
+    private void openDocument(Path file, boolean repair) throws IOException {
         var path = file.toRealPath();
-        var existing = opened(path);
-        if (existing != null) { tabs.setSelectedComponent(tabFor(existing).document().view()); return; }
-        if (ModelEditor.accepts(path)) openModel(null, null, path);
-        else readTab(path).run();
+        var existing = opened(path, ModelFile.isOnnx(path));
+        if (existing != null && sameImport(existing, path, repair)) {
+            tabs.setSelectedComponent(tabFor(existing).document().view());
+            return;
+        }
+        if (ModelEditor.accepts(path)) openModel(null, null, path, null, repair);
+        else readTab(path, false).run();
     }
 
-    private Runnable readTab(Path path) throws IOException {
+    static boolean sameImport(WorkbenchDocument document, Path path, boolean repair) {
+        return !ModelFile.isOnnx(path) || document instanceof ModelEditor editor && editor.repairsOnnxBatch() == repair;
+    }
+
+    private Runnable readTab(Path path, boolean repair) throws IOException {
         var title = name(path);
         if (title.toLowerCase(Locale.ROOT).endsWith(Workflow.EXTENSION)) {
             var workflow = Workflow.read(path);
             return () -> add(workflowEditor(workflow, path), title);
         }
         if (ModelEditor.accepts(path)) {
-            var model = ModelEditor.readSource(path, false);
+            var model = ModelEditor.readSource(path, repair);
             return () -> add(modelEditor(path, model, Map.of()), title);
         }
         var notebook = NotebookFile.read(path);
@@ -373,7 +388,7 @@ final class WorkbenchWindow {
     private void openReference(WorkflowEditor parent, Workflow.Block block) {
         if (block.loadsModel()) {
             if (block.file().isBlank()) showInline(parent, modelEditor(null, null, Map.of()), null);
-            else openModel(parent, block, parent.referencePath(block));
+            else openModel(parent, block, parent.referencePath(block), null, block.repairsOnnxBatch());
             return;
         }
         try {
@@ -420,24 +435,24 @@ final class WorkbenchWindow {
         picker.setDialogTitle(current == null ? "Choose Model" : "Change Model Source");
         picker.setAcceptAllFileFilterUsed(false);
         picker.setFileFilter(new FileNameExtensionFilter("Models (*.synmodel, *.onnx)", "synmodel", "onnx"));
+        var repair = new JCheckBox("Keep ONNX batch dynamic",
+                block == null ? editor.repairsOnnxBatch() : block.repairsOnnxBatch());
+        picker.setAccessory(repair);
         if (picker.showOpenDialog(frame) != JFileChooser.APPROVE_OPTION) return;
         var file = picker.getSelectedFile().toPath();
         try {
             var selected = file.toRealPath();
             if (!ModelEditor.accepts(selected)) throw new IOException("Choose a .synmodel or .onnx file.");
-            if (current != null && Files.exists(current) && Files.isSameFile(current, selected)) return;
+            if (current != null && Files.exists(current) && Files.isSameFile(current, selected)
+                    && sameImport(editor, selected, repair.isSelected())) return;
             editor.loadingSource(true);
-            openModel(parent, block, selected, editor);
+            openModel(parent, block, selected, editor, repair.isSelected());
         } catch (IOException error) {
             showError("Could not open model", error);
         }
     }
 
-    private void openModel(WorkflowEditor parent, Workflow.Block block, Path file) {
-        openModel(parent, block, file, null);
-    }
-
-    private void openModel(WorkflowEditor parent, Workflow.Block block, Path file, ModelEditor replacing) {
+    private void openModel(WorkflowEditor parent, Workflow.Block block, Path file, ModelEditor replacing, boolean repair) {
         var inputs = parent == null ? null : parent.modelInputSources(block.id());
         new javax.swing.SwingWorker<ModelEditor.Source, Void>() {
             private Path path;
@@ -445,7 +460,7 @@ final class WorkbenchWindow {
 
             @Override protected ModelEditor.Source doInBackground() throws IOException {
                 path = file.toRealPath();
-                var loaded = ModelEditor.readSource(path, block != null && block.repairsOnnxBatch());
+                var loaded = ModelEditor.readSource(path, repair);
                 if (inputs != null)
                     features = inputs.apply(loaded.artifact().program().inputNames());
                 return loaded;
@@ -465,9 +480,13 @@ final class WorkbenchWindow {
                         showInline(parent, modelEditor(path, loaded, features), path);
                         return;
                     }
-                    var existing = path == null ? null : opened(path);
-                    if (existing != null) tabs.setSelectedComponent(tabFor(existing).document().view());
-                    else add(modelEditor(path, loaded, features), name(path));
+                    var existing = opened(path, ModelFile.isOnnx(path));
+                    if (existing == null) add(modelEditor(path, loaded, features), name(path));
+                    else {
+                        tabs.setSelectedComponent(tabFor(existing).document().view());
+                        if (existing instanceof ModelEditor model && !sameImport(model, path, repair))
+                            replaceModel(null, model, path, loaded, features);
+                    }
                 } catch (ExecutionException error) {
                     var cause = error.getCause();
                     showError("Could not open model", new IOException(cause.getMessage(), cause));
@@ -624,8 +643,11 @@ final class WorkbenchWindow {
         }
     }
 
-    private WorkbenchDocument opened(Path path) throws IOException {
+    private WorkbenchDocument opened(Path path) throws IOException { return opened(path, false); }
+
+    private WorkbenchDocument opened(Path path, boolean standalone) throws IOException {
         for (var tab : documents) for (var workbench : tab.openDocuments()) {
+            if (standalone && workbench != tab.document()) continue;
             Path existing = workbench.path();
             if (existing == null) existing = modelSource(workbench);
             if (existing != null && (path.equals(existing)
@@ -679,7 +701,12 @@ final class WorkbenchWindow {
     }
 
     private void saveSession(WorkbenchDocument selected) {
-        var paths = documents.stream().map(tab -> documentFile(tab.document())).filter(path -> path != null).toList();
+        var paths = new ArrayList<WorkbenchSession.Tab>();
+        for (var tab : documents) {
+            var path = documentFile(tab.document());
+            if (path != null) paths.add(new WorkbenchSession.Tab(path,
+                    tab.document() instanceof ModelEditor model && model.repairsOnnxBatch()));
+        }
         try {
             new WorkbenchSession(paths, selected == null ? null : documentFile(selected)).write(sessionFile);
         } catch (IOException error) {

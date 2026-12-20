@@ -60,29 +60,23 @@ final class WorkflowModels {
             "MaxPool2D 2 2", "GlobalAveragePool2D", "Flatten", "Attention 2", "LayerNorm 8", "Softmax");
 
     static Node load(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) throws IOException {
-        var path = context.source(block);
-        if (ModelFile.isOnnx(path)) {
-            boolean repair = repairsOnnxBatch(block);
-            var imported = Onnx.readWithBatchDiagnostics(path, repair);
-            var model = new Model(imported.model());
-            var figures = new ArrayList<Figure>(describe(model));
-            var batch = onnxBatchReport(imported, repair);
-            if (batch != null) figures.addFirst(batch);
-            return new Node(model, null, figures, null);
-        }
-        var model = read(path);
-        return new Node(model, null, describe(model), null);
+        var file = ModelFile.read(context.source(block), repairsOnnxBatch(block));
+        var model = model(file);
+        var figures = new ArrayList<Figure>(describe(model));
+        var batch = onnxBatchReport(file);
+        if (batch != null) figures.addFirst(batch);
+        return new Node(model, null, figures, null);
     }
 
     static boolean repairsOnnxBatch(Workflow.Block block) {
         return REPAIR_ONNX_BATCH.equals(block.parameters().get(ONNX_BATCH_SHAPE));
     }
 
-    static ValuesTable onnxBatchReport(Onnx.ImportResult imported, boolean repaired) {
+    static ValuesTable onnxBatchReport(ModelFile imported) {
         if (imported.batchShapeConflicts().isEmpty()) return null;
         var rows = imported.batchShapeConflicts().stream().map(conflict -> List.of(conflict.value(),
                 Integer.toString(conflict.axis()), Long.toString(conflict.declared()), conflict.symbol())).toList();
-        return new ValuesTable(repaired ? ONNX_BATCH_REPAIRED : ONNX_BATCH_WARNING,
+        return new ValuesTable(imported.repaired() ? ONNX_BATCH_REPAIRED : ONNX_BATCH_WARNING,
                 List.of("Tensor", "Axis", "Declared size", "Inferred batch"), rows);
     }
 
@@ -91,18 +85,18 @@ final class WorkflowModels {
     }
 
     static Model read(Path path) throws IOException {
-        return read(path, false);
+        return model(ModelFile.read(path, false));
     }
 
-    static Model read(Path path, boolean repair) throws IOException {
-        var file = ModelFile.read(path, repair);
+    static Model model(ModelFile file) {
         return new Model(file.model(), file.checkpoint(), file.origin());
     }
 
     static Node save(Workflow.Block block, Context context, WorkflowRun.Inputs inputs) {
         var model = model(inputs.get(0));
         boolean onnx = block.parameters().get("format").equals("ONNX inference");
-        var file = onnx ? new FileOutput("Save ONNX…", "model.onnx", path -> Onnx.write(path, model.model().inferenceOnly()))
+        var file = onnx ? new FileOutput("Save ONNX…", "model.onnx", path ->
+                Onnx.write(path, model.model(), Onnx.WeightStorage.AUTO, new Onnx.ExportOptions(false, true)))
                 : new FileOutput("Save Synaptik model…", "model.synmodel", path -> {
                     var origin = model.origin();
                     var artifact = ModelFile.forSaveAs(model.model(), model.checkpoint(), origin, path);
