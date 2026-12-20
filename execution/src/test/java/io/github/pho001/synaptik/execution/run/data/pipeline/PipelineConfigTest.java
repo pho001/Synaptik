@@ -49,6 +49,37 @@ class PipelineConfigTest {
         assertThrows(IllegalArgumentException.class, () -> PipelineConfig.load(write("full.properties", incomplete)).open());
     }
 
+    @Test void splitAndOpenAgreeOnTruncationAndKeepOriginalLabelsAcrossBuckets() throws Exception {
+        write("vocabulary.txt", "a\nb\nc\nd\n");
+        write("long.txt", "a b c d");
+        write("short.txt", "c");
+        write("rows.tsv", "long.txt\t1\nshort.txt\t2\nshort.txt\t3\n");
+        var settings = common("text").replace("batch.size=1", "batch.size=2")
+                + "text.vocabulary=vocabulary.txt\ntext.buckets=1,3\ntext.padding=LEFT\ntext.truncate=LEFT\n"
+                + "text.mask=true\ntext.lengths=true\nprefetch=2\n";
+        var config = PipelineConfig.load(write("bucket.properties", settings));
+        // The first bucket is full. Opening the second one fails before any worker starts.
+        assertThrows(IllegalArgumentException.class, config::open);
+        write("rows.tsv", "long.txt\t1\nshort.txt\t2\nshort.txt\t3\nlong.txt\t4\n");
+        config = PipelineConfig.load(directory.resolve("bucket.properties"));
+        var inspected = config.inspectForSplit(() -> false);
+        assertEquals(3, inspected.width(0));
+        assertEquals(1, inspected.width(1));
+        assertEquals(List.of("token IDs", "token mask", "token lengths", "labels/targets"), config.inputNames());
+        try (var source = config.open()) {
+            var batches = drain(source);
+            assertEquals(2, batches.size());
+            for (var batch : batches) {
+                var values = batch.inputs();
+                long[] labels = values.getLast().toLongArray();
+                int width = inspected.width((int) labels[0] - 1);
+                assertEquals(Shape.of(2, width), values.getFirst().descriptor().shape());
+                assertArrayEquals(new long[]{width, width}, values.get(2).toLongArray());
+                assertArrayEquals(width == 1 ? new long[]{2, 3} : new long[]{1, 4}, labels);
+            }
+        }
+    }
+
     @Test void textPreviewUsesManifestOrderAndClipsOnlyAtCodePointBoundaries() throws Exception {
         write("vocabulary.txt", "test\n");
         String prefix = "a".repeat(511);

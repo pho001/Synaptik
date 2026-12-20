@@ -7,7 +7,6 @@ import io.github.pho001.synaptik.data.image.ImageData;
 import io.github.pho001.synaptik.data.image.ImageReadLimits;
 import io.github.pho001.synaptik.data.image.ImageReaders;
 import io.github.pho001.synaptik.data.sampling.LastBatch;
-import io.github.pho001.synaptik.data.sequence.LengthBucket;
 import io.github.pho001.synaptik.data.sequence.LengthBuckets;
 import io.github.pho001.synaptik.data.sequence.PaddingSide;
 import io.github.pho001.synaptik.data.sequence.TruncationSide;
@@ -441,7 +440,7 @@ public final class PipelineConfig {
      * @return a summary suitable for cold display, including reserved token IDs for a text vocabulary
      */
     public String summary() {
-        return reader + (widths == null ? "" : properties.containsKey("text.buckets")
+        return reader + (widths == null ? "" : bucketed
                 ? " buckets=" + Arrays.toString(widths) : " length=" + widths[0])
                 + "; batch=" + batchSize + "; prefetch=" + prefetch
                 + (tokenizer == null ? "" : "; Vocabulary size=" + tokenizer.vocabularySize());
@@ -458,8 +457,8 @@ public final class PipelineConfig {
         var names = new ArrayList<String>();
         names.add(reader.equals("text") ? "token IDs" : reader.equals("image") ? "image pixels" : "numeric values");
         if (reader.equals("text")) {
-            if (bool(properties, "text.mask", false)) names.add("token mask");
-            if (bool(properties, "text.lengths", false)) names.add("token lengths");
+            if (textMask) names.add("token mask");
+            if (textLengths) names.add("token lengths");
         }
         names.add("labels/targets");
         return List.copyOf(names);
@@ -588,9 +587,8 @@ public final class PipelineConfig {
             try (var stream = Files.newInputStream(path)) {
                 if (text) {
                     var input = new SplitSampleInput(stream, digest, cancelled);
-                    int length = WhitespaceTokenizer.tokenCount(readText(input));
-                    if (bucketed) bucketWidths[i] = bucketLength(length, i);
-                    else validateFixedTextLength(length, representativeWidth, i);
+                    int length = retainedLength(WhitespaceTokenizer.tokenCount(readText(input)), i);
+                    if (bucketed) bucketWidths[i] = length;
                     sampleSizes[i] = Math.toIntExact(input.bytes);
                 } else {
                     long remaining = rawLimit;
@@ -612,7 +610,7 @@ public final class PipelineConfig {
             }
         }
         if (bucketed) {
-            List<LengthBucket> plans = LengthBuckets.partition(bucketWidths, widths);
+            var plans = LengthBuckets.partition(bucketWidths, widths);
             representativeWidth = plans.getFirst().length();
             for (var plan : plans) {
                 for (int index : plan.indices()) bucketWidths[index] = plan.length();
@@ -674,34 +672,24 @@ public final class PipelineConfig {
      * @throws java.io.IOException if source hashing, metadata scanning or source construction fails
      */
     public BatchSource open() throws IOException {
-        var samples = captureSamples();
-        if (!bucketed) return openFixed(samples);
-        var files = samples.dataset(semanticIdentity, PipelineConfig::readText);
-        return openBuckets(files, buckets(files));
-    }
-
-    private FileSamples captureSamples() throws IOException {
-        return FileSamples.capture(sampleRows.stream().map(ManifestRow::path).toList());
-    }
-
-    private BatchSource openFixed(FileSamples manifest) throws IOException {
+        var manifest = FileSamples.capture(sampleRows.stream().map(ManifestRow::path).toList());
         return switch (reader) {
             case "numeric" -> lazy(manifest.dataset(semanticIdentity, this::readNumeric)
                     .map(semanticIdentity, (value, ctx) -> List.of(value, targets.get(ctx.index()))), 0, seed);
             case "image" -> lazy(manifest.dataset(semanticIdentity, ImageReaders::read)
                     .map(semanticIdentity, (value, ctx) -> List.of(image(value, ctx.random(0).nextDouble() < flip), targets.get(ctx.index()))), 0, seed);
-            case "text" -> lazy(text(manifest.dataset(semanticIdentity, PipelineConfig::readText), widths[0]), widths[0], seed);
+            case "text" -> {
+                var files = manifest.dataset(semanticIdentity, PipelineConfig::readText);
+                yield bucketed ? openBuckets(files) : lazy(text(files, widths[0]), widths[0], seed);
+            }
             default -> throw new AssertionError(reader);
         };
     }
 
-    private List<LengthBucket> buckets(Dataset<String> files) throws IOException {
+    private BatchSource openBuckets(Dataset<String> files) throws IOException {
         int[] lengths = new int[files.size()];
-        for (int i = 0; i < lengths.length; i++) lengths[i] = bucketLength(WhitespaceTokenizer.tokenCount(files.get(i)), i);
-        return LengthBuckets.partition(lengths, widths);
-    }
-
-    private BatchSource openBuckets(Dataset<String> files, List<LengthBucket> plans) throws IOException {
+        for (int i = 0; i < lengths.length; i++) lengths[i] = retainedLength(WhitespaceTokenizer.tokenCount(files.get(i)), i);
+        var plans = LengthBuckets.partition(lengths, widths);
         var children = new ArrayList<BatchSource>();
         try {
             for (var plan : plans) {
@@ -717,9 +705,12 @@ public final class PipelineConfig {
         }
     }
 
-    private int bucketLength(int length, int index) {
+    private int retainedLength(int length, int index) throws IOException {
         int max = widths[widths.length - 1];
-        if (length > max && truncation == null) throw invalid("Text sample exceeds largest bucket: " + index);
+        if (length > max && truncation == null) {
+            if (bucketed) throw invalid("Text sample exceeds largest bucket: " + index);
+            throw new IOException("Text sample exceeds text.length: " + index);
+        }
         return SequenceRow.retainedLength(length, max);
     }
 
@@ -740,18 +731,13 @@ public final class PipelineConfig {
         return List.copyOf(result);
     }
 
-    private void validateFixedTextLength(int length, int width, int index) throws IOException {
-        if (length > width && truncation == null) {
-            throw new IOException("Text sample exceeds text.length: " + index);
-        }
-    }
-
     private Dataset<List<HostValue>> text(Dataset<String> files, int width) {
         Shape shape = Shape.of(width);
         TensorDescriptor maskDescriptor = textMask ? new TensorDescriptor(DataType.BOOL, shape) : null;
         return files.map(semanticIdentity + ":width=" + width, (sample, ctx) -> {
             long[] ids = tokenizer.encode(sample);
-            validateFixedTextLength(ids.length, width, ctx.index());
+            // Bucket widths were checked when opening the manifest. Fixed-width samples are decoded lazily.
+            if (!bucketed) retainedLength(ids.length, ctx.index());
             var layout = SequenceRow.layout(ids.length, width, padding, truncation);
             int count = layout.retainedLength(), start = layout.validStart();
             long[] padded = new long[width];
