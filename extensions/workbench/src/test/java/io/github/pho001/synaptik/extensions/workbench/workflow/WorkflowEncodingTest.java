@@ -1,6 +1,7 @@
 package io.github.pho001.synaptik.extensions.workbench.workflow;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
+import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.run.RunFiles;
 import io.github.pho001.synaptik.extensions.workbench.ui.Figure.ValuesTable;
@@ -60,7 +61,12 @@ class WorkflowEncodingTest {
                     Set.of(), new HashMap<>(), message -> {}, Map.of(), WorkflowRun.Observer.NONE);
             var model = WorkflowModels.build(builder, context, new WorkflowRun.Inputs(1));
             var trained = WorkflowLearning.train(train, context, new WorkflowRun.Inputs(model, node(training), node(validation)));
-            var artifact = WorkflowModels.model(trained.value()).model();
+            var checkpoint = new WorkflowRun.TrainResult(trained, "epochs").checkpoint();
+            var publicEncoding = Map.of("workbench.datasetEncoding", "{\"labels\":[\"dog\",\"cat\"],\"words\":[\"blue\",\"red\"]}");
+            var metadata = new ModelMetadata("", "", "", "", 0, "", publicEncoding, "", Map.of(),
+                    checkpoint.model().program().metadata().orElseThrow().applicationProperties());
+            checkpoint = checkpoint.withModelMetadata(metadata);
+            var artifact = checkpoint.model();
             assertEquals(encoding, WorkflowEncoding.saved(artifact));
             Artifacts.save(temp.resolve("model.synmodel"), artifact);
             var loaded = Artifacts.load(temp.resolve("model.synmodel"));
@@ -68,19 +74,20 @@ class WorkflowEncodingTest {
             assertTrue(RunFiles.decode(loaded).isEmpty());
             assertThrows(java.io.IOException.class, () -> RunFiles.load(temp.resolve("model.synmodel")));
 
-            var checkpoint = new WorkflowRun.TrainResult(trained, "epochs").checkpoint();
             RunFiles.save(temp.resolve("run.synmodel"), checkpoint);
             var resume = train.withFile("run.synmodel").withParameters(Map.of("epoch", "2"));
             var continued = WorkflowLearning.train(resume, context, new WorkflowRun.Inputs(null, node(training), node(validation)));
             assertEquals(2, WorkflowLearning.completedEpochs(new WorkflowRun.TrainResult(continued, "epoch").checkpoint()));
-            assertEquals(encoding, WorkflowEncoding.saved(WorkflowModels.model(continued.value()).model()));
+            var resumed = WorkflowModels.model(continued.value()).model();
+            assertEquals(encoding, WorkflowEncoding.saved(resumed));
+            assertEquals(publicEncoding, resumed.program().metadata().orElseThrow().properties());
 
             var batch = graph.add(WorkflowCatalog.DATASET_BATCH, 0, 0, Map.of("size", "2"));
             var features = WorkflowData.batch(batch, context, new WorkflowRun.Inputs(node(validation))).atOutput("features");
             assertEquals(validation.words(), ((TensorValue) features.value()).words());
             var infer = graph.add(WorkflowCatalog.INFERENCE, 0, 0);
             var predicted = WorkflowModels.infer(infer, context,
-                    new WorkflowRun.Inputs(node(new WorkflowValue.Model(loaded)), features, null, null));
+                    new WorkflowRun.Inputs(node(new WorkflowValue.Model(resumed)), features, null, null));
             assertArrayEquals(new float[]{2, 1, 0, 1}, WorkflowModels.tensor(predicted.output("usedInputs")).toFloatArray());
             var figures = predicted.atOutput("prediction").figures();
             assertEquals(1, figures.size());

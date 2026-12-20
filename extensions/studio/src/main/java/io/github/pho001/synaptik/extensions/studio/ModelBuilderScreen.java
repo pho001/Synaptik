@@ -1935,19 +1935,17 @@ final class ModelBuilderScreen {
         var optimizer = next.optimizer().equals("SGD") ? new Sgd(next.rate()) : new AdamW(next.rate(), .9, .999, 1e-8, .01);
         var prepared = built.prepareTraining(next.output(), target, next.loss()::losses, optimizer);
         var program = prepared.program();
-        var metadata = program.metadata().orElseGet(() -> new ModelMetadata("", "", "", "", 0, "", Map.of(), "", Map.of()));
-        var properties = new TreeMap<>(metadata.properties());
+        var metadata = program.metadata().orElse(ModelMetadata.EMPTY);
+        var properties = new TreeMap<>(metadata.applicationProperties());
         properties.put(TRAINING + "loss", next.loss().name());
         properties.put(TRAINING + "output", Integer.toString(next.output()));
-        return new ModelArtifact(program.withMetadata(new ModelMetadata(
-                metadata.graphName(), metadata.producerName(), metadata.producerVersion(), metadata.sourceDomain(),
-                metadata.sourceVersion(), metadata.document(), properties, metadata.graphDocument(), metadata.graphProperties())),
+        return new ModelArtifact(program.withMetadata(metadata.withApplicationProperties(properties)),
                 prepared.state(), prepared.storedValues());
     }
 
     private static Objective savedObjective(ModelArtifact base) {
         if (base == null || base.program().training().isEmpty()) return null;
-        var metadata = base.program().metadata().map(ModelMetadata::properties).orElseGet(Map::of);
+        var metadata = base.program().metadata().map(ModelMetadata::applicationProperties).orElseGet(Map::of);
         if (!metadata.containsKey(TRAINING + "loss")) return null;
         var optimizer = base.program().training().orElseThrow().optimizer();
         String name = switch (optimizer) { case Sgd ignored -> "SGD"; case AdamW ignored -> "AdamW"; default -> null; };

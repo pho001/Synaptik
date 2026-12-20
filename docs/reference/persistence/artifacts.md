@@ -87,14 +87,14 @@ Record accessors expose each frozen component. Constructors require scalar float
 
 | Call | Parameters / ownership | Result |
 |---|---|---|
-| `save(path,artifact)` | Existing writable parent and immutable model artifact | Atomic V23 save and the exact published version token |
+| `save(path,artifact)` | Existing writable parent and immutable model artifact | Atomic V24 save and the exact published version token |
 | `save(path,artifact,limits)` | Same plus explicit aggregate/program/state budgets | Same bounded save; no non-atomic fallback |
-| `load(path)` | Opens/closes file; default limits | Validated detached V23 artifact after full EOF/checksum/admission |
+| `load(path)` | Opens/closes file; default limits | Validated detached V24 artifact after full EOF/checksum/admission |
 | `load(path,limits)` | Explicit resource policy | Same with custom ceilings |
-| `open(path[,limits])` | Reads artifact and token from the same file version | Validated V23 artifact and exact token for conditional save |
+| `open(path[,limits])` | Reads artifact and token from the same file version | Validated V24 artifact and exact token for conditional save |
 | `replace(path,expectedVersion,artifact[,limits])` | Coordinated compare and swap of the entire file; `null` expects absence and requires hard-link support | Exact new version token, or conflict without publication |
-| `writeTo(destination,artifact,limits)` | Borrows/flushes destination, does not close | One complete framed V23 block |
-| `readFrom(source,encodedBytes,limits)` | Borrows source, exact byte count including checksum; no probing past frame | One validated V23 block; enclosing EOF remains caller's responsibility |
+| `writeTo(destination,artifact,limits)` | Borrows/flushes destination, does not close | One complete framed V24 block |
+| `readFrom(source,encodedBytes,limits)` | Borrows source, exact byte count including checksum; no probing past frame | One validated V24 block; enclosing EOF remains caller's responsibility |
 | `hasHeader(path)` | Opens/closes file; reads only magic | Boolean format hint, false for truncated magic; not validation |
 | `programFingerprint(program)` | Frozen program only, no values | SHA-256 hex over versioned program encoding with stable map ordering, including graph/ABI metadata |
 | `ArtifactMigration.load(path)` | Explicit historical file reader with default limits; accepts V1–V22 only | An admitted `Archive`, without conversion |

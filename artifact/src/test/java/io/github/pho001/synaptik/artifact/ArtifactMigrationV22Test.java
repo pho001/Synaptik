@@ -133,10 +133,10 @@ class ArtifactMigrationV22Test {
         var before = archive.model();
         assertTrue(before.runSection().isEmpty());
 
-        var migrated = directory.resolve("edited-tone-v23.synmodel");
+        var migrated = directory.resolve("edited-tone-v24.synmodel");
         ArtifactMigration.migrate(historical, migrated);
         var current = Files.readAllBytes(migrated);
-        assertEquals(23, ByteBuffer.wrap(current).getInt(Long.BYTES));
+        assertEquals(24, ByteBuffer.wrap(current).getInt(Long.BYTES));
         var after = Artifacts.open(migrated).artifact();
         assertEquals(after.program(), Artifacts.readFrom(new ByteArrayInputStream(current), current.length, LIMITS).program());
         assertEquals(before.program(), after.program());
@@ -154,7 +154,7 @@ class ArtifactMigrationV22Test {
         assertEquals(relu.anchor().orElseThrow().result(), new AuthoredPorts(authored.graph()).inputs(tanh).getFirst());
 
         var use = relu.useId().orElseThrow();
-        var renamed = directory.resolve("renamed-tone-v23.synmodel");
+        var renamed = directory.resolve("renamed-tone-v24.synmodel");
         Artifacts.save(renamed, revision.withUseName(use, "calibration").build(true).artifact());
         var reopened = Artifacts.load(renamed);
         var source = ModelRevision.open(reopened).authoredSource().orElseThrow();
@@ -192,11 +192,11 @@ class ArtifactMigrationV22Test {
         LegacyV22Fixture.save(legacy, new ArtifactMigration.Archive(new ModelArtifact(program, old.model().state()),
                 Optional.of(hierarchy)));
 
-        var target = directory.resolve("placed-v23.synmodel");
+        var target = directory.resolve("placed-v24.synmodel");
         ArtifactMigration.migrate(legacy, target);
         var revision = ModelRevision.open(Artifacts.load(target));
         var id = child(revision.definition(), name).useId().orElseThrow();
-        var renamed = directory.resolve("placed-renamed-v23.synmodel");
+        var renamed = directory.resolve("placed-renamed-v24.synmodel");
         Artifacts.save(renamed, revision.withUseName(id, "hidden").build(true).artifact());
         var metadata = Artifacts.load(renamed).program().metadata().orElseThrow();
         assertEquals("third-party", metadata.graphName());
@@ -240,7 +240,7 @@ class ArtifactMigrationV22Test {
             assertTrue(copied.runSection().isEmpty());
             assertFrozenState(before, copied);
             var bytes = Files.readAllBytes(destination);
-            assertEquals(23, ByteBuffer.wrap(bytes).getInt(Long.BYTES));
+            assertEquals(24, ByteBuffer.wrap(bytes).getInt(Long.BYTES));
             assertThrows(IOException.class, () -> ArtifactMigration.load(destination));
             assertThrows(IOException.class, () -> ArtifactMigration.open(destination, LIMITS));
             assertThrows(IOException.class, () ->

@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class PipelineMigrationTest {
     @TempDir Path directory;
 
-    @Test void migratesBothCursorsFromRealV23AndContinuesMidValidation() throws Exception {
+    @Test void migratesBothCursorsAndContinuesMidValidation() throws Exception {
         var source = archivedRun();
         var expected = RunFiles.load(fixture("pipeline-before-v2-expected.synmodel"));
         var original = RunFiles.load(source);
@@ -252,7 +252,7 @@ class PipelineMigrationTest {
     }
 
     private Path archivedRun() throws IOException {
-        // Both actual V23 files were written on XLA CPU by f033a6ace4, before identity v2.
+        // The two pipeline cursors were captured on XLA CPU by f033a6ace4, before identity v2.
         // The original was saved after the first validation batch; the reference resumes that exact file.
         var recipe = Files.createDirectory(directory.resolve("recipe"));
         Files.writeString(recipe.resolve("vocab.txt"), "a\nb\nc\n");

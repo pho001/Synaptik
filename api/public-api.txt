@@ -55,6 +55,7 @@ APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelArtifact#program:i
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelArtifact#runSection:java.util.Optional<io.github.pho001.synaptik.artifact.RunSection> position=3
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelArtifact#state:io.github.pho001.synaptik.state.StateSnapshot position=1
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelArtifact#storedValues:java.util.Map<java.lang.String,io.github.pho001.synaptik.artifact.StoredValue> position=2
+APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelMetadata#applicationProperties:java.util.Map<java.lang.String,java.lang.String> position=9
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelMetadata#document:java.lang.String position=5
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelMetadata#graphDocument:java.lang.String position=7
 APPLICATION COMPONENT io.github.pho001.synaptik.artifact.ModelMetadata#graphName:java.lang.String position=0
@@ -1434,6 +1435,7 @@ APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelArtifact#<init>(io.gith
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelArtifact#<init>(io.github.pho001.synaptik.artifact.ModelProgram,io.github.pho001.synaptik.state.StateSnapshot,java.util.Map<java.lang.String,io.github.pho001.synaptik.artifact.StoredValue>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelArtifact#<init>(io.github.pho001.synaptik.artifact.ModelProgram,io.github.pho001.synaptik.state.StateSnapshot,java.util.Map<java.lang.String,io.github.pho001.synaptik.artifact.StoredValue>,java.util.Optional<io.github.pho001.synaptik.artifact.RunSection>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelMetadata#<init>(java.lang.String,java.lang.String,java.lang.String,java.lang.String,long,java.lang.String,java.util.Map<java.lang.String,java.lang.String>,java.lang.String,java.util.Map<java.lang.String,java.lang.String>):void public
+APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelMetadata#<init>(java.lang.String,java.lang.String,java.lang.String,java.lang.String,long,java.lang.String,java.util.Map<java.lang.String,java.lang.String>,java.lang.String,java.util.Map<java.lang.String,java.lang.String>,java.util.Map<java.lang.String,java.lang.String>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#<init>(int,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.Map<java.lang.String,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.metrics.MetricValue>>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelPreparation.Objective#<init>(int,io.github.pho001.synaptik.tensor.TensorDescriptor,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor>,java.util.Map<java.lang.String,java.util.function.BiFunction<io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.Tensor,io.github.pho001.synaptik.tensor.metrics.MetricValue>>):void public
 APPLICATION CTOR io.github.pho001.synaptik.artifact.ModelProgram#<init>(io.github.pho001.synaptik.graph.capture.StatefulGraph,java.util.Optional<io.github.pho001.synaptik.training.TrainingStep>,java.util.Map<io.github.pho001.synaptik.tensor.shape.Dimension,java.lang.Long>):void public
@@ -2475,6 +2477,7 @@ APPLICATION ENUM io.github.pho001.synaptik.trace.TracePhase#SPECIALIZE:io.github
 APPLICATION ENUM io.github.pho001.synaptik.training.GradientMode#ACCUMULATE:io.github.pho001.synaptik.training.GradientMode final public static ordinal=1
 APPLICATION ENUM io.github.pho001.synaptik.training.GradientMode#ACCUMULATE_AND_STEP:io.github.pho001.synaptik.training.GradientMode final public static ordinal=2
 APPLICATION ENUM io.github.pho001.synaptik.training.GradientMode#RESET_AND_STEP:io.github.pho001.synaptik.training.GradientMode final public static ordinal=0
+APPLICATION FIELD io.github.pho001.synaptik.artifact.ModelMetadata#EMPTY:io.github.pho001.synaptik.artifact.ModelMetadata final public static
 APPLICATION FIELD io.github.pho001.synaptik.data.embedding.GloveReader#MAX_LINE_BYTES:int final public static = 1048576
 APPLICATION FIELD io.github.pho001.synaptik.execution.run.RunMetrics#MAX_LOSS_HISTORY:int final public static = 4096
 APPLICATION FIELD io.github.pho001.synaptik.signal.WindowFunction#BLACKMAN:io.github.pho001.synaptik.signal.WindowFunction final public static
@@ -2656,6 +2659,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#storedValues
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#toString():java.lang.String final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#withRunSection(io.github.pho001.synaptik.artifact.RunSection):io.github.pho001.synaptik.artifact.ModelArtifact public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelArtifact#withoutRunSection():io.github.pho001.synaptik.artifact.ModelArtifact public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#applicationProperties():java.util.Map<java.lang.String,java.lang.String> public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#document():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#equals(java.lang.Object):boolean final public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#graphDocument():java.lang.String public
@@ -2668,6 +2672,7 @@ APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#properties()
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#sourceDomain():java.lang.String public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#sourceVersion():long public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#toString():java.lang.String final public
+APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelMetadata#withApplicationProperties(java.util.Map<java.lang.String,java.lang.String>):io.github.pho001.synaptik.artifact.ModelMetadata public
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation#inference(io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.state.StateSnapshot):io.github.pho001.synaptik.artifact.ModelArtifact public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation#training(io.github.pho001.synaptik.nn.model.Model,io.github.pho001.synaptik.state.StateSnapshot,io.github.pho001.synaptik.artifact.ModelPreparation.Objective,java.util.Optional<io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation>,io.github.pho001.synaptik.training.optimizer.Optimizer,boolean,java.util.Optional<io.github.pho001.synaptik.training.schedule.LearningRateSchedule>):io.github.pho001.synaptik.artifact.ModelArtifact public static
 APPLICATION METHOD io.github.pho001.synaptik.artifact.ModelPreparation.Evaluation#equals(java.lang.Object):boolean final public

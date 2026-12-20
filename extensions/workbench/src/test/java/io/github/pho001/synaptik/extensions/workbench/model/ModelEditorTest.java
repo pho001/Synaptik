@@ -294,7 +294,7 @@ class ModelEditorTest {
     }
 
     private static Direction modelDirection(ModelArtifact artifact) {
-        return ModelLayout.direction(artifact.program().metadata().map(ModelMetadata::properties).orElseGet(Map::of));
+        return ModelLayout.direction(artifact.program().metadata().map(ModelMetadata::applicationProperties).orElseGet(Map::of));
     }
 
     @ParameterizedTest
@@ -386,9 +386,9 @@ class ModelEditorTest {
         var metadata = saved.program().metadata().orElseThrow();
         String childId = "use/" + use(original, regularized).orElseThrow().useId().orElseThrow();
         assertNull(opened.artifact().program().metadata()
-                .map(before -> ModelLayout.position(before.properties(), childId)).orElse(null));
-        assertEquals(position, ModelLayout.position(metadata.properties(), childId));
-        assertEquals(Direction.RIGHT, ModelLayout.direction(metadata.properties()));
+                .map(before -> ModelLayout.position(before.applicationProperties(), childId)).orElse(null));
+        assertEquals(position, ModelLayout.position(metadata.applicationProperties(), childId));
+        assertEquals(Direction.RIGHT, ModelLayout.direction(metadata.applicationProperties()));
         assertEquals(opened.artifact().program().withMetadata(metadata), saved.program());
         assertSnapshot(snapshot, saved.state());
         assertAuthoredConcat(authored(saved), original, branches, operands);
@@ -482,11 +482,11 @@ class ModelEditorTest {
         var movedMetadata = moved.program().metadata().orElseThrow();
         var originalSource = authored(original);
         var encoderId = namedUse(originalSource, "encoder").useId().orElseThrow();
-        assertTrue(movedMetadata.properties().containsKey("workbench.position/use/" + encoderId));
+        assertTrue(movedMetadata.applicationProperties().containsKey("workbench.position/use/" + encoderId));
         assertEquals("a2", movedMetadata.properties().get("fixture"));
         var anchoredPositionKeys = originalSource.structure().children().stream()
                 .flatMap(layer -> layer.useId().stream()).map(id -> "workbench.position/use/" + id).toList();
-        assertTrue(movedMetadata.properties().keySet().stream().filter(key -> key.startsWith("workbench.position/"))
+        assertTrue(movedMetadata.applicationProperties().keySet().stream().filter(key -> key.startsWith("workbench.position/"))
                 .allMatch(anchoredPositionKeys::contains));
         assertEquals(original.program().withMetadata(movedMetadata), moved.program());
         assertSnapshot(original.state(), moved.state());
@@ -784,7 +784,7 @@ class ModelEditorTest {
         assertEquals(List.of(keepId),
                 authored(result).structure().children().stream().map(child -> child.useId().orElseThrow()).toList());
         assertEquals(Map.of("use/" + keepId, keepPosition),
-                ModelLayout.read(result.program().metadata().orElseThrow().properties()).positions());
+                ModelLayout.read(result.program().metadata().orElseThrow().applicationProperties()).positions());
         try (var runtime = Runtimes.open()) {
             var execution = Execution.on(runtime);
             assertArrayEquals(new float[]{-1, 3}, predict(execution, original, List.of(data), Shape.of(2)));
@@ -884,7 +884,7 @@ class ModelEditorTest {
         var retained = authored(original).structure().children().stream().map(ModelStructure::useId)
                 .filter(id -> !id.equals(originalBlock.useId())).toList();
         assertEquals(retained, authored(reopened.artifact()).structure().children().stream().map(ModelStructure::useId).toList());
-        assertTrue(ModelLayout.read(reopened.artifact().program().metadata().orElseThrow().properties()).positions().isEmpty());
+        assertTrue(ModelLayout.read(reopened.artifact().program().metadata().orElseThrow().applicationProperties()).positions().isEmpty());
         assertEquals(original.program().outputNames(), reopened.artifact().program().outputNames());
         try (var runtime = Runtimes.open()) {
             var execution = Execution.on(runtime);
@@ -4028,7 +4028,7 @@ class ModelEditorTest {
         assertTrue(replacement.state().schema().entries().isEmpty());
         assertTrue(use(authored(edited).structure(), "add-1").isEmpty());
         assertEquals(new InputShapes.FeatureBinding(InputShapes.FeatureKind.SYMBOLIC, "keep_width"),
-                InputShapes.featureBinding(edited.program().metadata().orElseThrow().properties(), 0));
+                InputShapes.featureBinding(edited.program().metadata().orElseThrow().applicationProperties(), 0));
         assertSnapshot(loaded.artifact().state(), edited.state());
     }
 
@@ -4119,7 +4119,7 @@ class ModelEditorTest {
         });
         var edited = Artifacts.load(saved);
         var relu = use(authored(edited).structure(), "relu-1").orElseThrow();
-        var properties = edited.program().metadata().orElseThrow().properties();
+        var properties = edited.program().metadata().orElseThrow().applicationProperties();
         assertEquals(moved.get(), ModelLayout.position(properties, "use/" + relu.useId().orElseThrow()));
         assertEquals(new InputShapes.FeatureBinding(InputShapes.FeatureKind.SYMBOLIC, "draft_width"),
                 InputShapes.featureBinding(properties, 0));

@@ -66,6 +66,8 @@ For structured values, use `session.runValues(requiredInputs)` or the overload w
 
 ## Save state or export ONNX
 
+Model and graph properties travel through ONNX. Application settings such as canvas positions and input bindings stay in the native `.synmodel` under `ModelMetadata.applicationProperties()`. An imported property with the same key remains independent and is exported with its original value.
+
 - **Exact inference continuation:** `InferenceSession.save(Path)` writes a native `.synmodel`. `InferenceSession.artifact()` returns a detached artifact with the current saved state, including the private RNG cursor after successful calls; you can also persist it with `Artifacts.save(Path, ModelArtifact)`. Copying the original imported artifact later is not the same as saving the session.
 - **Graph interchange:** `Onnx.write(Path, ModelArtifact)` can replace an existing ONNX graph. It includes portable graph-defined phases by default and refuses before publication if the graph needs the Synaptik domain or would lose training/evaluation phases. Export does not transfer a private RNG cursor or promise bit-for-bit samples from other runtimes.
 - **Storage policy:** `Onnx.write(path, artifact, storage)` accepts `Onnx.WeightStorage.AUTO`, `EMBEDDED` or `EXTERNAL`. `Onnx.writeNew(path, artifact, storage)` fails rather than replacing an existing graph. External weights live in a sibling file; a saved native `.synmodel` is self-contained.

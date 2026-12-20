@@ -54,7 +54,7 @@ class GroupedAccumulationArtifactTest {
         }
     }
 
-    @Test void genuineV3SgdAndScheduledAdamWUseExplicitPriorLayoutsAndRewriteAsV23() throws Exception {
+    @Test void genuineV3SgdAndScheduledAdamWUseExplicitPriorLayoutsAndRewriteAsV24() throws Exception {
         for (String name : List.of("model-v3-sgd.synmodel", "model-v3-adamw.synmodel")) {
             Path path = directory.resolve(name);
             try (var input = getClass().getResourceAsStream("/legacy/" + name)) {
@@ -79,7 +79,7 @@ class GroupedAccumulationArtifactTest {
             }
             var converted = directory.resolve("converted-" + name);
             ArtifactMigration.migrate(path, converted);
-            assertEquals(23, ByteBuffer.wrap(Files.readAllBytes(converted)).getInt(Long.BYTES));
+            assertEquals(24, ByteBuffer.wrap(Files.readAllBytes(converted)).getInt(Long.BYTES));
             var restored = Artifacts.load(converted);
             assertEquals(imported.program(), restored.program());
             assertRawEquals(imported.state(), restored.state());

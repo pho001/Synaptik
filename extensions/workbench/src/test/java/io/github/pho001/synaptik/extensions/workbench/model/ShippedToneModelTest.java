@@ -44,7 +44,7 @@ class ShippedToneModelTest {
         try (var input = new DataInputStream(new BufferedInputStream(Files.newInputStream(SHIPPED)))) {
             input.mark(Long.BYTES + Integer.BYTES);
             input.skipNBytes(Long.BYTES);
-            assertEquals(23, input.readInt());
+            assertEquals(24, input.readInt());
             input.reset();
             shipped = Artifacts.readFrom(input, Files.size(SHIPPED), ArtifactLimits.defaults());
         }

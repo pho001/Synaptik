@@ -8,7 +8,7 @@ Choose `int axis` for one axis or `int[] axes` for an explicit list. The one-axi
 
 Set `keepDimensions=true` to leave singleton axes (the array examples produce `FLOAT32[2,1]`), or `false` to remove them (the single-axis examples produce `FLOAT32[2]`). See the [reduction reference](reduction-selection.md#reductions) for dtype admission and gradient rules and the [fluent catalogue](fluent-families.md) for shared builder conventions.
 
-To change the axes or `keepDimensions` of an anchored reduction in an authored V23 artifact, [edit the saved reduction](reduction-selection.md#edit-a-saved-reduction) with `ModelRevision.withReductionAxes`.
+To change the axes or `keepDimensions` of an anchored reduction in an authored V24 artifact, [edit the saved reduction](reduction-selection.md#edit-a-saved-reduction) with `ModelRevision.withReductionAxes`.
 
 ## Reduction calls
 

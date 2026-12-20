@@ -985,7 +985,7 @@ class RunFilesTest {
         assertEquals(opened, versioned.withOpeningVersion(opened.opening().orElseThrow().version()));
 
         var guarded = versioned.withBestPublicationVersion(Optional.of("a".repeat(64)));
-        var metadata = new ModelMetadata("edited", "", "", "", 0, "", Map.of(), "", Map.of());
+        var metadata = ModelMetadata.EMPTY.withApplicationProperties(Map.of("layout", "vertical"));
         var described = guarded.withModelMetadata(metadata);
         assertEquals(metadata, described.model().program().metadata().orElseThrow());
         assertSame(guarded.model().state(), described.model().state());
@@ -998,7 +998,10 @@ class RunFilesTest {
 
         var copy = directory.resolve("copy.synmodel");
         assertSame(described, RunFiles.save(copy, described));
-        assertEquals(described.bestDestinationVersion(), RunFiles.load(copy).bestDestinationVersion());
+        var reopened = RunFiles.load(copy);
+        assertEquals(described.bestDestinationVersion(), reopened.bestDestinationVersion());
+        assertEquals(metadata, reopened.model().program().metadata().orElseThrow());
+        assertEquals(guarded.model().program().phaseOrigins(), reopened.model().program().phaseOrigins());
     }
 
     private static RunCheckpoint monitoredCheckpoint(ValidationMonitor policy) {
@@ -1309,7 +1312,7 @@ class RunFilesTest {
                 promoted.model().program().source().orElseThrow().structure().children().getFirst().layer().name());
         Path destination = directory.resolve("converted.synmodel");
         RunMigration.migrate(legacy, destination);
-        assertEquals(23, ByteBuffer.wrap(Files.readAllBytes(destination)).getInt(Long.BYTES));
+        assertEquals(24, ByteBuffer.wrap(Files.readAllBytes(destination)).getInt(Long.BYTES));
 
         var converted = RunFiles.load(destination);
         assertEquals("1f165b3ac717039dcb3d7ff75e1113718ce5617d7e342e50d9af7a532a5b544d",

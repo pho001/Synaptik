@@ -53,17 +53,19 @@ projection also demonstrates that projection is a declaration subset, not byte t
 
 ## SYNMODEL versions and historical admission
 
-The V23 block contains, in order:
+The V24 block contains, in order:
 
-1. Eight ASCII bytes `SYNMODEL`, int32 version `23`, then one flags byte (source `1`, inference `2`, training `4`, evaluation `8`, graph-defined training `16`).
+1. Eight ASCII bytes `SYNMODEL`, int32 version `24`, then one flags byte (source `1`, inference `2`, training `4`, evaluation `8`, graph-defined training `16`).
 2. If source is present, three 32-byte origin receipts for inference, training and evaluation. An absent optional phase has an all-zero receipt.
 3. Seven int64 length-prefixed sections: authored computation, inference, training, evaluation, graph-defined training, descriptions and extra stored values. Length zero denotes absence.
 4. An int64 run section extent (`-1` for absence), followed by that many opaque bytes when present.
 5. One complete SYNSTATE V1 block, then an outer 32-byte SHA-256 covering all preceding bytes. File load checks exact EOF. For embedding, see the [artifact API](artifacts.md).
 
-The V23 descriptions record (type ID `935`) contains, in order: authored structure, metadata, annotations, ports, declared dimensions and an optional presentation precision for captured tensor inference. That precision is separate from application metadata and does not change the stored graph. The historical V22 record (type ID `933`) instead contains standalone legacy structure as its second field, and no separate precision field. V23 cannot write standalone legacy structure. Phase encodings, origin receipts, nested SYNSTATE V1, and program ABI, profile and run identities are unchanged from V22.
+The V24 descriptions record (type ID `936`) contains, in order: authored structure, metadata, annotations, ports, declared dimensions and an optional presentation precision for captured tensor inference. That precision is separate from application metadata and does not change the stored graph.
 
-**Reader admission:** `Artifacts.load`, `open` and `readFrom` admit V23 only. `ArtifactMigration.load`, `open` and `readFrom` explicitly admit V1–V22 only, without conversion. The archive owns any detached historical hierarchy separately from the executable `ModelProgram`. `ArtifactMigration.migrate` preserves the frozen phases and exact named values and requires a new destination. For every historical version, a legacy NN hierarchy becomes editable source only when verified against the saved inference. Conversion rejects unverifiable declarations. Programs without NN declarations remain captured; this includes default raw Java `Custom` placeholders and canonical captured projections. V22 and V23 file reads associate the run section with the file's directory; stream reads do not. Use `RunMigration.migrateModel` to convert a document with a continuation, including exact resume from V22.
+`ModelMetadata` stores portable `properties` and `graphProperties` alongside a separate `applicationProperties` map for local settings. The same key may have a different value in each map. All three maps count towards the same metadata limits. Application settings survive native saves and do not change phase identities or run continuation. ONNX exports only the two portable maps. The historical V22 record (type ID `933`) instead contains standalone legacy structure as its second field, and no separate precision field. V24 cannot write standalone legacy structure. Phase encodings, origin receipts, nested SYNSTATE V1, and program ABI, profile and run identities are unchanged from V22.
+
+**Reader admission:** `Artifacts.load`, `open` and `readFrom` admit V24 only. `ArtifactMigration.load`, `open` and `readFrom` explicitly admit V1–V22 only, without conversion. The archive owns any detached historical hierarchy separately from the executable `ModelProgram`. `ArtifactMigration.migrate` preserves the frozen phases and exact named values and requires a new destination. For every historical version, a legacy NN hierarchy becomes editable source only when verified against the saved inference. Conversion rejects unverifiable declarations. Programs without NN declarations remain captured; this includes default raw Java `Custom` placeholders and canonical captured projections. V22 and V24 file reads associate the run section with the file's directory; stream reads do not. Use `RunMigration.migrateModel` to convert a document with a continuation, including exact resume from V22.
 
 Historical imports are deliberate frozen layouts, not “best effort” interpretation using today's record shapes:
 
@@ -80,7 +82,7 @@ Historical imports are deliberate frozen layouts, not “best effort” interpre
 
 V1–V3 use the historical explicit three-field SGD layout with zero dampening and no Nesterov. V1–V4 lack frontend structure. Loading does not invent missing construction callbacks or native executables. Program objects/collections/strings/depth/rank are bounded by `ArtifactLimits`, and embedded state by its nested `CheckpointLimits`.
 
-Historical SYNAPRUN V1–V7 files are expressly converted by `RunMigration`. V22 and V23 store run continuation alongside (not around a duplicate of) the model and state. See the [run reference](runs.md).
+Historical SYNAPRUN V1–V7 files are expressly converted by `RunMigration`. V22 and V24 store run continuation alongside (not around a duplicate of) the model and state. See the [run reference](runs.md).
 
 ## Atomic file publication
 

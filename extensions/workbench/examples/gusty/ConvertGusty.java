@@ -36,7 +36,7 @@ public final class ConvertGusty {
         int count = args.length - first;
         if (count < 2 || count > 3)
             throw new IllegalArgumentException("Usage: ConvertGusty.java [--legacy] INPUT.synmodel NEW.synmodel [batch-size]\n"
-                    + "Use --legacy for V5–V22 Gusty models; omit it for V23 authored Gusty models.");
+                    + "Use --legacy for V5–V22 Gusty models; omit it for V24 authored Gusty models.");
         var input = Path.of(args[first]);
         var output = Path.of(args[first + 1]);
         if (Files.exists(output) && Files.isSameFile(input, output))

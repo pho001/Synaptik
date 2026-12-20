@@ -124,7 +124,7 @@ final class WorkflowLearning {
             } else artifact = WorkflowModels.model(modelInput).model();
             if (characters != null) WorkflowText.checkVocabulary(artifact, characters.vocabulary().tokens(), true);
             if (artifact.program().training().isPresent()) {
-                var previous = artifact.program().metadata().map(ModelMetadata::properties).orElseGet(Map::of);
+                var previous = artifact.program().metadata().map(ModelMetadata::applicationProperties).orElseGet(Map::of);
                 return run(block, context, artifact.resetTrainingState(), train, valid, previous.get(OBJECTIVE),
                         batchSize, options, encoding);
             }
@@ -377,7 +377,7 @@ final class WorkflowLearning {
     }
 
     static ValuesTable trainingTiming(ModelArtifact artifact) {
-        var properties = artifact.program().metadata().map(ModelMetadata::properties).orElseGet(Map::of);
+        var properties = artifact.program().metadata().map(ModelMetadata::applicationProperties).orElseGet(Map::of);
         long total = timingValue(properties, TRAINING_TIME);
         long start = timingValue(properties, TIMING_START);
         long completed = timingValue(properties, EPOCHS);
@@ -406,7 +406,7 @@ final class WorkflowLearning {
 
         var training = artifact.program().training().orElseThrow();
         var optimizer = training.optimizer();
-        var properties = new LinkedHashMap<>(artifact.program().metadata().map(ModelMetadata::properties).orElseGet(Map::of));
+        var properties = new LinkedHashMap<>(artifact.program().metadata().map(ModelMetadata::applicationProperties).orElseGet(Map::of));
         if (run != null) properties.putAll(run.configuration());
         var rows = new ArrayList<List<String>>();
         rows.add(List.of("Objective", properties.getOrDefault(OBJECTIVE, "Captured in training program")));

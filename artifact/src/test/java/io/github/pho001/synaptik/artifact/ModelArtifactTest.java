@@ -216,7 +216,7 @@ class ModelArtifactTest {
         }
     }
 
-    @Test void importsGenuineV1LayoutsAndPreservesRawStateOnV23Rewrite() throws Exception {
+    @Test void importsGenuineV1LayoutsAndPreservesRawStateOnV24Rewrite() throws Exception {
         Path legacy = directory.resolve("legacy.model");
         try (var input = getClass().getResourceAsStream("/legacy/model-v1.synmodel")) {
             assertNotNull(input);
@@ -234,7 +234,7 @@ class ModelArtifactTest {
         assertTrue(imported.program().training().orElseThrow().lossScaling().isPresent());
         Path migrated = directory.resolve("migrated.model");
         ArtifactMigration.migrate(legacy, migrated);
-        assertEquals(23, ByteBuffer.wrap(Files.readAllBytes(migrated)).getInt(Long.BYTES));
+        assertEquals(24, ByteBuffer.wrap(Files.readAllBytes(migrated)).getInt(Long.BYTES));
         var restored = Artifacts.load(migrated);
         assertEquals(imported.program(), restored.program());
         assertTrue(restored.program().source().isEmpty());
@@ -342,7 +342,7 @@ class ModelArtifactTest {
         Artifacts.save(path, artifact);
         byte[] wire = Files.readAllBytes(path);
         assertEquals("SYNMODEL", new String(wire, 0, 8, StandardCharsets.US_ASCII));
-        assertEquals(23, ByteBuffer.wrap(wire).getInt(Long.BYTES));
+        assertEquals(24, ByteBuffer.wrap(wire).getInt(Long.BYTES));
         assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(Arrays.copyOf(wire, wire.length - 32)),
                 Arrays.copyOfRange(wire, wire.length - 32, wire.length));
 
@@ -613,7 +613,7 @@ class ModelArtifactTest {
         byte[] valid = Files.readAllBytes(path);
         var corruptions = new ArrayList<byte[]>();
         byte[] magic = valid.clone(); magic[0] ^= 1; corruptions.add(resign(magic, 0));
-        for (int version : new int[] {21, 99}) {
+        for (int version : new int[] {21, 23, 25, 99}) {
             byte[] corrupt = valid.clone();
             ByteBuffer.wrap(corrupt).putInt(8, version);
             assertRejectedByReaders(path, resign(corrupt, 0), version == 21 ? "requires ArtifactMigration" : "Unsupported artifact version");

@@ -243,7 +243,7 @@ class HistoricalModelMigrationExecutionTest {
         var destination = temp.resolve("migrated.synmodel");
         ArtifactMigration.migrate(source, destination);
         assertArrayEquals(originalBytes, Files.readAllBytes(source));
-        assertEquals(23, ByteBuffer.wrap(Files.readAllBytes(destination)).getInt(8));
+        assertEquals(24, ByteBuffer.wrap(Files.readAllBytes(destination)).getInt(8));
         var reopened = Artifacts.load(destination);
         var originalProgram = legacy.program();
         var convertedProgram = reopened.program();

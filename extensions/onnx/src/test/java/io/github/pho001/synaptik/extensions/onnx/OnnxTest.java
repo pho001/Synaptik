@@ -2,6 +2,8 @@ package io.github.pho001.synaptik.extensions.onnx;
 
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelMetadata;
+import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.StatefulTraining;
@@ -566,6 +568,28 @@ class OnnxTest {
         model.getOpsetImportBuilder(0).setVersion(29);
         Files.write(file, model.build().toByteArray());
         assertTrue(assertThrows(IOException.class, () -> Onnx.read(file)).getMessage().contains("got 29"));
+    }
+
+    @Test void exportsOnlyPortablePropertiesAcrossTensorStructuredAndTrainingGraphs() throws Exception {
+        var port = new StructuredGraph.Port("text", new ValueType.Text(Shape.scalar()));
+        var block = new StructuredGraph.Block(List.of(port), List.of(), List.of(port));
+        var empty = new StateSchema(List.of());
+        var structured = new ModelArtifact(ModelProgram.structured(new StructuredGraph(block, empty)), StateSnapshot.of(empty, Map.of()));
+        var metadata = new ModelMetadata("model", "test", "", "", 0, "notes",
+                Map.of("workbench.inputBinding", "public", "author", "Alice"), "graph", Map.of("layout", "NC"));
+        var local = Map.of("workbench.inputBinding", "local", "workbench.position/id", "10,20", "studio.training.loss", "DENSE");
+        for (var base : List.of(importAdd(false), structured, importAdd(true))) {
+            var program = base.program().withMetadata(metadata.withApplicationProperties(local));
+            var artifact = saveAndLoad(new ModelArtifact(program, base.state(), base.storedValues()), "described.synmodel");
+            assertEquals(local, artifact.program().metadata().orElseThrow().applicationProperties());
+            var target = directory.resolve("export.onnx");
+            Onnx.write(target, artifact);
+            var wire = ModelProto.parseFrom(Files.readAllBytes(target));
+            assertEquals(metadata.properties(), OnnxImport.properties(wire.getMetadataPropsList()));
+            assertEquals(metadata.graphProperties(), OnnxImport.properties(wire.getGraph().getMetadataPropsList()));
+            assertEquals(program.statefulTraining().isPresent(), wire.getTrainingInfoCount() > 0);
+            assertEquals(metadata, Onnx.read(target).program().metadata().orElseThrow());
+        }
     }
 
     @Test void importsModernIrWithDescriptiveMetadata() throws Exception {

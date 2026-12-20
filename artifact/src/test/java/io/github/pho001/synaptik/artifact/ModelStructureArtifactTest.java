@@ -94,7 +94,7 @@ class ModelStructureArtifactTest {
         assertEquals(Optional.of(structure), reopened.hierarchy());
     }
 
-    @Test void genuineV4ModelLayoutImportsWithoutStructureAndRewritesAsV23() throws Exception {
+    @Test void genuineV4ModelLayoutImportsWithoutStructureAndRewritesAsV24() throws Exception {
         byte[] legacy;
         try (var input = getClass().getResourceAsStream("/legacy/model-v4.synmodel")) {
             assertNotNull(input);
@@ -108,10 +108,10 @@ class ModelStructureArtifactTest {
         assertEquals(0, optimizer.dampening());
         assertFalse(optimizer.nesterov());
         var from = Files.write(directory.resolve("model-v4.synmodel"), legacy);
-        var to = directory.resolve("model-v23.synmodel");
+        var to = directory.resolve("model-v24.synmodel");
         ArtifactMigration.migrate(from, to);
         byte[] current = Files.readAllBytes(to);
-        assertEquals(23, ByteBuffer.wrap(current).getInt(Long.BYTES));
+        assertEquals(24, ByteBuffer.wrap(current).getInt(Long.BYTES));
         var restored = read(current);
         assertEquals(imported.program(), restored.program());
         for (var entry : imported.state().schema().entries()) {
@@ -151,6 +151,12 @@ class ModelStructureArtifactTest {
         var graphProperties = new HashMap<>(Map.of("layout", "NCHW"));
         var description = new ModelMetadata("classify", "Test exporter", "1.1", "example.org",
                 Long.MAX_VALUE, "Model\nnotes", properties, "Graph\nnotes", graphProperties);
+        var local = new HashMap<>(Map.of("locale", "app-only"));
+        var configured = description.withApplicationProperties(local);
+        local.clear();
+        assertEquals(Map.of("locale", "app-only"), configured.applicationProperties());
+        assertThrows(UnsupportedOperationException.class, () -> configured.applicationProperties().clear());
+        assertEquals(description, configured.withApplicationProperties(Map.of()));
         properties.clear();
         graphProperties.clear();
         assertEquals(Map.of("locale", "čeština", "license", ""), description.properties());
@@ -161,7 +167,7 @@ class ModelStructureArtifactTest {
         var raw = rawProgram();
         var described = raw.withMetadata(description);
         var named = described.withPortNames(List.of("image"), List.of("score"));
-        for (var program : List.of(described, named)) {
+        for (var program : List.of(described, named, named.withMetadata(configured))) {
             var bytes = artifactBytes(new ModelArtifact(program, state()));
             var restored = read(bytes).program();
             assertEquals(program, restored);

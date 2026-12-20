@@ -1,6 +1,5 @@
 package io.github.pho001.synaptik.extensions.studio;
 
-import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
@@ -108,14 +107,10 @@ class WorkflowTest {
         }
     }
 
-    @Test void predictsWithTheMigratedV14ImageArtifactAndOriginalV2Batch() throws Exception {
-        // Unmodified files from the original V14 Studio image-decoder run.
-        var archivalModel = Path.of(getClass().getResource("/legacy/image-v14.synmodel").toURI());
-        var model = directory.resolve("image.synmodel");
+    @Test void predictsWithTheImageArtifactAndOriginalBatch() throws Exception {
+        var model = Path.of(getClass().getResource("/image/model.synmodel").toURI());
         var data = Path.of(getClass().getResource("/legacy/image-v14-input.synbatches").toURI());
         var reference = Path.of(getClass().getResource("/legacy/image-v14-prediction.synbatches").toURI());
-        assertThrows(IOException.class, () -> ArtifactInspection.open(archivalModel));
-        ArtifactMigration.migrate(archivalModel, model);
         assertTrue(Artifacts.load(model).program().structuredInference().isPresent());
         for (var provider : List.of("xla", "iree")) {
             var output = directory.resolve(provider + "-historical-image.synbatches");

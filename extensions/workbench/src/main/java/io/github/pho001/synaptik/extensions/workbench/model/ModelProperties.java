@@ -15,10 +15,9 @@ public final class ModelProperties {
     }
 
     public static ModelMetadata editedMetadata(ModelArtifact model, Consumer<Map<String, String>> edit) {
-        var old = model.program().metadata().orElseGet(() -> new ModelMetadata("", "", "", "", 0, "", Map.of(), "", Map.of()));
-        var properties = new LinkedHashMap<>(old.properties());
+        var old = model.program().metadata().orElse(ModelMetadata.EMPTY);
+        var properties = new LinkedHashMap<>(old.applicationProperties());
         edit.accept(properties);
-        return new ModelMetadata(old.graphName(), old.producerName(), old.producerVersion(), old.sourceDomain(),
-                old.sourceVersion(), old.document(), properties, old.graphDocument(), old.graphProperties());
+        return old.withApplicationProperties(properties);
     }
 }

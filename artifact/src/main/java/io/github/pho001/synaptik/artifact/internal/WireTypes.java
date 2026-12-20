@@ -43,7 +43,7 @@ final class WireTypes {
     static final int RUNTIME_GRID_SAMPLE_VJP_ID = 917;
     static final int FOURIER_ID = 918;
     static final int FIRST_DOCUMENT_ID = 919;
-    static final int V23_DESCRIPTIONS_ID = 935;
+    static final int V24_DESCRIPTIONS_ID = 936;
     static final Map<Integer, Entry> BY_ID = new HashMap<>();
     static final Map<Class<?>, Entry> BY_CLASS = new HashMap<>();
 
@@ -446,7 +446,7 @@ final class WireTypes {
         register(932, ProgramSections.Evaluation.class);
         register(933, ProgramSections.Descriptions.class);
         register(934, ProgramSections.Values.class);
-        register(V23_DESCRIPTIONS_ID, ProgramSections.DescriptionsV23.class);
+        register(V24_DESCRIPTIONS_ID, ProgramSections.DescriptionsV24.class);
         for (Entry entry : BY_ID.values())
             for (RecordComponent component : entry.components) requireDeclaredType(component.getGenericType());
     }

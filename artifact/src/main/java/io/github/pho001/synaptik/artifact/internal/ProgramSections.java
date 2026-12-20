@@ -65,7 +65,7 @@ public final class ProgramSections {
                             Map<Dimension, Long> dimensions, List<ModelProgram.InputDefault> defaults) {}
     public record Training(TrainingStep step, Map<Dimension, Long> dimensions) {}
     public record Evaluation(EvaluationProgram step, Map<Dimension, Long> dimensions) {}
-    public record DescriptionsV23(Optional<ModelStructure> authoredStructure, Optional<ModelMetadata> metadata,
+    public record DescriptionsV24(Optional<ModelStructure> authoredStructure, Optional<ModelMetadata> metadata,
                                   Optional<GraphAnnotations> annotations, Optional<ModelProgram.PortNames> ports,
                                   Map<Dimension, Long> declaredDimensions, Optional<PrecisionPolicy> capturedPrecision) {}
 
@@ -73,8 +73,8 @@ public final class ProgramSections {
     public record Descriptions(Optional<ModelStructure> authoredStructure, Optional<ModelStructure> legacyStructure,
                                Optional<ModelMetadata> metadata, Optional<GraphAnnotations> annotations,
                                Optional<ModelProgram.PortNames> ports, Map<Dimension, Long> declaredDimensions) {
-        DescriptionsV23 current() {
-            return new DescriptionsV23(authoredStructure, metadata, annotations, ports, declaredDimensions, Optional.empty());
+        DescriptionsV24 current() {
+            return new DescriptionsV24(authoredStructure, metadata, annotations, ports, declaredDimensions, Optional.empty());
         }
     }
     public record Values(Map<String, StoredValue> stored) {}
@@ -155,7 +155,7 @@ public final class ProgramSections {
         if (cache != null) writer.extents = new ProgramCodec.Extents(cache.extents());
         writer.part("stateful training", program.statefulTraining().orElse(null), null, false);
         var policy = !verify && program.tensorInference().isPresent() ? CapturedPrecision.read(program) : Optional.<PrecisionPolicy>empty();
-        writer.part("descriptions", new DescriptionsV23(program.source().map(Model.Source::structure),
+        writer.part("descriptions", new DescriptionsV24(program.source().map(Model.Source::structure),
                 program.metadata(), program.annotations(), program.portNames(), program.dimensions(), policy), null, false);
         writer.part("stored values", new Values(values), null, false);
     }
@@ -206,7 +206,7 @@ public final class ProgramSections {
         int originExtents = reader.extents.read.size();
         var stateful = reader.part("stateful training", StatefulTraining.class, (flags & STATEFUL) != 0, false).data();
         Optional<ModelStructure> legacyStructure;
-        DescriptionsV23 descriptions;
+        DescriptionsV24 descriptions;
         if (version == ProgramCodec.SECTIONED_VERSION) {
             var legacy = reader.part("descriptions", Descriptions.class, true, false).data();
             legacyStructure = legacy.legacyStructure();
@@ -215,7 +215,7 @@ public final class ProgramSections {
             descriptions = legacy.current();
         } else {
             legacyStructure = Optional.empty();
-            descriptions = reader.part("descriptions", DescriptionsV23.class, true, false).data();
+            descriptions = reader.part("descriptions", DescriptionsV24.class, true, false).data();
         }
         var declared = descriptions.declaredDimensions();
         requireDimensions("inference", declared, inference.data().dimensions());

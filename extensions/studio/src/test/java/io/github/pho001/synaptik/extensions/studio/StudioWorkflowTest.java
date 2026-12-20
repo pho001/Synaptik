@@ -1,8 +1,8 @@
 package io.github.pho001.synaptik.extensions.studio;
 
-import io.github.pho001.synaptik.artifact.ArtifactMigration;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
+import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
@@ -37,7 +37,6 @@ import io.github.pho001.synaptik.nn.layers.transformer.TransformerDecoder;
 import io.github.pho001.synaptik.nn.layers.transformer.TransformerNormalization;
 import io.github.pho001.synaptik.nn.model.AuthoredPorts;
 import io.github.pho001.synaptik.nn.model.ForwardResult;
-import io.github.pho001.synaptik.nn.model.LayerInfo;
 import io.github.pho001.synaptik.nn.layers.control.ControlFlow;
 import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.nn.PrecisionPolicy;
@@ -1406,7 +1405,7 @@ class StudioWorkflowTest {
         }
 
         assertArrayEquals(sourceBytes, Files.readAllBytes(source));
-        assertEquals(23, ByteBuffer.wrap(Files.readAllBytes(revised)).getInt(8));
+        assertEquals(24, ByteBuffer.wrap(Files.readAllBytes(revised)).getInt(8));
         var saved = Artifacts.load(revised);
         var after = ModelRevision.open(saved).authoredSource().orElseThrow();
         assertAuthoredIdentities(before, after);
@@ -1915,8 +1914,11 @@ class StudioWorkflowTest {
         var head = Model.builder().inputExact(input).named("head").linear(2).build();
         var built = ModelRevision.createNative(List.of(input), PrecisionPolicy.FLOAT32)
                 .withBlockAtPublication(0, "head", head, 0, List.of()).build(true);
-        Artifacts.save(source, built.prepareTraining(0, target,
-                (output, expected) -> output.meanSquaredError(expected, LossReduction.NONE), new Sgd(.01)));
+        var initial = built.prepareTraining(0, target,
+                (output, expected) -> output.meanSquaredError(expected, LossReduction.NONE), new Sgd(.01));
+        var metadata = new ModelMetadata("", "", "", "", 0, "", Map.of("workbench.inputBinding", "public"), "", Map.of(),
+                Map.of("workbench.inputBinding", "local", "workbench.position/id", "10,20"));
+        Artifacts.save(source, new ModelArtifact(initial.program().withMetadata(metadata), initial.state()));
         BatchFiles.save(batches, List.of(new TrainingBatch(List.of(HostValue.floats(Shape.of(2, 1), 1, 2),
                 HostValue.floats(Shape.of(2, 2), 0, 1, 1, 0)), 2)));
         try (var io = new Session(CliOptions.parse("preview", "--model", source.toString(), "--data", batches.toString()))) {
@@ -1943,7 +1945,11 @@ class StudioWorkflowTest {
             io.send("/dense targets\r\r", "Loss · Cross entropy with dense targets");
             io.send("\r", "New AdamW program ready");
             io.send("w", "New training plan");
-            assertEquals("DENSE", Artifacts.load(source).program().metadata().orElseThrow().properties().get("studio.training.loss"));
+            var updated = Artifacts.load(source).program().metadata().orElseThrow();
+            assertEquals("DENSE", updated.applicationProperties().get("studio.training.loss"));
+            assertEquals(metadata.properties(), updated.properties());
+            assertEquals("local", updated.applicationProperties().get("workbench.inputBinding"));
+            assertEquals("10,20", updated.applicationProperties().get("workbench.position/id"));
             try (var paths = Files.list(directory)) {
                 assertEquals(List.of(source), paths.filter(path -> StudioArtifact.named(path) != null).toList());
             }
@@ -1954,8 +1960,8 @@ class StudioWorkflowTest {
         }
     }
 
-    @Test void migratedHistoricalDenseLossPrefillsAnActionableFreshTrainingPlan() throws Exception {
-        Path source = directory.resolve("migrated-dense-loss.synmodel");
+    @Test void savedDenseLossPrefillsAnActionableFreshTrainingPlan() throws Exception {
+        Path source = directory.resolve("dense-loss.synmodel");
         var input = new TensorDescriptor(DataType.FLOAT32, Shape.of(1, 3));
         var model = Model.builder().inputExact(input).seed(41).named("head").linear(2).build();
         var target = model.outputDescriptor();
@@ -1963,17 +1969,11 @@ class StudioWorkflowTest {
                 (value, expected) -> value.categoricalCrossEntropyWithLogits(expected, -1, LossReduction.MEAN), Map.of());
         var trained = ModelPreparation.training(model, model.initialState(), objective, Optional.empty(),
                 new Sgd(.05), false, Optional.empty());
-        var weightNames = List.of("head/weight", "head/bias");
-        var head = new ModelStructure(new LayerInfo("head", "Linear", List.of(input), List.of(target), weightNames),
-                List.of(), Map.of("outFeatures", "2", "bias", "true"));
-        var historical = new ModelStructure(new LayerInfo("model", "Sequential", List.of(input), List.of(target), weightNames),
-                List.of(head), Map.of("precision", "FLOAT32", "exactInput", "true",
-                        "studio.training.loss", "DENSE", "studio.training.output", "0"));
-        var program = trained.program();
-        var old = new ModelProgram(program.inference(), program.training(), program.dimensions(),
-                program.evaluation(), program.portNames());
-        var archive = new ArtifactMigration.Archive(new ModelArtifact(old, trained.state()), Optional.of(historical));
-        Artifacts.save(source, ArtifactMigration.promoteDefinition(archive));
+        var metadata = new ModelMetadata("", "", "", "", 0, "",
+                Map.of("studio.training.loss", "MEAN", "workbench.inputBinding", "public"), "", Map.of(),
+                Map.of("studio.training.loss", "DENSE", "studio.training.output", "0", "workbench.inputBinding", "local"));
+        var program = trained.program().withMetadata(metadata);
+        Artifacts.save(source, new ModelArtifact(program, trained.state()));
         var token = Artifacts.versionToken(source);
         var admitted = Artifacts.load(source);
         assertEquals(program.training(), admitted.program().training());

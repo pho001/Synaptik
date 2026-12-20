@@ -37,7 +37,7 @@ final class CapturedModel implements ModelEditor.GraphContent {
         artifact = loaded.artifact();
         definition = loaded.definition();
         origin = loaded.origin();
-        layout = ModelLayout.read(artifact.program().metadata().map(metadata -> metadata.properties()).orElseGet(Map::of));
+        layout = ModelLayout.read(artifact.program().metadata().map(metadata -> metadata.applicationProperties()).orElseGet(Map::of));
         viewport.getAccessibleContext().setAccessibleName("Model canvas");
         viewport.getVerticalScrollBar().setUnitIncrement(24);
         viewport.getHorizontalScrollBar().setUnitIncrement(24);

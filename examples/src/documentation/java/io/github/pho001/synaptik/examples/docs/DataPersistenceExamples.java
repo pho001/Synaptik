@@ -4,6 +4,7 @@ import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ArtifactLimits;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelPreparation;
+import io.github.pho001.synaptik.artifact.ModelMetadata;
 import io.github.pho001.synaptik.artifact.ModelProgram;
 import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.artifact.EvaluationProgram;
@@ -607,10 +608,13 @@ public final class DataPersistenceExamples {
         var evaluation = new EvaluationProgram(evaluationGraph, List.of("squared_weight"));
         var training = new ModelProgram(inference, Optional.of(step), Map.of());
         var evaluated = new ModelProgram(inference, Optional.of(step), Map.of(), Optional.of(evaluation));
-        var named = evaluated.withPortNames(List.of(), List.of("weight"));
+        var metadata = new ModelMetadata("weight", "", "", "", 0, "", Map.of("author", "Alice"), "", Map.of())
+                .withApplicationProperties(Map.of("view.zoom", "1.5"));
+        var named = evaluated.withPortNames(List.of(), List.of("weight")).withMetadata(metadata);
         var modelValues = StateSnapshot.copyOf(schema, Map.of("weight", MemorySegment.ofArray(new double[] {2})));
         var admitted = new ModelArtifact(named, step.initialState(modelValues)); // cold graph and state admission
         var deployment = admitted.program().inferenceOnly(); // drops training and evaluation, preserves inference ports
+        if (!deployment.metadata().orElseThrow().equals(metadata)) throw new AssertionError("projected metadata");
         // Program metadata can be inspected without a session or any runtime.
         if (!deployment.inputTypes().isEmpty() || !deployment.overrideInputTypes().isEmpty()
                 || !deployment.outputTypes().equals(List.of(new ValueType.Tensor(weight.descriptor())))

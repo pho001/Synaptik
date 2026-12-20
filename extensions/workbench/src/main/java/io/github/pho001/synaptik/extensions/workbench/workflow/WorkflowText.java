@@ -102,7 +102,7 @@ final class WorkflowText {
     }
 
     static void checkVocabulary(ModelArtifact model, List<String> vocabulary, boolean required) {
-        var saved = model.program().metadata().map(metadata -> metadata.properties().get(VOCABULARY)).orElse(null);
+        var saved = model.program().metadata().map(metadata -> metadata.applicationProperties().get(VOCABULARY)).orElse(null);
         if (saved == null && required)
             throw new IllegalArgumentException("The model has no saved character vocabulary to verify.");
         if (saved != null && !saved.equals(vocabularyOrder(vocabulary)))

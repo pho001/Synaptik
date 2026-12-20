@@ -135,7 +135,7 @@ class ConvertGustyTest {
         ConvertGusty.main(new String[]{"--legacy", archive.toString(), authored.toString(), "2"});
         var refusedCurrent = assertThrows(IOException.class,
                 () -> ConvertGusty.main(new String[]{"--legacy", authored.toString(), resized.toString(), "3"}));
-        assertTrue(refusedCurrent.getMessage().contains("V23"), refusedCurrent::getMessage);
+        assertTrue(refusedCurrent.getMessage().contains("V24"), refusedCurrent::getMessage);
         assertFalse(Files.exists(resized));
         ConvertGusty.main(new String[]{authored.toString(), resized.toString(), "3"});
         var tooSmall = temp.resolve("batch-one.synmodel");

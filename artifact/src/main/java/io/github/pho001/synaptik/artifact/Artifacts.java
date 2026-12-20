@@ -36,7 +36,7 @@ import java.util.Optional;
 import java.util.function.BiFunction;
 
 /**
- * Bounded, versioned logical SYNMODEL V23 artifacts. Program sections and selected phase origins
+ * Bounded, versioned logical SYNMODEL V24 artifacts. Program sections and selected phase origins
  * precede an optional opaque run section, one exact SYNSTATE V1 checkpoint and the outer SHA-256.
  * The model and all values are admitted without compiling or opening a native runtime. The checksums
  * detect corruption, not malicious replacement by a party able to recompute them.
@@ -228,12 +228,12 @@ public final class Artifacts {
         return new Opened(artifact, HEX.formatHex(digest.digest()));
     }
 
-    /** Loads and validates a complete V23 file with default limits. */
+    /** Loads and validates a complete V24 file with default limits. */
     public static ModelArtifact load(Path path) throws IOException {
         return load(path, ArtifactLimits.defaults());
     }
 
-    /** Loads and validates a complete V23 file with explicit file, metadata and state limits. */
+    /** Loads and validates a complete V24 file with explicit file, metadata and state limits. */
     public static ModelArtifact load(Path path, ArtifactLimits limits) throws IOException {
         return openFile(path, limits, null);
     }
@@ -257,7 +257,7 @@ public final class Artifacts {
     }
 
     /**
-     * Writes one V23 block, borrowing and flushing the destination. The caller owns framing and
+     * Writes one V24 block, borrowing and flushing the destination. The caller owns framing and
      * any external publication, including choosing a compatible path base for an opaque run section.
      * {@snippet class="io.github.pho001.synaptik.examples.docs.DataPersistenceExamples" region="artifactRoundTrip"}
      */
@@ -305,9 +305,9 @@ public final class Artifacts {
         int version = input.readInt();
         if (version != ProgramCodec.DOCUMENT_VERSION) {
             if (version >= 1 && version <= ProgramCodec.SECTIONED_VERSION)
-                throw new IOException("Model format V" + version + " requires ArtifactMigration before opening as V23"
+                throw new IOException("Model format V" + version + " requires ArtifactMigration before opening as V24"
                         + " (use RunMigration for an attached continuation)");
-            throw new IOException("Unsupported artifact version " + version + " (expected V23)");
+            throw new IOException("Unsupported artifact version " + version + " (expected V24)");
         }
         return readSectioned(input, counted, digested, limits, directory, version, (artifact, hierarchy) -> artifact);
     }

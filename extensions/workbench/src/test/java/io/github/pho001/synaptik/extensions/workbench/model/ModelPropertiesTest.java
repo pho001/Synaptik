@@ -39,18 +39,24 @@ class ModelPropertiesTest {
                 new StructuredGraph.Builtin(StructuredGraph.Kind.STATE_VALUE, List.of(storedWeight.name()), List.of(weight), 0, false),
                 new StructuredGraph.StoredInput(label, "labels/current", text, -1)), List.of(weight, label)), schema);
         var metadata = new ModelMetadata("graph", "producer", "2", "domain", 7, "model notes",
-                Map.of("owner", "external"), "graph notes", Map.of("graph-key", "kept"));
+                Map.of("owner", "external", "workbench.inputBinding", "public"), "graph notes", Map.of("graph-key", "kept"),
+                Map.of("studio.training.loss", "DENSE"));
         var model = new ModelArtifact(ModelProgram.structured(graph).withMetadata(metadata),
                 StateSnapshot.of(schema, Map.of("weight", new byte[]{42, 0, 0, 0})),
                 Map.of("labels/current", new StoredValue.Text(text, List.of("cat"))))
                 .withRunSection(new RunSection(new byte[]{1, 2, 3}));
 
+        assertEquals("", ModelFile.inputBinding(model));
         var bound = ModelFile.withInputBinding(model, "features=16");
-        assertEquals("features=16", ModelFile.inputBinding(bound));
-        assertEquals(metadata, model.program().metadata().orElseThrow());
-        var cleared = ModelFile.withInputBinding(bound, "");
-        assertSame(model.state(), cleared.state());
         var path = directory.resolve("roundtrip.synmodel");
+        Artifacts.save(path, bound);
+        var loaded = Artifacts.load(path);
+        assertEquals("features=16", ModelFile.inputBinding(loaded));
+        assertEquals(metadata.properties(), loaded.program().metadata().orElseThrow().properties());
+        assertEquals("DENSE", loaded.program().metadata().orElseThrow().applicationProperties().get("studio.training.loss"));
+        assertEquals(metadata, model.program().metadata().orElseThrow());
+        var cleared = ModelFile.withInputBinding(loaded, "");
+        assertSame(loaded.state(), cleared.state());
         Artifacts.save(path, cleared);
         var restored = Artifacts.load(path);
         assertEquals(metadata, restored.program().metadata().orElseThrow());

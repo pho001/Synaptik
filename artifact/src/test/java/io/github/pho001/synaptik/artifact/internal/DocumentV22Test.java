@@ -171,9 +171,9 @@ class DocumentV22Test {
         var wrongResult = source.graph().inputs().get(ids.graphInputIndex());
         var wire = Wire.parse(Files.readAllBytes(path));
         var original = wire.parts().get(DESCRIPTIONS);
-        var descriptions = (ProgramSections.DescriptionsV23) ProgramCodec.readPart(new ByteArrayInputStream(original),
-                ProgramSections.DescriptionsV23.class, original.length, new ProgramCodec.Budget(LIMITS),
-                new ProgramCodec.Extents(), false, 23);
+        var descriptions = (ProgramSections.DescriptionsV24) ProgramCodec.readPart(new ByteArrayInputStream(original),
+                ProgramSections.DescriptionsV24.class, original.length, new ProgramCodec.Budget(LIMITS),
+                new ProgramCodec.Extents(), false, 24);
         var structure = descriptions.authoredStructure().orElseThrow();
         var children = new ArrayList<>(structure.children());
         var gather = children.getLast();
@@ -184,10 +184,10 @@ class DocumentV22Test {
                 gather.useId(), gather.stateUses(), Optional.of(new ModelStructure.Anchor(anchor.region(), wrongResult))));
         var changed = new ModelStructure(structure.layer(), children, structure.attributes(), structure.useId(),
                 structure.stateUses(), structure.anchor());
-        var invalid = new ProgramSections.DescriptionsV23(Optional.of(changed), descriptions.metadata(),
+        var invalid = new ProgramSections.DescriptionsV24(Optional.of(changed), descriptions.metadata(),
                 descriptions.annotations(), descriptions.ports(), descriptions.declaredDimensions(), Optional.empty());
         var encoded = new ByteArrayOutputStream();
-        ProgramCodec.writePart(encoded, invalid, ProgramSections.DescriptionsV23.class, new ProgramCodec.Budget(LIMITS),
+        ProgramCodec.writePart(encoded, invalid, ProgramSections.DescriptionsV24.class, new ProgramCodec.Budget(LIMITS),
                 new ProgramCodec.Extents(), false, false, false);
 
         // Only descriptions change: the admitted phase receipts and nested checkpoint stay intact.
@@ -231,7 +231,7 @@ class DocumentV22Test {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {22, 23})
+    @ValueSource(ints = {22, 24})
     void usesTheExactAdmittedSectionBytesWhenResavingWithNewPresentation(int version) throws Exception {
         var artifact = fixture(model(.25, false), false, false);
         var wire = admitted(artifact);
@@ -249,7 +249,7 @@ class DocumentV22Test {
         ModelArtifact restored;
         if (version == 22) {
             var from = directory.resolve("expanded-v22.synmodel");
-            var to = directory.resolve("expanded-v23.synmodel");
+            var to = directory.resolve("expanded-v24.synmodel");
             Files.write(from, v22Descriptions(revised, p, Optional.empty()).bytes());
             ArtifactMigration.migrate(from, to);
             var converted = Wire.parse(Files.readAllBytes(to));
@@ -273,9 +273,9 @@ class DocumentV22Test {
 
     @Test void rejectsDescriptionsFromTheWrongDocumentVersion() throws Exception {
         var current = admitted(fixture(model(.25, false), false, false));
-        assertEquals(935, ByteBuffer.wrap(current.parts().get(DESCRIPTIONS)).getInt(Byte.BYTES));
+        assertEquals(936, ByteBuffer.wrap(current.parts().get(DESCRIPTIONS)).getInt(Byte.BYTES));
 
-        // A V23 descriptions record cannot be admitted merely by asserting that the frame is V22.
+        // A V24 descriptions record cannot be admitted merely by asserting that the frame is V22.
         byte[] mislabeled = current.withVersion(22).bytes();
         var historicalFailure = assertThrows(IOException.class, () ->
                 ArtifactMigration.readFrom(new ByteArrayInputStream(mislabeled), mislabeled.length, LIMITS));

@@ -593,7 +593,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
     }
 
     private static ModelLayout layoutOf(ModelArtifact artifact) {
-        return ModelLayout.read(artifact.program().metadata().map(metadata -> metadata.properties()).orElseGet(Map::of));
+        return ModelLayout.read(artifact.program().metadata().map(metadata -> metadata.applicationProperties()).orElseGet(Map::of));
     }
 
     private void updateRegion() {
@@ -954,7 +954,7 @@ final class AuthoredModel implements ModelEditor.GraphContent {
     private static Map<Integer, FeatureBinding> inputBindings(ModelArtifact artifact) {
         var program = artifact.program();
         if (program.metadata().isEmpty()) return Map.of();
-        var properties = program.metadata().orElseThrow().properties();
+        var properties = program.metadata().orElseThrow().applicationProperties();
         var bindings = new LinkedHashMap<Integer, FeatureBinding>();
         for (int i = 0; i < program.inputNames().size(); i++) {
             var binding = InputShapes.featureBinding(properties, i);

@@ -74,7 +74,7 @@ class PromotedRunExecutionTest {
             assertEquals(token, Artifacts.versionToken(original));
             try (var header = new DataInputStream(Files.newInputStream(destination))) {
                 header.readLong();
-                assertEquals(23, header.readInt());
+                assertEquals(24, header.readInt());
             }
             var reopened = RunFiles.load(destination);
             assertEquals(destination.getParent().toRealPath(), reopened.directory().orElseThrow());

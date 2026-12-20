@@ -24,7 +24,7 @@ Structured inference, initialization, and update graphs each have a private RNG 
 
 Graph-defined training can also be authored natively with `StatefulTraining.builder` and `ValuePhaseBuilder`. [Standard export](onnx-compatibility.md#standard-export) preserves portable phases and current initializer values, not the current private stream position. Use a native session artifact for defined phase-state continuation, and a `.synmodel` with continuation for resuming a Studio training experiment.
 
-**Native storage:** Synaptik stores ONNX IR 7+ `TrainingInfoProto` as graph-defined training in V23 `.synmodel`, alongside current buffers, reset values and declared tensor constraints. Explicit historical migration preserves what the older file declared; it cannot recover constraints omitted by the original writer.
+**Native storage:** Synaptik stores ONNX IR 7+ `TrainingInfoProto` as graph-defined training in V24 `.synmodel`, alongside current buffers, reset values and declared tensor constraints. Explicit historical migration preserves what the older file declared; it cannot recover constraints omitted by the original writer.
 
 ## Gradient
 

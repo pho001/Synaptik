@@ -6,7 +6,7 @@ title: Fluent activation layers
 
 Choose an elementwise function to preserve the activation shape, or `softmax` / `logSoftmax` to normalize one axis. These [builder steps](fluent-families.md) use the current activation and model policy and declare no state. All examples preserve `FLOAT32[2,3]`. For symbolic formulas and dtype admission, see [activations, transforms and constants](activation-transforms.md).
 
-The current builder includes a stable use ID and graph anchor for each activation in an authored V23 artifact. Migrate older files explicitly before opening them. For an anchored activation, [edit a coefficient, normalization axis or GELU variant](activation-transforms.md#edit-a-saved-activation) with `ModelRevision`. The edit uses the same tensor computation as the fluent call and leaves the original revision unchanged.
+The current builder includes a stable use ID and graph anchor for each activation in an authored V24 artifact. Migrate older files explicitly before opening them. For an anchored activation, [edit a coefficient, normalization axis or GELU variant](activation-transforms.md#edit-a-saved-activation) with `ModelRevision`. The edit uses the same tensor computation as the fluent call and leaves the original revision unchanged.
 
 ## Activation calls
 

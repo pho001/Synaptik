@@ -125,7 +125,7 @@ class StructuredOpsExecutionTest {
         Artifacts.save(file, new ModelArtifact(program, initial));
         try (var input = new DataInputStream(Files.newInputStream(file))) {
             input.readLong();
-            assertEquals(23, input.readInt());
+            assertEquals(24, input.readInt());
         }
         var cold = Artifacts.load(file);
         assertEquals(Artifacts.programFingerprint(program), Artifacts.programFingerprint(cold.program()));

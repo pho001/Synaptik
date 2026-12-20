@@ -23,7 +23,7 @@ record WorkflowEncoding(List<String> labels, List<String> words) {
     static WorkflowEncoding of(DatasetValue data) { return new WorkflowEncoding(data.labels(), data.words()); }
 
     static WorkflowEncoding saved(ModelArtifact model) {
-        var json = model.program().metadata().map(m -> m.properties().get(KEY)).orElse(null);
+        var json = model.program().metadata().map(m -> m.applicationProperties().get(KEY)).orElse(null);
         return json == null ? null : JSON.fromJson(json, WorkflowEncoding.class);
     }
 

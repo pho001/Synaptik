@@ -52,7 +52,7 @@ public final class ProgramCodec {
     public static final int FOURIER_VERSION = 20;
     public static final int ALIASED_PUBLICATIONS_VERSION = 21;
     public static final int SECTIONED_VERSION = 22;
-    public static final int DOCUMENT_VERSION = 23;
+    public static final int DOCUMENT_VERSION = 24;
     private static final int REFERENCE = 0;
     private static final int DEFINITION = 1;
     /** Reserved only in the Shape payload, where older programs always use a dimension-list value. */
@@ -965,7 +965,7 @@ public final class ProgramCodec {
             WireTypes.Entry entry = WireTypes.BY_ID.get(id);
             if (entry == null) throw new IOException("Unknown program wire type: " + id);
             if ((version < SECTIONED_VERSION && entry.id >= WireTypes.FIRST_DOCUMENT_ID)
-                    || (version < DOCUMENT_VERSION && entry.id == WireTypes.V23_DESCRIPTIONS_ID))
+                    || (version < DOCUMENT_VERSION && entry.id == WireTypes.V24_DESCRIPTIONS_ID))
                 throw new IOException("Unknown program wire type for version " + version + ": " + id);
             if (!authored && entry.type == GraphOperation.Alias.class)
                 throw new IOException("Alias operation outside authored source");

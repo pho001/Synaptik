@@ -97,7 +97,7 @@ public record ModelFile(ModelArtifact model, RunCheckpoint checkpoint, Origin or
     }
 
     public static String inputBinding(ModelArtifact artifact) {
-        return artifact.program().metadata().map(metadata -> metadata.properties().getOrDefault(INPUT_BINDING, "")).orElse("");
+        return artifact.program().metadata().map(metadata -> metadata.applicationProperties().getOrDefault(INPUT_BINDING, "")).orElse("");
     }
 
     public static ModelArtifact withInputBinding(ModelArtifact artifact, String binding) {

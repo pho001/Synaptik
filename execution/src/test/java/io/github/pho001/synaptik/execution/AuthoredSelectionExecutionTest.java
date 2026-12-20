@@ -392,7 +392,7 @@ class AuthoredSelectionExecutionTest {
     private static ModelArtifact reopen(Path path) throws IOException {
         try (var header = new DataInputStream(Files.newInputStream(path))) {
             header.readLong();
-            assertEquals(23, header.readInt());
+            assertEquals(24, header.readInt());
         }
         return Artifacts.load(path);
     }

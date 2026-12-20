@@ -4,10 +4,10 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Detached source description of a model and its inference graph. This information does not
- * define the graph, the positional ABI, or the compiler-profile identity. Unspecified text is
+ * Portable model and graph descriptions plus application properties stored only in the native artifact.
+ * Descriptions do not affect the graph, positional ABI or compiler-profile identity. Unspecified text is
  * represented by empty strings, an unspecified source version by zero, and absent properties
- * by empty maps.
+ * by empty maps. Application keys are independent of source properties, even when their names match.
  * @param graphName name of the source inference graph
  * @param producerName name of the original model producer
  * @param producerVersion version of the original model producer
@@ -17,10 +17,23 @@ import java.util.Objects;
  * @param properties source model properties, defensively copied
  * @param graphDocument source inference graph documentation text
  * @param graphProperties source inference graph properties, defensively copied
+ * @param applicationProperties application-owned settings excluded from interchange export, defensively copied
  */
 public record ModelMetadata(String graphName, String producerName, String producerVersion,
                             String sourceDomain, long sourceVersion, String document,
-                            Map<String, String> properties, String graphDocument, Map<String, String> graphProperties) {
+                            Map<String, String> properties, String graphDocument, Map<String, String> graphProperties,
+                            Map<String, String> applicationProperties) {
+    /** An empty description for applications adding settings to a model without metadata. */
+    public static final ModelMetadata EMPTY = new ModelMetadata("", "", "", "", 0, "", Map.of(), "", Map.of());
+
+    /** Creates a portable description without application settings. */
+    public ModelMetadata(String graphName, String producerName, String producerVersion, String sourceDomain,
+                         long sourceVersion, String document, Map<String, String> properties,
+                         String graphDocument, Map<String, String> graphProperties) {
+        this(graphName, producerName, producerVersion, sourceDomain, sourceVersion, document, properties,
+                graphDocument, graphProperties, Map.of());
+    }
+
     public ModelMetadata {
         Objects.requireNonNull(graphName, "graphName");
         Objects.requireNonNull(producerName, "producerName");
@@ -30,5 +43,16 @@ public record ModelMetadata(String graphName, String producerName, String produc
         Objects.requireNonNull(graphDocument, "graphDocument");
         properties = Map.copyOf(properties);
         graphProperties = Map.copyOf(graphProperties);
+        applicationProperties = Map.copyOf(applicationProperties);
+    }
+
+    /**
+     * Replaces the complete application map while preserving both portable descriptions.
+     * @param settings application settings to store in the native artifact
+     * @return the updated immutable description
+     */
+    public ModelMetadata withApplicationProperties(Map<String, String> settings) {
+        return new ModelMetadata(graphName, producerName, producerVersion, sourceDomain, sourceVersion,
+                document, properties, graphDocument, graphProperties, settings);
     }
 }

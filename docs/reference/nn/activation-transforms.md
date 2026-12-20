@@ -14,7 +14,7 @@ Arrays are copied before capture: later caller mutations of a permutation, repet
 
 ## Edit a saved activation
 
-The current builder saves a separate logical use for each fluent activation, including `identity()`, in an authored [V23 model artifact](../persistence/artifacts.md#artifacts-all-io-and-identity-calls). After `ModelRevision.open(Artifacts.load(path))`, find the activation in `revision.definition()` and check that both `useId()` and `anchor()` are present. Migrate older files explicitly first. An activation whose saved declaration still has no anchor cannot be edited this way. Pass the use's UUID, not its name or an operation index, to the revision method.
+The current builder saves a separate logical use for each fluent activation, including `identity()`, in an authored [V24 model artifact](../persistence/artifacts.md#artifacts-all-io-and-identity-calls). After `ModelRevision.open(Artifacts.load(path))`, find the activation in `revision.definition()` and check that both `useId()` and `anchor()` are present. Migrate older files explicitly first. An activation whose saved declaration still has no anchor cannot be edited this way. Pass the use's UUID, not its name or an operation index, to the revision method.
 
 | Revision method | Editable setting |
 | --- | --- |
