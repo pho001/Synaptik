@@ -187,6 +187,62 @@ class OnnxAuthoredImportTest {
     }
 
     @ParameterizedTest @ValueSource(booleans = {false, true})
+    void changingTheGatherAxisAlsoChangesTheOriginOfNegativeIndices(boolean hidden) throws IOException {
+        var table = OnnxTensor.FLOAT32.descriptor(Shape.of(2, 3));
+        var graph = GraphProto.newBuilder();
+        if (hidden) graph.addInitializer(OnnxQuantizedTest.tensor("table", OnnxTensor.FLOAT32, table.shape())
+                .addAllFloatData(List.of(1f, 2f, 3f, 4f, 5f, 6f)));
+        else graph.addInput(valueInfo("table", table));
+        var original = read(graph.addInput(valueInfo("ids", OnnxTensor.INT32.descriptor(Shape.of(1))))
+                .addNode(node("Gather", "z", "table", "ids").setName("pick").addAttribute(OnnxExport.integer("axis", 0)))
+                .addOutput(valueInfo("z", OnnxTensor.FLOAT32.descriptor(Shape.of(1, 3)))));
+        var revision = ModelRevision.open(original);
+        var id = use(revision, "pick").useId().orElseThrow();
+        for (int invalid : List.of(-3, 2)) {
+            var failure = assertThrows(IllegalArgumentException.class, () -> revision.withGatherAxis(id, invalid));
+            assertTrue(failure.getMessage().contains("pick.axis"), failure::getMessage);
+        }
+        var changed = reopen(revision.withGatherAxis(id, -1).build(true).artifact(), "changed");
+        var again = ModelRevision.open(changed);
+        assertEquals("-1", use(again, "pick").attributes().get("axis"));
+        var restored = again.withGatherAxis(id, 0).build(true).artifact();
+        assertEquals(original.program().inference(), restored.program().inference());
+        var ids = HostValue.ints(Shape.of(1), -1);
+        var inputs = hidden ? List.of(ids) : List.of(HostValue.floats(table.shape(), 1, 2, 3, 4, 5, 6), ids);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"))) {
+            for (var artifact : List.of(original, changed, restored)) {
+                try (var session = Execution.on(runtime).load(artifact).compileInference()) {
+                    var out = session.run(inputs).getFirst();
+                    assertEquals(artifact == changed ? Shape.of(2, 1) : Shape.of(1, 3), out.descriptor().shape());
+                    assertArrayEquals(artifact == changed ? new float[]{3, 6} : new float[]{4, 5, 6}, out.toFloatArray());
+                }
+            }
+        }
+    }
+
+    @Test void changedGatherUsesTheRuntimeExtentAndPreservesStoredIndices() throws IOException {
+        var table = OnnxTensor.FLOAT32.descriptor(Shape.of(2, 3));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("table", table))
+                .addInitializer(OnnxQuantizedTest.tensor("coords", OnnxTensor.INT64, Shape.of(1, 1)).addInt64Data(-1))
+                .addNode(node("Gather", "z", "table", "coords").setName("pick").addAttribute(OnnxExport.integer("axis", 1)))
+                .addOutput(valueInfo("z", OnnxTensor.FLOAT32.descriptor(Shape.of(2, 1, 1))));
+        graph.getInputBuilder(0).getTypeBuilder().getTensorTypeBuilder().getShapeBuilder().getDimBuilder(0).setDimParam("N");
+        graph.getOutputBuilder(0).getTypeBuilder().getTensorTypeBuilder().getShapeBuilder().getDimBuilder(0).setDimParam("N");
+        var revision = ModelRevision.open(read(graph));
+        var id = use(revision, "pick").useId().orElseThrow();
+        var edited = reopen(revision.withGatherAxis(id, 0).build(true).artifact(), "runtime-gather");
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(edited).compileInference()) {
+            for (int rows : List.of(2, 4)) {
+                var data = new float[rows * 3];
+                data[data.length - 1] = rows;
+                var out = session.run(List.of(HostValue.floats(Shape.of(rows, 3), data))).getFirst();
+                assertArrayEquals(new float[]{0, 0, rows}, out.toFloatArray());
+            }
+        }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
     void topKPublishesIndicesBeforeOptionalValues(boolean both) throws IOException {
         var scores = OnnxTensor.FLOAT32.descriptor(Shape.of(4));
         var values = OnnxTensor.FLOAT32.descriptor(Shape.of(2));

@@ -125,6 +125,10 @@ final class AuthoredActivation {
     private record Values(ValueId pattern, ValueId actual) {}
 
     static ValueId[] match(Graph pattern, Graph actual, AuthoredPorts ports, ValueId input, ValueId output) {
+        return match(pattern, actual, ports, List.of(input), output);
+    }
+
+    static ValueId[] match(Graph pattern, Graph actual, AuthoredPorts ports, List<ValueId> inputs, ValueId output) {
         var producers = new AuthoredPorts(pattern);
         var mapped = new ValueId[pattern.values().size()];
         var used = new HashSet<ValueId>();
@@ -143,8 +147,9 @@ final class AuthoredActivation {
             if (!used.add(pair.actual()) || !expectedType.hasSameElementType(actualType)
                     || !shapes.same(expectedType.shape(), actualType.shape())) throw invalid();
             mapped[id] = pair.actual();
-            if (pair.pattern().equals(pattern.inputs().getFirst())) {
-                if (!pair.actual().equals(input)) throw invalid();
+            int formal = pattern.inputs().indexOf(pair.pattern());
+            if (formal >= 0) {
+                if (!pair.actual().equals(inputs.get(formal))) throw invalid();
                 continue;
             }
             var expected = producers.producer(pair.pattern());

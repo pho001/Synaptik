@@ -27,9 +27,12 @@ final class UnaryFragmentEdit {
     record Appended(Graph graph, ValueId result) {}
 
     static Appended append(Graph graph, ValueId input, Graph recipe) {
-        if (recipe.nodes().isEmpty()) return new Appended(graph, input);
+        return append(graph, List.of(input), recipe);
+    }
+
+    static Appended append(Graph graph, List<ValueId> inputs, Graph recipe) {
         var ids = new LocalIds(new ValueId[recipe.values().size()], null);
-        var edited = append(graph, input, recipe, ids);
+        var edited = append(graph, inputs, recipe, ids);
         return new Appended(edited, ids.value(recipe.outputs().getFirst()));
     }
 
@@ -37,14 +40,14 @@ final class UnaryFragmentEdit {
 
     static AppendedUse appendUse(Graph graph, ValueId input, Graph recipe, ModelStructure use) {
         var ids = new LocalIds(new ValueId[recipe.values().size()], new NodeId[recipe.nodes().size()]);
-        var edited = append(graph, input, recipe, ids);
+        var edited = append(graph, List.of(input), recipe, ids);
         return new AppendedUse(edited, freshUses(remap(use, List.of(), ids), new HashMap<>()));
     }
 
-    private static Graph append(Graph graph, ValueId input, Graph recipe, LocalIds ids) {
+    private static Graph append(Graph graph, List<ValueId> inputs, Graph recipe, LocalIds ids) {
         var values = new ArrayList<>(graph.values());
         var nodes = new ArrayList<>(graph.nodes());
-        ids.valueIds()[recipe.inputs().getFirst().value()] = input;
+        for (int i = 0; i < inputs.size(); i++) ids.valueIds()[recipe.inputs().get(i).value()] = inputs.get(i);
         for (var node : recipe.nodes()) {
             var next = append(recipe, node, ids.valueIds(), values, nodes);
             if (ids.nodeIds() != null) ids.nodeIds()[node.id().value()] = next;

@@ -714,7 +714,8 @@ public final class ModelRevision {
         if (!(operation instanceof GraphOperation.Primitive primitive))
             throw new IllegalArgumentException(use.declaration().layer().name() + " is not an anchored Gather or GatherElements");
         var revised = switch (primitive.operation()) {
-            case IndexOperation.Gather gather when kind.equalsIgnoreCase("gather") -> new IndexOperation.Gather(axis);
+            case IndexOperation.Gather gather when kind.equalsIgnoreCase("gather") || kind.equals("IndexedGather") ->
+                    new IndexOperation.Gather(axis);
             case IndexOperation.GatherElements gather when kind.equalsIgnoreCase("gatherElements") -> new IndexOperation.GatherElements(axis);
             default -> throw new IllegalArgumentException(use.declaration().layer().name() + " is not an anchored Gather or GatherElements");
         };
@@ -748,6 +749,10 @@ public final class ModelRevision {
                 new ModelStructure(current.layer(), current.children(), attributes,
                         current.useId(), current.stateUses(), current.anchor()));
         try {
+            if (declared.layer().kind().equals("IndexedGather")
+                    && use.node().operation() instanceof GraphOperation.Primitive primitive
+                    && primitive.operation() instanceof IndexOperation.Gather previous)
+                return reviseAuthored(AuthoredGather.axis(draft, tree, use, previous, value));
             return reviseAuthored(AuthoredModelEdit.replace(draft, tree, use, next, use.node().inputs()));
         } catch (IllegalArgumentException | IndexOutOfBoundsException error) {
             throw new IllegalArgumentException(declared.layer().name() + "." + key + ": " + error.getMessage(), error);
