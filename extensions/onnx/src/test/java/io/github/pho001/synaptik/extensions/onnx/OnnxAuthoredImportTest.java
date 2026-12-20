@@ -540,6 +540,78 @@ class OnnxAuthoredImportTest {
         }
     }
 
+    private static AttributeProto.Builder vector(String name, Long... values) {
+        return AttributeProto.newBuilder().setName(name).setType(AttributeProto.AttributeType.INTS)
+                .addAllInts(List.of(values));
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"Conv", "ConvTranspose"})
+    void groupedConvolutionsKeepTheirActualGeometryAndIndependentDataPorts(String kind) throws IOException {
+        var input = OnnxTensor.FLOAT32.descriptor(Shape.of(1, 2, 4));
+        var output = OnnxTensor.FLOAT32.descriptor(Shape.of(1, 2, kind.equals("Conv") ? 3 : 5));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("x", input)).addInput(valueInfo("y", input))
+                .addInitializer(OnnxQuantizedTest.tensor("kernel", OnnxTensor.FLOAT32, Shape.of(2, 1, 2))
+                        .addAllFloatData(List.of(1f, 2f, 3f, 4f)));
+        for (String name : List.of("first", "second")) {
+            graph.addNode(node(kind, name, "x", "kernel").setName(name).addAttribute(OnnxExport.integer("group", 2))
+                    .addAttribute(vector("pads", 1L, 0L)).addAttribute(vector("dilations", 2L)))
+                    .addOutput(valueInfo(name, output));
+        }
+        var original = read(graph);
+        var revision = ModelRevision.open(original);
+        var layer = use(revision, "second");
+        assertEquals(kind.equals("Conv") ? "Conv" : "TransposedConvolution", layer.layer().kind());
+        assertThrows(IllegalArgumentException.class,
+                () -> revision.withConvolutionStride(layer.useId().orElseThrow(), 3));
+        assertEquals(List.of("weight"), layer.stateUses().stream().map(ModelStructure.StateUse::role).toList());
+        assertEquals("2", layer.attributes().get("groups"));
+        assertEquals("[1, 0]", layer.attributes().get("pads"));
+        assertEquals("[2]", layer.attributes().get("dilations"));
+        var edited = reopen(revision.withOperand(layer.useId().orElseThrow(), 0, input(revision, 1))
+                .build(true).artifact(), "spatial");
+        var slot = layer.stateUses().getFirst().slot();
+        assertEquals(-1L, original.state().data(slot).mismatch(edited.state().data(slot)));
+        var x = HostValue.floats(input.shape(), 1, 2, 3, 4, 5, 6, 7, 8);
+        var y = HostValue.floats(input.shape(), 0, 0, 0, 0, 0, 0, 0, 0);
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(edited).compileInference()) {
+            var out = session.run(List.of(x, y));
+            assertEquals(output, out.getFirst().descriptor());
+            assertArrayEquals(kind.equals("Conv") ? new float[]{4, 7, 10, 24, 43, 50}
+                    : new float[]{2, 5, 8, 6, 8, 18, 41, 48, 28, 32}, out.getFirst().toFloatArray());
+            assertArrayEquals(new byte[out.getFirst().toByteArray().length], out.getLast().toByteArray());
+        }
+    }
+
+    @Test void rewiringAnIndexedPoolChangesBothPortsAndPreservesTheSibling() throws IOException {
+        var input = OnnxTensor.FLOAT32.descriptor(Shape.of(1, 1, 6));
+        var output = OnnxTensor.FLOAT32.descriptor(Shape.of(1, 1, 3));
+        var graph = GraphProto.newBuilder().addInput(valueInfo("x", input)).addInput(valueInfo("y", input))
+                .addNode(node("MaxPool", "values", "x").setName("window").addOutput("ids")
+                        .addAttribute(vector("kernel_shape", 2L)).addAttribute(vector("dilations", 2L))
+                        .addAttribute(vector("strides", 2L)).addAttribute(OnnxExport.integer("ceil_mode", 1)))
+                .addNode(node("GlobalAveragePool", "mean", "x").setName("other"))
+                .addOutput(valueInfo("ids", OnnxTensor.INT64.descriptor(output.shape())))
+                .addOutput(valueInfo("values", output))
+                .addOutput(valueInfo("mean", OnnxTensor.FLOAT32.descriptor(Shape.of(1, 1, 1))));
+        var revision = ModelRevision.open(read(graph));
+        var pool = use(revision, "window");
+        assertEquals("true", pool.attributes().get("ceilMode"));
+        assertEquals("2", pool.attributes().get("dilation/0"));
+        var id = pool.useId().orElseThrow();
+        var changed = reopen(revision.withUseName(id, "maxima").withOperand(id, 0, input(revision, 1))
+                .build(true).artifact(), "pooled");
+        assertEquals(pool.useId(), use(ModelRevision.open(changed), "maxima").useId());
+        try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
+             var session = Execution.on(runtime).load(changed).compileInference()) {
+            var out = session.run(List.of(HostValue.floats(input.shape(), 1, 2, 3, 4, 5, 6),
+                    HostValue.floats(input.shape(), 4, 0, 5, 0, 3, 0)));
+            assertArrayEquals(new long[]{2, 2, 4}, out.get(0).toLongArray());
+            assertArrayEquals(new float[]{5, 5, 3}, out.get(1).toFloatArray());
+            assertArrayEquals(new float[]{3.5f}, out.get(2).toFloatArray());
+        }
+    }
+
     @Test void distinguishesAndEditsBothGeluFormsAndExplicitCast() throws IOException {
         var type = OnnxTensor.FLOAT32.descriptor(Shape.of(1));
         var original = read(GraphProto.newBuilder().addInput(valueInfo("x", type))

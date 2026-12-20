@@ -27,6 +27,7 @@ import io.github.pho001.synaptik.tensor.operation.IndexOperation;
 import io.github.pho001.synaptik.tensor.operation.Operation;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -40,6 +41,8 @@ import java.util.UUID;
 
 /** Adds logical block boundaries to the completed public graph. The inference graph has no aliases. */
 final class OnnxAuthoring {
+    private static final Set<String> SPATIAL = Set.of("Conv", "ConvTranspose", "MaxPool", "AveragePool",
+            "GlobalMaxPool", "GlobalAveragePool");
     private static final Set<String> ARITHMETIC = Set.of("Add", "Sub", "Mul", "Div", "Pow");
     private static final Set<String> TRANSFORMS = Set.of("Reshape", "Slice", "Squeeze", "Unsqueeze");
     private final Graph graph;
@@ -67,7 +70,8 @@ final class OnnxAuthoring {
                         && switch (node.getOpType()) {
                             case "Gemm", "Relu", "Sigmoid", "Tanh", "Gelu", "Elu", "LeakyRelu", "Softplus",
                                     "Softmax", "LogSoftmax", "Cast", "Identity", "Dropout", "Concat", "Gather", "TopK", "Clip" -> true;
-                            default -> TRANSFORMS.contains(node.getOpType()) || ARITHMETIC.contains(node.getOpType());
+                            default -> TRANSFORMS.contains(node.getOpType()) || ARITHMETIC.contains(node.getOpType())
+                                    || SPATIAL.contains(node.getOpType());
                         });
     }
 
@@ -99,6 +103,17 @@ final class OnnxAuthoring {
             }
             var inputs = operands.stream().filter(port -> !port.isEmpty())
                     .map(port -> captured.get(tensors.get(port))).toList();
+            if (SPATIAL.contains(node.getOpType())) {
+                var results = node.getOutputList().stream().filter(port -> !port.isEmpty())
+                        .map(port -> captured.get(tensors.get(port))).toList();
+                if (!author.verifiedPorts(inputs, results)) return imported;
+                var convolution = node.getOpType().startsWith("Conv");
+                // Native ConvTranspose has a different stride recipe and requires a data inlet.
+                    var kind = node.getOpType().equals("ConvTranspose") ? "TransposedConvolution" : node.getOpType();
+                    author.block(node, name, kind, inputs, convolution ? List.of("data", "weight", "bias") : List.of("data"),
+                        results, List.of("values", "indices"), spatialOptions(plan));
+                continue;
+            }
             var output = captured.get(tensors.get(node.getOutput(0)));
             if (output == null || inputs.stream().anyMatch(Objects::isNull)
                     || author.descriptor(output).hasLogicalFormat() || author.descriptor(inputs.getFirst()).hasLogicalFormat())
@@ -175,6 +190,57 @@ final class OnnxAuthoring {
             pending.addAll(use.children());
         }
         return labels;
+    }
+
+    private boolean verifiedPorts(List<ValueId> inputs, List<ValueId> outputs) {
+        return !outputs.isEmpty() && inputs.stream().noneMatch(id -> id == null || descriptor(id).hasLogicalFormat())
+                && inputs.stream().distinct().count() == inputs.size()
+                && outputs.stream().noneMatch(id -> id == null || descriptor(id).hasLogicalFormat() || inputs.contains(id))
+                && outputs.stream().distinct().count() == outputs.size();
+    }
+
+    private static Map<String, String> spatialOptions(OnnxImport.NativeInvocation invocation) {
+        var attrs = new LinkedHashMap<String, String>();
+        switch (invocation.operation()) {
+            case OnnxSpatial.ConvPlan conv -> {
+                var geometry = conv.geometry();
+                geometry(attrs, geometry.groups(), geometry.padding().name(), geometry.strides(), geometry.dilations(),
+                        geometry.pads(), geometry.kernel());
+            }
+            case OnnxTransposedConvolution.Plan conv -> {
+                geometry(attrs, conv.group(), conv.padding().name(), conv.strides(), conv.dilations(),
+                        conv.sizes() == null ? conv.pads() : null, conv.kernels());
+                if (conv.adjustment() != null) attrs.put("outputPadding", Arrays.toString(conv.adjustment()));
+                if (conv.sizes() != null) attrs.put("outputShape", Arrays.toString(conv.sizes()));
+            }
+            case OnnxSpatial.PoolPlan pool -> {
+                var op = pool.operation();
+                attrs.put("padding", op.padding().name());
+                attrs.put("ceilMode", Boolean.toString(op.ceilMode()));
+                attrs.put("reduction", op.reduction().name());
+                for (int i = 0; i < op.axes().size(); i++) {
+                    var axis = op.axes().get(i);
+                    attrs.put("kernel/" + i, Long.toString(axis.kernel()));
+                    attrs.put("stride/" + i, Long.toString(axis.stride()));
+                    attrs.put("dilation/" + i, Long.toString(axis.dilation()));
+                    attrs.put("before/" + i, Long.toString(axis.before()));
+                    attrs.put("after/" + i, Long.toString(axis.after()));
+                }
+                if (pool.indexed()) attrs.put("columnMajor", Boolean.toString(pool.columnMajor()));
+            }
+            default -> { } // Global pooling has no window geometry.
+        }
+        return attrs;
+    }
+
+    private static void geometry(Map<String, String> attrs, long groups, String padding,
+                                 long[] strides, long[] dilations, long[] pads, long[] kernel) {
+        attrs.put("groups", Long.toString(groups));
+        attrs.put("padding", padding);
+        if (strides != null) attrs.put("strides", Arrays.toString(strides));
+        if (dilations != null) attrs.put("dilations", Arrays.toString(dilations));
+        if (pads != null) attrs.put("pads", Arrays.toString(pads));
+        if (kernel != null) attrs.put("kernel", Arrays.toString(kernel));
     }
 
     private void block(NodeProto node, String name, String kind, List<ValueId> inputs, List<String> roles,

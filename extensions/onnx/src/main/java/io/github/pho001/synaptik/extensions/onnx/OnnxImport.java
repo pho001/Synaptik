@@ -569,10 +569,11 @@ final class OnnxImport {
             if (!extendAnnotations)
                 graphAnnotations = projection.resolve(executable, captured, configurations, Optional.empty());
             if (author) {
-                // Replay private roots in declaration order, just like revision capture. A float TopK may lower
-                // values to a separate gather even when only the indices are published.
+                // Replay private roots in declaration order, just like revision capture. A live multi-output
+                // use may have separate producers for the results omitted from the public signature.
                 for (var node : schedule.nodes()) {
-                    boolean tuple = node.getOpType().equals("TopK") && node.getOutputList().stream()
+                    boolean tuple = node.getOutputCount() > 1 && !node.getOpType().equals("Dropout")
+                            && node.getOutputList().stream()
                             .map(values::get).anyMatch(live::contains);
                     for (String name : node.getOutputList()) {
                         var value = values.get(name);
