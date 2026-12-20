@@ -73,7 +73,8 @@ final class OnnxAuthoring {
                             case "Gemm", "Relu", "Sigmoid", "Tanh", "Gelu", "Elu", "LeakyRelu", "Softplus",
                                     "Softmax", "LogSoftmax", "Cast", "Identity", "Dropout", "Concat", "Gather", "TopK", "Clip" -> true;
                             default -> TRANSFORMS.contains(node.getOpType()) || ARITHMETIC.contains(node.getOpType())
-                                    || SPATIAL.contains(node.getOpType()) || NORMALIZATIONS.contains(node.getOpType());
+                                    || SPATIAL.contains(node.getOpType()) || NORMALIZATIONS.contains(node.getOpType())
+                                    || OnnxRecurrent.Kind.supports(node.getOpType());
                         });
     }
 
@@ -105,10 +106,26 @@ final class OnnxAuthoring {
             }
             var inputs = operands.stream().filter(port -> !port.isEmpty())
                     .map(port -> captured.get(tensors.get(port))).toList();
-            if (SPATIAL.contains(node.getOpType()) || NORMALIZATIONS.contains(node.getOpType())) {
+            if (SPATIAL.contains(node.getOpType()) || NORMALIZATIONS.contains(node.getOpType())
+                    || OnnxRecurrent.Kind.supports(node.getOpType())) {
                 var results = node.getOutputList().stream().filter(port -> !port.isEmpty())
                         .map(port -> captured.get(tensors.get(port))).toList();
                 if (!author.verifiedPorts(inputs, results)) return imported;
+                if (plan.operation() instanceof OnnxRecurrent.Plan scan) {
+                    var options = scan.options();
+                    // The operands still carry packed gates. Do not describe them as native cell parameters.
+                    var attrs = new LinkedHashMap<String, String>();
+                    attrs.put("layout", options.layout().name());
+                    attrs.put("direction", options.direction().name());
+                    attrs.put("gatePermutation", scan.kind().gates.toString());
+                    if (Float.isFinite(options.clip())) attrs.put("clip", Float.toString(options.clip()));
+                    if (scan.hidden() > 0) attrs.put("hiddenSize", Long.toString(scan.hidden()));
+                    author.block(node, name, "Packed" + scan.kind(), inputs,
+                            List.of("data", "inputWeights", "recurrentWeights", "bias", "lengths",
+                                    "initialHidden", "initialCell", "peepholes"),
+                            results, List.of("sequence", "finalHidden", "finalCell"), attrs);
+                    continue;
+                }
                 if (NORMALIZATIONS.contains(node.getOpType())) {
                     author.normalization(node, name, inputs, results, plan);
                     continue;

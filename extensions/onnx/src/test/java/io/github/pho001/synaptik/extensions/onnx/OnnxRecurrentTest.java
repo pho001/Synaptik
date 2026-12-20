@@ -4,6 +4,7 @@ import com.google.protobuf.ByteString;
 import io.github.pho001.synaptik.artifact.Artifacts;
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.ModelRevision;
 import io.github.pho001.synaptik.execution.Execution;
 import io.github.pho001.synaptik.execution.HostValue;
 import io.github.pho001.synaptik.extensions.onnx.internal.OnnxProto.AttributeProto;
@@ -63,6 +64,12 @@ class OnnxRecurrentTest {
         Files.write(source, ModelProto.newBuilder().setIrVersion(8).setGraph(graph)
                 .addOpsetImport(OperatorSetIdProto.newBuilder().setVersion(14)).build().toByteArray());
         var model = Onnx.read(source);
+        var use = ModelRevision.open(model).authoredSource().orElseThrow().structure().children().getFirst();
+        assertEquals("PackedRNN", use.layer().kind());
+        assertEquals("REVERSE", use.attributes().get("direction"));
+        assertEquals("BATCH_MAJOR", use.attributes().get("layout"));
+        assertEquals(List.of("data", "inputWeights", "recurrentWeights", "lengths", "initialHidden"),
+                use.children().getFirst().children().stream().map(child -> child.attributes().get("role")).toList());
         var exported = directory.resolve("export.onnx");
         Onnx.write(exported, model);
         var models = List.of(model, Onnx.read(exported));
@@ -169,7 +176,21 @@ class OnnxRecurrentTest {
                 .addNode(recurrence)
                 .addOutput(port("H", OnnxTensor.FLOAT32, "Batch", 2, 1))
                 .addOutput(port("C", OnnxTensor.FLOAT32, "Batch", 2, 1));
-        var model = roundTrip(importGraph(graph, 14));
+        var model = importGraph(graph, 14);
+        var revision = ModelRevision.open(model);
+        var use = revision.authoredSource().orElseThrow().structure().children().getFirst();
+        assertEquals("PackedLSTM", use.layer().kind());
+        assertEquals("[0, 2, 3, 1]", use.attributes().get("gatePermutation"));
+        assertEquals("BIDIRECTIONAL", use.attributes().get("direction"));
+        assertEquals("0.25", use.attributes().get("clip"));
+        assertEquals(List.of("finalHidden", "finalCell"),
+                use.children().stream().map(child -> child.attributes().get("outputRole")).toList());
+        assertEquals("initialCell", use.children().getFirst().children().getLast().attributes().get("role"));
+        var path = directory.resolve("packed.synmodel");
+        Artifacts.save(path, revision.withUseName(use.useId().orElseThrow(), "encoder").build(true).artifact());
+        model = Artifacts.load(path);
+        assertEquals("encoder", model.program().source().orElseThrow().structure().children().getFirst().layer().name());
+        model = roundTrip(model);
         try (var runtime = Runtimes.open(RuntimeConfiguration.cpu("xla"));
              var session = Execution.on(runtime).load(model).compileInference()) {
             var actual = session.run(List.of(HostValue.floats(Shape.of(1, 1, 1), 0),
@@ -194,7 +215,13 @@ class OnnxRecurrentTest {
                 .addInput(port("W", OnnxTensor.FLOAT32, 1, 3, 1))
                 .addInput(port("R", OnnxTensor.FLOAT32, 1, 3, 1))
                 .addNode(terminal).addOutput(port("H", OnnxTensor.FLOAT32, 1, 1, 1));
-        assertEquals(List.of("H"), importGraph(graph, 1).program().outputNames());
+        var gru = importGraph(graph, 1).program();
+        assertEquals(List.of("H"), gru.outputNames());
+        var use = gru.source().orElseThrow().structure().children().getFirst();
+        assertEquals("PackedGRU", use.layer().kind());
+        assertEquals("TIME_MAJOR", use.attributes().get("layout"));
+        assertEquals("[1, 0, 2]", use.attributes().get("gatePermutation"));
+        assertEquals("finalHidden", use.attributes().get("outputRole"));
         var sequence = terminal.clone().clearOutput().clearAttribute().addOutput("Y");
         graph.setNode(0, sequence).setOutput(0, port("Y", OnnxTensor.FLOAT32, 1, 1, 1, 1));
         var error = assertThrows(IOException.class, () -> importGraph(graph, 1));
