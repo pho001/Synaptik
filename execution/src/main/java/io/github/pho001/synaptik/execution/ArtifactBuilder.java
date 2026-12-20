@@ -2,15 +2,11 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
-import io.github.pho001.synaptik.runtime.StatefulFunction;
-import io.github.pho001.synaptik.runtime.DeviceState;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
-import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 
 import java.util.Objects;
-import java.util.function.Supplier;
 
 /**
  * Compiles stored logical graphs directly, without recapturing a model or differentiating a loss.
@@ -98,21 +94,12 @@ public final class ArtifactBuilder {
                 values = values.project(activeSchema);
             }
             var inputValues = values;
-            Supplier<DeviceState> initialization = () -> execution.runtime().uploadState(inputValues);
-            if (structured != null) {
-                if (!shapes.dimensions().isEmpty()) {
-                    throw new IllegalArgumentException("Structured inference uses per-kernel dimension bindings");
-                }
-                var state = initialization.get();
-                try {
-                    return new InferenceSession(execution.runtime(), state, program, structured, inference.storedValues(),
-                            fixed, execution.trace(), maxSpecializations);
-                } catch (RuntimeException | Error failure) {
-                    Execution.closeOnFailure(state, failure);
-                    throw failure;
-                }
+            if (structured != null && !shapes.dimensions().isEmpty()) {
+                throw new IllegalArgumentException("Structured inference uses per-kernel dimension bindings");
             }
-            return compileInference(execution, withConfiguredShapes(program), initialization, retained, fixed, maxSpecializations);
+            return InferenceSession.open(execution, structured == null ? withConfiguredShapes(program) : program,
+                    () -> execution.runtime().uploadState(inputValues), retained, inference.storedValues(),
+                    fixed, maxSpecializations);
         });
     }
 
@@ -143,32 +130,5 @@ public final class ArtifactBuilder {
 
     private ModelProgram withConfiguredShapes(ModelProgram program) {
         return program.dimensions().equals(shapes.dimensions()) ? program : program.withDimensions(shapes.dimensions());
-    }
-
-    static InferenceSession compileInference(Execution execution, ModelProgram program, Supplier<DeviceState> initialization,
-                                             StateSnapshot retained, ShapeBindings shapes, int maxSpecializations) {
-        // The calling builder holds the runtime operation through capture, lowering, and compilation.
-        var runtime = execution.runtime();
-        if (StatefulSpecializations.needsSpecialization(program.inference(), shapes)) {
-            var state = initialization.get();
-            try {
-                return new InferenceSession(runtime, state, program, retained, shapes, execution.trace(), maxSpecializations);
-            } catch (RuntimeException | Error failure) {
-                Execution.closeOnFailure(state, failure);
-                throw failure;
-            }
-        }
-        var module = StableHloLowering.lower(program.inference(), shapes, runtime.device().target(), execution.trace());
-        StatefulFunction function = null;
-        DeviceState state = null;
-        try {
-            function = runtime.compile(module);
-            state = initialization.get();
-            return new InferenceSession(runtime, function, state, program, retained);
-        } catch (RuntimeException | Error failure) {
-            Execution.closeOnFailure(state, failure);
-            Execution.closeOnFailure(function, failure);
-            throw failure;
-        }
     }
 }

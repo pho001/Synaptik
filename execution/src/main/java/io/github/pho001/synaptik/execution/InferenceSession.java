@@ -8,6 +8,7 @@ import io.github.pho001.synaptik.artifact.StoredValue;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.ValueType;
 import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
+import io.github.pho001.synaptik.stablehlo.StableHloLowering;
 import io.github.pho001.synaptik.state.StateEntry;
 import io.github.pho001.synaptik.state.StateSchema;
 import io.github.pho001.synaptik.state.StateSnapshot;
@@ -30,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Owns compiled inference code and device state; borrows runtime/inputs, callers own results.
@@ -63,7 +65,33 @@ public final class InferenceSession implements AutoCloseable {
     private DeviceState current;
     private boolean closed;
 
-    InferenceSession(DeviceRuntime runtime, StatefulFunction function, DeviceState current, ModelProgram program,
+    // The calling builder holds the runtime operation through capture, lowering, and compilation.
+    static InferenceSession open(Execution execution, ModelProgram program, Supplier<DeviceState> initialization,
+                                 StateSnapshot retained, Map<String, StoredValue> storedValues,
+                                 ShapeBindings shapes, int maximum) {
+        var runtime = execution.runtime();
+        var structured = program.structuredInference().orElse(null);
+        StatefulFunction function = null;
+        DeviceState state = null;
+        try {
+            if (structured == null && !StatefulSpecializations.needsSpecialization(program.inference(), shapes)) {
+                var module = StableHloLowering.lower(program.inference(), shapes, runtime.device().target(), execution.trace());
+                function = runtime.compile(module);
+            }
+            state = initialization.get();
+            if (structured != null) {
+                return new InferenceSession(runtime, state, program, structured, storedValues, shapes, execution.trace(), maximum);
+            }
+            if (function != null) return new InferenceSession(runtime, function, state, program, retained);
+            return new InferenceSession(runtime, state, program, retained, shapes, execution.trace(), maximum);
+        } catch (RuntimeException | Error failure) {
+            Execution.closeOnFailure(state, failure);
+            Execution.closeOnFailure(function, failure);
+            throw failure;
+        }
+    }
+
+    private InferenceSession(DeviceRuntime runtime, StatefulFunction function, DeviceState current, ModelProgram program,
                      StateSnapshot retained) {
         this.runtime = runtime;
         this.function = function;

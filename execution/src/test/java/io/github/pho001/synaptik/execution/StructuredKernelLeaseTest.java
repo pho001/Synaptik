@@ -2,12 +2,15 @@ package io.github.pho001.synaptik.execution;
 
 import io.github.pho001.synaptik.artifact.ModelArtifact;
 import io.github.pho001.synaptik.artifact.ModelProgram;
+import io.github.pho001.synaptik.artifact.ModelPreparation;
 import io.github.pho001.synaptik.artifact.StructuredGraph;
 import io.github.pho001.synaptik.artifact.StructuredGraph.Block;
 import io.github.pho001.synaptik.artifact.StructuredGraph.Kernel;
 import io.github.pho001.synaptik.artifact.StructuredGraph.Port;
 import io.github.pho001.synaptik.artifact.StructuredOps;
 import io.github.pho001.synaptik.artifact.ValueType;
+import io.github.pho001.synaptik.graph.specialization.ShapeBindings;
+import io.github.pho001.synaptik.nn.model.Model;
 import io.github.pho001.synaptik.runtime.DeviceRuntime;
 import io.github.pho001.synaptik.runtime.ExecutableInspection;
 import io.github.pho001.synaptik.runtime.RuntimeConfiguration;
@@ -21,6 +24,7 @@ import io.github.pho001.synaptik.tensor.Tensor;
 import io.github.pho001.synaptik.tensor.TensorDescriptor;
 import io.github.pho001.synaptik.tensor.dtype.DataType;
 import io.github.pho001.synaptik.tensor.ops.RuntimeShapeOps;
+import io.github.pho001.synaptik.tensor.shape.DynamicDimension;
 import io.github.pho001.synaptik.tensor.shape.Shape;
 import io.github.pho001.synaptik.trace.TraceContext;
 import io.github.pho001.synaptik.trace.TraceEvent;
@@ -235,6 +239,34 @@ class StructuredKernelLeaseTest {
         }
     }
 
+    @Test void openingFailureReleasesCompiledCodeOrUploadedStateAndLeavesRuntimeUsable() {
+        var backend = new TrackingKernels(false);
+        var fixed = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32, SCALAR)).relu().build();
+        var dynamic = Model.builder().inputExact(new TensorDescriptor(DataType.FLOAT32,
+                Shape.ofDimensions(new DynamicDimension("items")))).relu().build();
+        var model = ModelPreparation.inference(fixed, fixed.initialState());
+        var variable = ModelPreparation.inference(dynamic, dynamic.initialState());
+        try (var runtime = new DeviceRuntime(backend, 1, TraceContext.disabled())) {
+            var execution = Execution.on(runtime);
+            var failure = new IllegalStateException("initialization failed");
+            assertSame(failure, assertThrows(IllegalStateException.class, () -> runtime.withOperation(() ->
+                    InferenceSession.open(execution, model.program(), () -> { throw failure; },
+                            null, Map.of(), ShapeBindings.empty(), 1))));
+            assertTrue(backend.compiled.isClosed());
+
+            var state = runtime.uploadState(variable.state());
+            var invalid = assertThrows(IllegalArgumentException.class, () -> runtime.withOperation(() ->
+                    InferenceSession.open(execution, variable.program(), () -> state,
+                            null, Map.of(), ShapeBindings.empty(), 0)));
+            assertEquals("Specialization bound must be positive", invalid.getMessage());
+            assertTrue(state.isClosed());
+            try (var session = execution.load(model).compileInference()) {
+                assertFalse(backend.compiled.isClosed());
+            }
+            assertTrue(backend.compiled.isClosed());
+        }
+    }
+
     @Test void secondKernelFailureClosesTheBorrowedIntermediateOnItsActualDevice() {
         var backend = new TrackingKernels(true);
         try (var runtime = new DeviceRuntime(backend, 1, TraceContext.disabled());
@@ -281,6 +313,7 @@ class StructuredKernelLeaseTest {
         private final IllegalStateException failure = new IllegalStateException("second execution failed");
         private final List<TrackedBuffer> outputs = new ArrayList<>();
         private final boolean failSecond;
+        private TestExecutable compiled;
         private TrackedBuffer upload;
         private Buffer secondInput;
 
@@ -288,7 +321,7 @@ class StructuredKernelLeaseTest {
 
         @Override public List<TestDevice> devices() { return List.of(new TestDevice(4), new TestDevice(7)); }
         @Override public String platform() { return "test"; }
-        @Override public Executable compile(StableHloModule module, int ordinal) { return new TestExecutable(module, ordinal); }
+        @Override public Executable compile(StableHloModule module, int ordinal) { return compiled = new TestExecutable(module, ordinal); }
 
         @Override public Buffer upload(TensorDescriptor descriptor, MemorySegment source, int ordinal) {
             assertNull(upload, "the second kernel must not upload its input again");

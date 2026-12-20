@@ -108,7 +108,7 @@ public final class InferenceBuilder {
                 }
                 initialization = () -> execution.runtime().uploadState(values);
             }
-            return ArtifactBuilder.compileInference(execution, program, initialization, null, shapes, maxSpecializations);
+            return InferenceSession.open(execution, program, initialization, null, Map.of(), shapes, maxSpecializations);
         });
     }
 }
