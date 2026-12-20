@@ -51,7 +51,9 @@ class RuntimeProfileTest {
         var invalidTiming = new TreeMap<>(saved);
         invalidTiming.put("optimization.candidate.0.elapsed-ns", "unknown");
         var missingTarget = new TreeMap<>(saved);
+        assertTrue(RuntimeOptimization.savedSelection(settings.configuration()).isEmpty());
         missingTarget.remove("optimization.selected.provider");
+        assertThrows(IllegalArgumentException.class, () -> RuntimeOptimization.savedSelection(missingTarget));
         assertThrows(IllegalArgumentException.class, () -> RuntimeOptimization.restore(target, settings, workload, missingTarget));
         for (var bad : List.of(missingOrdinal, invalidTiming)) {
             assertTrue(RuntimeOptimization.savedProfile(bad).isEmpty());

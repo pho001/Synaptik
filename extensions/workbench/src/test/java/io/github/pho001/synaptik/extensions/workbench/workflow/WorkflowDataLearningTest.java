@@ -1018,8 +1018,9 @@ class WorkflowDataLearningTest {
         assertEquals(6 * logTwo, evaluation.total(), 1e-5);
     }
 
-    @Test void compilerMeasurementsLeaveBothInputCursorsAndInitialValuesUnchanged() throws Exception {
-        var model = zeroModel(linearModel(1));
+    @Test void compilerMeasurementsLeaveBothInputCursorsAndInitialValuesUnchanged(@TempDir Path temp) throws Exception {
+        var input = linearModel(1).inputDescriptor();
+        var model = zeroModel(Model.builder().input(input).linear(1).relu().build());
         var source = model.model().program().source().orElseThrow();
         var definition = Model.fromSource(source, model.model().state());
         var target = definition.outputDescriptor();
@@ -1046,15 +1047,51 @@ class WorkflowDataLearningTest {
             var beforeValidation = valid.snapshot();
             var plan = WorkflowCompiler.training(block, context, artifact, train, valid, 1, Map.of());
             assertTrue(plan.profile().attempts().stream().anyMatch(attempt -> attempt.outcome() == RuntimeOptimization.Outcome.MEASURED));
+            var other = Model.builder().input(input).linear(1).tanh().build();
+            var changed = ModelPreparation.training(other, model.model().state(),
+                    new ModelPreparation.Objective(0, target, (p, t) -> squaredError(p, t).mean(), metrics),
+                    Optional.of(new ModelPreparation.Evaluation(0, target, metrics)), new Sgd(.125), false, Optional.empty());
+            var defaults = workflow.add(WorkflowCatalog.TRAIN, 0, 0);
             var corrupted = new LinkedHashMap<>(plan.provenance());
             corrupted.remove("optimization.candidate.0.target");
-            var restored = WorkflowCompiler.training(block, context, artifact, train, valid, 1, corrupted);
-            assertEquals(plan.target(), restored.target());
-            try (var runtime = restored.open(TraceContext.disabled())) {
-                var reports = restored.reports(runtime);
-                assertTrue(reports.stream().noneMatch(report -> report.title().equals("Compiler benchmarks")));
-                assertTrue(reports.stream().flatMap(report -> report.rows().stream())
-                        .anyMatch(row -> row.equals(List.of("Selection", "Restored saved target; profile unreadable"))));
+            var unavailable = new LinkedHashMap<>(plan.provenance());
+            unavailable.put("optimization.selected.option.library", "/untrusted/plugin");
+            assertThrows(IllegalArgumentException.class, () ->
+                    WorkflowCompiler.training(defaults, context, artifact, train, valid, 1, unavailable));
+            var noProvider = new LinkedHashMap<>(plan.provenance());
+            noProvider.remove("optimization.selected.provider");
+            var changedCatalog = new LinkedHashMap<>(plan.provenance());
+            changedCatalog.put("optimization.fingerprint", "different-machine");
+            try (var runtime = plan.open(TraceContext.disabled())) {
+                for (var selection : List.of(block, defaults)) {
+                    assertThrows(IllegalArgumentException.class, () ->
+                            WorkflowCompiler.training(selection, context, artifact, train, valid, 1, noProvider));
+                    var reused = WorkflowCompiler.training(selection, context, artifact, train, valid, 1, plan.provenance());
+                    assertTrue(reused.reused());
+                    assertEquals(plan.profile(), reused.profile());
+                    for (var restored : List.of(
+                            WorkflowCompiler.training(selection, context, artifact, train, valid, 1, corrupted),
+                            WorkflowCompiler.training(selection, context, artifact, train, valid, 1, changedCatalog),
+                            WorkflowCompiler.training(selection, context, changed, train, valid, 1, plan.provenance()))) {
+                        assertEquals(plan.target(), restored.target());
+                        assertFalse(restored.reused());
+                        assertNull(restored.profile());
+                        assertTrue(RuntimeOptimization.savedProfile(restored.provenance()).isEmpty());
+                        var reports = restored.reports(runtime);
+                        assertTrue(reports.stream().noneMatch(report -> report.title().equals("Compiler benchmarks")));
+                        assertTrue(reports.stream().flatMap(report -> report.rows().stream())
+                                .anyMatch(row -> row.equals(List.of("Selection", "Restored target without measurements"))));
+                    }
+                }
+                var fallback = WorkflowCompiler.training(block, context, artifact, train, valid, 1, corrupted);
+                var file = temp.resolve("target-only.synmodel");
+                try (var runner = TrainingRunner.create(runtime, artifact, train, valid, RunOptions.epochs(1), new RunTrace())) {
+                    RunFiles.save(file, runner.checkpoint().withConfiguration(fallback.provenance()));
+                }
+                var saved = RunFiles.load(file).configuration();
+                assertEquals(plan.target(), RuntimeOptimization.savedSelection(saved).orElseThrow());
+                assertTrue(RuntimeOptimization.savedProfile(saved).isEmpty());
+                assertFalse(saved.containsKey("optimization.candidate.count"));
             }
             assertEquals(beforeTraining, train.snapshot());
             assertEquals(beforeValidation, valid.snapshot());

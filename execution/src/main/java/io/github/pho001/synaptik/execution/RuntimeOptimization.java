@@ -779,15 +779,18 @@ public final class RuntimeOptimization {
         var restored = compatible(reuse(saved, fingerprint),
                 requested, settings, catalog, metalParity);
         if (restored != null) return restored;
-        boolean hasProfile = saved.keySet().stream().anyMatch(key -> key.startsWith("optimization.")
-                && !key.equals("optimization.autotuning") && !key.equals("optimization.budget-seconds"));
-        if (hasProfile || !concrete(requested) || metalParity)
+        if (hasProfile(saved) || !concrete(requested) || metalParity)
             throw new IllegalArgumentException("Saved profile unavailable for this configuration or machine. "
                     + "Use Change execution settings or Rebenchmark / retune before resuming.");
         // A concrete target can be requested without a measured profile.
         var explicit = candidates(requested, new Settings(Autotuning.OFF, settings.budgetSeconds(), false), catalog);
         if (explicit.isEmpty()) throw new IllegalArgumentException("Saved compiler/device is not installed; use Change execution settings before resuming");
         return result(requested, settings, fingerprint, unmeasured(new Candidate(requested, "Explicit target", false)), List.of(), false);
+    }
+
+    private static boolean hasProfile(Map<String, String> values) {
+        return values.keySet().stream().anyMatch(key -> key.startsWith("optimization.")
+                && !key.equals("optimization.autotuning") && !key.equals("optimization.budget-seconds"));
     }
 
     /**
@@ -797,9 +800,12 @@ public final class RuntimeOptimization {
      * {@snippet class="io.github.pho001.synaptik.examples.docs.TrainingExamples" region="runtimeSelection"}
      * @param values detached normalized string properties to retain as reopen/selection provenance
      * @return the recorded concrete target if present, otherwise empty
+     * @throws IllegalArgumentException if selection data is present but its target is incomplete or invalid
      */
     public static Optional<RuntimeConfiguration> savedSelection(Map<String, String> values) {
-        if (!values.containsKey("optimization.selected.provider")) return Optional.empty();
+        if (!hasProfile(values)) return Optional.empty();
+        if (!values.containsKey("optimization.selected.provider") || !values.containsKey("optimization.selected.device"))
+            throw new IllegalArgumentException("Saved compiler target is incomplete");
         var options = new TreeMap<String, String>();
         values.forEach((key, value) -> { if (key.startsWith("optimization.selected.option.")) options.put(key.substring(29), value); });
         return Optional.of(new RuntimeConfiguration(values.get("optimization.selected.provider"),

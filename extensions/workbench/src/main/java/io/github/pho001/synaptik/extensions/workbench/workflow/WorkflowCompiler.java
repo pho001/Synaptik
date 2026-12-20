@@ -60,7 +60,7 @@ final class WorkflowCompiler {
             var benchmarks = profile == null ? null : benchmarkReport(profile.attempts());
             if (!inherited) {
                 if (profile != null) rows.add(List.of("Profile", profile.name()));
-                String selection = reused ? (profile == null ? "Restored saved target; profile unreadable" : "Reused saved profile")
+                String selection = profile == null ? "Restored target without measurements" : reused ? "Reused saved profile"
                         : benchmarks == null ? "Explicit target" : "Lowest measured batch median";
                 rows.add(List.of("Selection", selection));
                 var transition = provenance.get("execution.transition.status");
@@ -97,16 +97,15 @@ final class WorkflowCompiler {
         boolean defaults = defaults(block, settings);
         var previous = RuntimeOptimization.savedSelection(saved).orElse(null);
         if (previous != null) validateSavedTarget(previous);
-        if (previous != null && (defaults || matches(block, saved))) {
-            var profile = RuntimeOptimization.savedProfile(saved).orElse(null);
-            return new Plan(previous, profile, saved, false, true);
-        }
-        if (defaults) return new Plan(context.configuration(), null, saved, true, false);
+        if (previous == null && defaults) return new Plan(context.configuration(), null, saved, true, false);
 
         String identity = train.snapshot().identity();
         if (validation != null) identity += "/validation=" + validation.snapshot().identity();
         var workload = new Workload(model, List.of(firstBatch(train)), true, accumulation, identity,
                 validation == null ? List.of() : List.of(firstBatch(validation)));
+        if (previous != null && (defaults || matches(block, saved))) {
+            return restore(previous, context.configuration(), workload, saved);
+        }
         var result = select(block, context, settings, workload, saved);
         var configuration = new LinkedHashMap<>(saved);
         configuration.keySet().removeIf(key -> key.startsWith("optimization.") || key.startsWith(PREFIX));
@@ -118,6 +117,29 @@ final class WorkflowCompiler {
             configuration.putAll(transition.configuration());
         }
         return new Plan(result.selected(), result.profile(), Map.copyOf(configuration), false, result.cached());
+    }
+
+    private static Plan restore(RuntimeConfiguration previous, RuntimeConfiguration defaults,
+                                Workload workload, Map<String, String> saved) {
+        var profile = RuntimeOptimization.savedProfile(saved).orElse(null);
+        if (profile != null) {
+            // The request may have been automatic. The winning profile's options belong to the result.
+            var options = profile.requestedProvider().equals(defaults.provider()) && profile.requestedDevice().equals(defaults.deviceType())
+                    ? defaults.options() : Map.<String, String>of();
+            try {
+                var request = new RuntimeConfiguration(profile.requestedProvider(), profile.requestedDevice(),
+                        defaults.deviceOrdinal(), options);
+                var result = RuntimeOptimization.restore(request, profile.settings(), workload, saved);
+                return new Plan(result.selected(), result.profile(), saved, false, true);
+            } catch (IllegalArgumentException incompatible) {
+                // Keep the validated device, but discard measurements for a different workload or machine.
+            }
+        }
+        var targetOnly = new LinkedHashMap<>(saved);
+        targetOnly.keySet().removeIf(key -> key.startsWith("optimization.")
+                && !key.startsWith("optimization.selected.option.")
+                && !Set.of("optimization.selected.provider", "optimization.selected.device", "optimization.selected.ordinal").contains(key));
+        return new Plan(previous, null, Map.copyOf(targetOnly), false, false);
     }
 
     static Plan inference(Workflow.Block block, WorkflowRun.Context context, ModelArtifact model,
@@ -170,12 +192,10 @@ final class WorkflowCompiler {
         // Checkpoint metadata cannot authorize loading a native plugin from an arbitrary path.
         if (!Set.of("xla", "iree").contains(target.provider()) || !Set.of("cpu", "metal").contains(target.deviceType()))
             throw new IllegalArgumentException("The saved compiler profile requires an unsupported provider or device.");
-        if (target.options().containsKey("library")) {
-            boolean installed = Runtimes.catalog().stream().filter(provider -> provider.id().equals(target.provider()))
-                    .flatMap(provider -> provider.targets().stream()).filter(device -> device.deviceType().equals(target.deviceType()))
-                    .flatMap(device -> device.profiles().stream())
-                    .anyMatch(profile -> profile.parameters().entrySet().containsAll(target.options().entrySet()));
-            if (!installed) throw new IllegalArgumentException("The checkpoint's native compiler plugin is not configured in Workbench.");
-        }
+        boolean installed = Runtimes.catalog().stream().filter(provider -> provider.id().equals(target.provider()))
+                .flatMap(provider -> provider.targets().stream()).filter(device -> device.deviceType().equals(target.deviceType()))
+                .flatMap(device -> device.profiles().stream())
+                .anyMatch(profile -> profile.parameters().entrySet().containsAll(target.options().entrySet()));
+        if (!installed) throw new IllegalArgumentException("The saved compiler target or its parameters are not configured in Workbench.");
     }
 }
